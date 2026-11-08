@@ -1,0 +1,38 @@
+diff --git a/runtime/win32hle/advapi32.c b/runtime/win32hle/advapi32.c
+index 002514a..7ec8ac3 100644
+--- a/runtime/win32hle/advapi32.c
++++ b/runtime/win32hle/advapi32.c
+@@ -169,6 +169,24 @@ static void r_RegQueryValueExA(void) {                   /* (key, name, 0, &type
+     memcpy(APTR(4), v->data, v->size);
+     RET(ERROR_SUCCESS, 6);
+ }
++static void r_RegEnumValueA(void) { /* (key, index, name, &nameN, reserved, &type, data, &dataN) */
++    rkey_t *k = root_of(A32(0));
++    if (!k) RET(6u, 8);
++    if (!A32(2) || !A32(3) || A32(4) || (A32(6) && !A32(7))) RET(87u, 8);
++    value_t *v = k->values;
++    for (uint32_t i = 0; v && i < A32(1); ++i) v = v->next;
++    if (!v) RET(ERROR_NO_MORE_ITEMS, 8);
++    uint32_t n = (uint32_t)strlen(v->name), namesize = MEM32(A32(3));
++    uint32_t datasize = A32(7) ? MEM32(A32(7)) : 0;
++    if (A32(5)) MEM32(A32(5)) = v->type;
++    if (A32(7)) MEM32(A32(7)) = v->size;
++    if (namesize <= n) RET(ERROR_MORE_DATA, 8);
++    memcpy(APTR(2), v->name, n + 1);
++    MEM32(A32(3)) = n;
++    if (A32(6) && datasize < v->size) RET(ERROR_MORE_DATA, 8);
++    if (A32(6)) memcpy(APTR(6), v->data, v->size);
++    RET(ERROR_SUCCESS, 8);
++}
+ static void r_RegSetValueExA(void) {                     /* (key, name, 0, type, data, size) */
+     rkey_t *k = root_of(A32(0));
+     if (!k) RET(6u, 6);
+@@ -251,7 +269,7 @@ static void s_ShellExecuteA(void) { fprintf(stderr, "[shell32] ShellExecuteA(%s)
+ const win32hle_shim win32hle_advapi32[] = {
+     { "RegOpenKeyExA", r_RegOpenKeyExA }, { "RegOpenKeyA", r_RegOpenKeyA }, { "RegCreateKeyA", r_RegCreateKeyA },
+     { "RegCreateKeyExA", r_RegCreateKeyExA }, { "RegCloseKey", r_RegCloseKey },
+-    { "RegQueryValueExA", r_RegQueryValueExA }, { "RegSetValueExA", r_RegSetValueExA },
++    { "RegQueryValueExA", r_RegQueryValueExA }, { "RegEnumValueA", r_RegEnumValueA }, { "RegSetValueExA", r_RegSetValueExA },
+     { "RegDeleteValueA", r_RegDeleteValueA }, { "RegDeleteKeyA", r_RegDeleteKeyA },
+     { "RegEnumKeyExA", r_RegEnumKeyExA }, { "RegEnumKeyA", r_RegEnumKeyA }, { "RegQueryInfoKeyA", r_RegQueryInfoKeyA },
+     { "GetUserNameA", r_GetUserNameA },

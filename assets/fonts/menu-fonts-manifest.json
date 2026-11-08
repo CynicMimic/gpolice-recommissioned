@@ -1,0 +1,324 @@
+{
+  "pack_sha256": "7fdb746118c928ec65c5482e981924db0232a2b7fff52ce82ba06c00bcffe4db",
+  "entries": 99,
+  "coverage": [
+    {
+      "word": "CONTINUE",
+      "resources": [
+        1497,
+        1503,
+        1509,
+        1515,
+        1521,
+        1527,
+        1533,
+        1539
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        230,
+        27
+      ]
+    },
+    {
+      "word": "CONTROL",
+      "resources": [
+        1545,
+        1551,
+        1557,
+        1563,
+        1569,
+        1575,
+        1581,
+        1587
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        219,
+        25
+      ]
+    },
+    {
+      "word": "GRAPHICS",
+      "resources": [
+        1593,
+        1599,
+        1605,
+        1611,
+        1617,
+        1623,
+        1629,
+        1635,
+        1641
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        257,
+        26
+      ]
+    },
+    {
+      "word": "LOAD",
+      "resources": [
+        1647,
+        1653,
+        1659,
+        1665
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        121,
+        27
+      ]
+    },
+    {
+      "word": "MAIN",
+      "resources": [
+        1671,
+        1677,
+        1683,
+        1689,
+        1695
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        142,
+        27
+      ]
+    },
+    {
+      "word": "MENU",
+      "resources": [
+        1701,
+        1707,
+        1713,
+        1719,
+        1725,
+        1731
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        159,
+        27
+      ]
+    },
+    {
+      "word": "MISSION",
+      "resources": [
+        1737,
+        1743,
+        1749,
+        1755,
+        1761,
+        1767,
+        1773
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        199,
+        27
+      ]
+    },
+    {
+      "word": "NEW",
+      "resources": [
+        1779,
+        1785,
+        1791,
+        1797
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        109,
+        32
+      ]
+    },
+    {
+      "word": "OPTIONS",
+      "resources": [
+        1803,
+        1809,
+        1815,
+        1821,
+        1827,
+        1833,
+        1839
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        199,
+        27
+      ]
+    },
+    {
+      "word": "QUIT GAME",
+      "resources": [
+        1845,
+        1851,
+        1857,
+        1863,
+        1869,
+        1875,
+        1881,
+        1887,
+        1893
+      ],
+      "source_ink_bounds": [
+        0,
+        5,
+        267,
+        32
+      ]
+    },
+    {
+      "word": "SAVE",
+      "resources": [
+        1899,
+        1905,
+        1911,
+        1917,
+        1923
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        125,
+        27
+      ]
+    },
+    {
+      "word": "SETUP",
+      "resources": [
+        1929,
+        1935,
+        1941,
+        1947,
+        1953
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        148,
+        26
+      ]
+    },
+    {
+      "word": "SOUND",
+      "resources": [
+        1959,
+        1965,
+        1971,
+        1977,
+        1983,
+        1989
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        162,
+        25
+      ]
+    },
+    {
+      "word": "TRAINING",
+      "resources": [
+        1995,
+        2001,
+        2007,
+        2013,
+        2019,
+        2025,
+        2031
+      ],
+      "source_ink_bounds": [
+        0,
+        0,
+        212,
+        27
+      ]
+    },
+    {
+      "atlas": 1417,
+      "characters": "!'+,-.:abcdefghijklmnopqrstuvwxyz",
+      "scale": 16,
+      "placement": "constant glyph scale; guarded common baseline; shared punctuation anchors"
+    },
+    {
+      "atlas": 1429,
+      "characters": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "scale": 16,
+      "placement": "constant glyph scale; guarded common baseline; shared punctuation anchors"
+    },
+    {
+      "atlas": 1450,
+      "characters": "0123456789",
+      "scale": 16,
+      "placement": "constant glyph scale; guarded common baseline; shared punctuation anchors"
+    },
+    {
+      "atlas": 1444,
+      "characters": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ%',-.*;",
+      "scale": 16,
+      "placement": "constant glyph scale; guarded common baseline; shared punctuation anchors"
+    },
+    {
+      "atlas": 1457,
+      "characters": "1234567890",
+      "face": "mission-heading"
+    },
+    {
+      "atlas": 1460,
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "face": "interface-condensed"
+    },
+    {
+      "atlas": 1463,
+      "labels": [
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ],
+      "face": "interface-condensed"
+    },
+    {
+      "atlas": 1473,
+      "labels": [
+        "EVALUA",
+        "TING",
+        "SYSTEM",
+        "SPEED"
+      ],
+      "face": "mission-heading"
+    },
+    {
+      "atlas": 1476,
+      "labels": [
+        "TRAINING",
+        "SECTS"
+      ],
+      "face": "mission-heading"
+    }
+  ]
+}

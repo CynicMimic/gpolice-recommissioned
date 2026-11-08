@@ -1,0 +1,18 @@
+{
+  "date": "2026-11-08",
+  "previous_elf_sha256": "e3a7583103dea7695a8c6c7050b175d10d8d4cdc1274dd45c96fbc129d0dde09",
+  "release_elf_sha256": "e802f21c104e47b1d6a6c0ada44a2e2740a829e185e57f519aeaf51b32aca93c",
+  "suite": {
+    "passed": 124,
+    "failed": 0,
+    "seconds": 36.9,
+    "backend": "offscreen NVIDIA EGL",
+    "log": "local/control-setup-layout-20261108/ctest.log"
+  },
+  "focused_coverage": [
+    "Pointer click on the debug divider keeps the current selection and does not enter capture on either tab.",
+    "Down and Up cross the divider to Free camera and Page down on both tabs.",
+    "Scroll to the last debug action, assign a binding, switch tabs, select a device, save and cancel a subsequent reset under both styles.",
+    "Legacy and clean generated sources receive the title seam exactly once. Both integration passes produce identical output."
+  ]
+}

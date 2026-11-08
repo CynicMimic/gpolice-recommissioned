@@ -1,0 +1,534 @@
+--- a/runtime/win32hle/hle_path.c
++++ b/runtime/win32hle/hle_path.c
+@@ -30,6 +30,9 @@
+ #include <pthread.h>
+ #include <unistd.h>
+ #include <sys/stat.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <ctype.h>
+ #include "win32hle.h"
+ 
+ static char *g_drive[26];
+@@ -153,12 +156,13 @@
+         return 1;
+     }
+     char want[512];
+-    if (clen >= sizeof want) clen = sizeof want - 1;
++    if (clen > 255 || clen >= sizeof want) { out[0]=0;errno=ENAMETOOLONG;return -1; }
+     memcpy(want, comp, clen), want[clen] = 0;
+     const char *sep = len && out[len - 1] != '/' ? "/" : "";
+     char name[512];
+     int found = dir_find(len ? out : ".", want, name, sizeof name, NULL);
+-    snprintf(out + len, n - len, "%s%s", sep, found ? name : want);
++    int written=snprintf(out+len,n-len,"%s%s",sep,found?name:want);
++    if(written<0 || (size_t)written>=n-len){out[0]=0;errno=ENAMETOOLONG;return -1;}
+     return found;
+ }
+ 
+@@ -237,56 +241,255 @@
+         while (*p == '/') p++;
+         const char *e = p;
+         while (*e && *e != '/') e++;
+-        if (e > p) exists = join_component(out, n, g_overlay, p, (size_t)(e - p)) && exists;
++        if (e > p) {
++            int joined=join_component(out,n,g_overlay,p,(size_t)(e-p));
++            if(joined<0)return -1;
++            exists=joined && exists;
++        }
+         p = e;
+     }
+     return exists;
+ }
+ 
+-/* The path a write to guest should go to: the overlay's copy when the file is
+- * the game's (its directories made; with keep, the game's file copied there
+- * first, so a write into the middle of it keeps the rest). */
+-int hle_host_path_for_write(const char *guest, char *out, size_t n, int keep) {
+-    int exists = hle_host_path(guest, out, n);
+-    char ov[1024];
+-    if (hle_overlay_of(out, ov, sizeof ov) < 0) return exists;
+-    for (char *s = ov + strlen(g_overlay); *s && (s = strchr(s + 1, '/')); ) {   /* mkdir -p its directory */
+-        *s = 0;
+-        mkdir(ov, 0755);
+-        *s = '/';
+-    }
+-    if (keep && exists) {
+-        FILE *in = fopen(out, "rb"), *to = in ? fopen(ov, "wb") : NULL;
+-        char buf[65536];
+-        size_t r;
+-        while (to && (r = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, r, to);
+-        if (in) fclose(in);
+-        if (to) fclose(to);
+-    }
+-    hle_path_changed();                                    /* what the caller writes next is new */
+-    snprintf(out, n, "%s", ov);
+-    return keep && exists;
+-}
+-
++/* Overlay mutations use private copies and persistent whiteouts. Metadata is
++ * outside the guest tree, so deleting a base file never unlinks its symlink or
++ * payload. A recreated private file wins over its old whiteout. */
++#define OVERLAY_META ".hle-overlay"
+ static int host_path_plain(const char *guest, char *out, size_t n);
+ 
+-int hle_host_path(const char *guest, char *out, size_t n) {
+-    int exists = host_path_plain(guest, out, n);
+-    char ov[1024];
++static int canonical_host(const char *path,char *out,size_t n) {
++    char abs[1024];absolute(path,abs,sizeof abs);
++    if(!normalize_absolute(abs,out,n)){errno=ENAMETOOLONG;return 0;}
++    return 1;
++}
++/* A cwd inside a newly created private directory still denotes the same
++ * logical directory in the union, including relative deletes and renames. */
++static int base_host_path(const char *guest,char *out,size_t n) {
++    int exists=host_path_plain(guest,out,n);
++    char abs[1024];
++    if(g_overlay && out[0] && canonical_host(out,abs,sizeof abs) && under(abs,g_overlay)) {
++        char mapped[1024];
++        if(snprintf(mapped,sizeof mapped,"%s%s",g_overlay_base,abs+strlen(g_overlay))>=(int)sizeof mapped){out[0]=0;errno=ENAMETOOLONG;return 0;}
++        snprintf(out,n,"%s",mapped);exists=cached_stat(out,NULL);
++    }
++    return exists;
++}
++static int relative_base(const char *host,char *rel,size_t n) {
++    char path[1024];
++    if(!g_overlay || !canonical_host(host,path,sizeof path) || !under(path,g_overlay_base))return 0;
++    const char *p=path+strlen(g_overlay_base);while(*p=='/')p++;
++    if(snprintf(rel,n,"%s",p)>=(int)n){errno=ENAMETOOLONG;return -1;}
++    return 1;
++}
++static int reserved(const char *host) {
++    char path[1024];if(!g_overlay || !canonical_host(host,path,sizeof path))return 0;
++    const char *p=NULL;
++    if(under(path,g_overlay))p=path+strlen(g_overlay);
++    else if(under(path,g_overlay_base))p=path+strlen(g_overlay_base);
++    if(!p)return 0;
++    while(*p=='/')p++;
++    size_t n=strlen(OVERLAY_META);
++    return !strncasecmp(p,OVERLAY_META,n) && (!p[n] || p[n]=='/');
++}
++/* Existing private components must be real directories, never symlinks.
++ * A shared hard link is also not a writable private copy. */
++static int safe_private(const char *path,int parents) {
++    char full[1024];struct stat st;
++    if(!canonical_host(path,full,sizeof full) || !g_overlay || !under(full,g_overlay)){errno=EACCES;return 0;}
++    size_t root=strlen(g_overlay);
++    for(char *p=full+root;*p;p++)if(*p=='/' && p[1]) {
++        *p=0;
++        if(lstat(full,&st)) {
++            if(errno!=ENOENT){*p='/';return 0;}
++            if(!parents){*p='/';return 1;}
++            if(mkdir(full,0755)){*p='/';return 0;}
++        } else if(!S_ISDIR(st.st_mode)){*p='/';errno=ELOOP;return 0;}
++        *p='/';
++    }
++    if(!lstat(full,&st) && (S_ISLNK(st.st_mode) || (S_ISREG(st.st_mode) && st.st_nlink>1))){errno=ELOOP;return 0;}
++    return 1;
++}
++static int whiteout_path(const char *base,char *out,size_t n) {
++    char rel[1024];int r=relative_base(base,rel,sizeof rel);
++    if(r<=0 || !rel[0]){errno=EACCES;return 0;}
++    for(char *p=rel;*p;p++)*p=(char)tolower((unsigned char)*p);
++    if(snprintf(out,n,"%s/%s/deleted/%s/.deleted",g_overlay,OVERLAY_META,rel)>=(int)n){errno=ENAMETOOLONG;return 0;}
++    return 1;
++}
++static int is_deleted(const char *base) {
++    char marker[1024];struct stat st;
++    if(!whiteout_path(base,marker,sizeof marker))return 0;
++    char *start=marker+strlen(g_overlay)+strlen(OVERLAY_META)+10;
++    /* Check every ancestor as well as the requested path. */
++    for(char *p=start;*p;p++)if(*p=='/') {
++        char check[1024];size_t len=(size_t)(p-marker);
++        if(len+10>=sizeof check)return 1;
++        memcpy(check,marker,len);strcpy(check+len,"/.deleted");
++        if(!lstat(check,&st))return 1;
++    }
++    return !lstat(marker,&st);
++}
++int hle_path_hidden(const char *host) { return reserved(host) || is_deleted(host); }
++
++static int whiteout_make(const char *base,char *marker,size_t n,int *created) {
++    *created=0;
++    if(!whiteout_path(base,marker,n) || !safe_private(marker,1))return 0;
++    int fd=open(marker,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
++    if(fd<0)return errno==EEXIST;
++    *created=1;
++    if(close(fd)){int e=errno;unlink(marker);errno=e;return 0;}
++    return 1;
++}
++
++int hle_host_path(const char *guest,char *out,size_t n) {
++    int exists=base_host_path(guest,out,n);
++    if(!out[0])return 0;
++    if(reserved(out)){out[0]=0;errno=ENOENT;return 0;}
++    char ov[1024];int is_dir=0;
++    if(g_overlay && hle_overlay_of(out,ov,sizeof ov)>=0) {
++        if(cached_stat(ov,&is_dir)) {
++            /* A base directory retains its name for merged enumeration/cwd.
++             * An overlay-only or recreated directory uses the private path. */
++            if(!is_dir || !exists || is_deleted(out)){snprintf(out,n,"%s",ov);return 1;}
++        }
++        if(is_deleted(out)){snprintf(out,n,"%s",ov);errno=ENOENT;return 0;}
++    }
++    return exists;
++}
++
++/* Copy a file to a new private destination, atomically and without replacing
++ * anything. An intermediate failure leaves no published partial destination. */
++static int copy_new(const char *source,const char *dest) {
++    char temp[1100]={0};struct stat st;
++    int in=open(source,O_RDONLY|O_CLOEXEC),fd=-1,ok=0,saved=0;
++    if(in<0)return 0;
++    if(fstat(in,&st) || !S_ISREG(st.st_mode)){saved=EACCES;goto done;}
++    if(snprintf(temp,sizeof temp,"%s.hle-copy-XXXXXX",dest)>=(int)sizeof temp){saved=ENAMETOOLONG;goto done;}
++    fd=mkstemp(temp);if(fd<0){saved=errno;goto done;}
++    char buf[65536];ssize_t count;
++    for(;;) {
++        do count=read(in,buf,sizeof buf);while(count<0 && errno==EINTR);
++        if(count<0){saved=errno;goto done;}if(!count)break;
++        ssize_t at=0;
++        while(at<count){ssize_t w=write(fd,buf+at,(size_t)(count-at));if(w<0 && errno==EINTR)continue;if(w<=0){saved=errno?errno:EIO;goto done;}at+=w;}
++    }
++    if(fchmod(fd,st.st_mode&0777)){saved=errno;goto done;}
++    if(close(fd)){fd=-1;saved=errno;goto done;}fd=-1;
++    if(link(temp,dest)){saved=errno;goto done;}
++    ok=1;
++ done:
++    if(fd>=0)close(fd);
++    if(temp[0])unlink(temp);
++    close(in);if(!ok)errno=saved?saved:EIO;return ok;
++}
++
++/* Resolve all writes to the private tree. Return -1 with an empty path on
++ * failure; callers which only use the output cannot accidentally open base. */
++int hle_host_path_for_write(const char *guest,char *out,size_t n,int keep) {
++    char source[1024],base[1024],ov[1024];
++    int exists=hle_host_path(guest,source,sizeof source);
++    if(!source[0] || (!base_host_path(guest,base,sizeof base) && !base[0]))goto bad;
++    if(!g_overlay){snprintf(out,n,"%s",source);return exists;}
++    int r=hle_overlay_of(base,ov,sizeof ov);
++    if(r<0) {
++        if(!canonical_host(base,ov,sizeof ov) || !under(ov,g_overlay)){errno=EACCES;goto bad;}
++    }
++    if(reserved(ov) || !strcmp(ov,g_overlay)){errno=EACCES;goto bad;}
++    /* Materialize only a logically existing parent directory. A missing
++     * destination parent is an error, not an implicit directory creation. */
++    char parent[1024];snprintf(parent,sizeof parent,"%s",base);
++    char *slash=strrchr(parent,'/');
++    if(slash) {
++        *slash=0;char pov[1024];struct stat st;
++        int pr=hle_overlay_of(parent,pov,sizeof pov);
++        const char *visible=parent;
++        if(pr>=0 && !stat(pov,&st))visible=pov;
++        else if(is_deleted(parent)){errno=ENOENT;goto bad;}
++        if(stat(visible,&st) || !S_ISDIR(st.st_mode)){errno=ENOENT;goto bad;}
++    }
++    if(!safe_private(ov,1))goto bad;
+     struct stat st;
+-    /* A file only: a directory stays the game's (the cwd is set through here,
+-     * and FindFirstFileA lists both) */
+-    int is_dir = 0;
+-    (void)st;
+-    if (g_overlay && hle_overlay_of(out, ov, sizeof ov) == 1 && cached_stat(ov, &is_dir) && !is_dir) {
+-        snprintf(out, n, "%s", ov);
+-        return 1;
+-    }
++    if(keep && exists && strcmp(source,ov) && lstat(ov,&st)) {
++        if(errno!=ENOENT || !copy_new(source,ov))goto bad;
++        hle_path_changed();
++    }
++    if(snprintf(out,n,"%s",ov)>=(int)n){errno=ENAMETOOLONG;goto bad;}
+     return exists;
++ bad:
++    out[0]=0;if(!errno)errno=EACCES;return -1;
++}
++
++static int dir_empty(const char *path,int base) {
++    DIR *d=opendir(path);if(!d)return errno==ENOENT;
++    struct dirent *e;int empty=1;
++    while((e=readdir(d))) {
++        if(!strcmp(e->d_name,".") || !strcmp(e->d_name,".."))continue;
++        char child[1300];snprintf(child,sizeof child,"%s/%s",path,e->d_name);
++        if(reserved(child) || (base && is_deleted(child)))continue;
++        empty=0;break;
++    }
++    closedir(d);if(!empty)errno=ENOTEMPTY;return empty;
++}
++
++static int path_delete(const char *guest,int directory,int allow_readonly) {
++    char source[1024],base[1024],ov[1024];struct stat st;
++    if(!hle_host_path(guest,source,sizeof source) || stat(source,&st)){errno=ENOENT;return 0;}
++    if(directory?!S_ISDIR(st.st_mode):!S_ISREG(st.st_mode)){errno=EACCES;return 0;}
++    if(!directory && !allow_readonly && !(st.st_mode&S_IWUSR)){errno=EACCES;return 0;}
++    base_host_path(guest,base,sizeof base);
++    int r=hle_overlay_of(base,ov,sizeof ov);
++    if(!g_overlay) {
++        int ok=directory?rmdir(source)==0:unlink(source)==0;if(ok)hle_path_changed();return ok;
++    }
++    if(r<0 || !strcmp(base,g_overlay_base) || reserved(base)){errno=EACCES;return 0;}
++    if(!safe_private(ov,0))return 0;
++    if(directory && (!dir_empty(base,1) || !dir_empty(ov,0)))return 0;
++    char marker[1024];int created;
++    if(!whiteout_make(base,marker,sizeof marker,&created))return 0;
++    if(!lstat(ov,&st) && (directory?rmdir(ov):unlink(ov))) {
++        int saved=errno;if(created)unlink(marker);errno=saved;return 0;
++    }
++    hle_path_changed();return 1;
++}
++
++int hle_path_delete(const char *guest,int directory) {return path_delete(guest,directory,0);}
++
++int hle_path_move(const char *from,const char *to) {
++    char source[1024],dest[1024];struct stat st;
++    if(!hle_host_path(from,source,sizeof source) || stat(source,&st)){errno=ENOENT;return 0;}
++    if(hle_host_path(to,dest,sizeof dest)){errno=EEXIST;return 0;}
++    if(!g_overlay) {
++        /* link/unlink gives file MoveFileA's no-replace guarantee on POSIX. */
++        if(!S_ISREG(st.st_mode)){errno=EACCES;return 0;}
++        if(!copy_new(source,dest))return 0;
++        if(unlink(source)){int saved=errno;unlink(dest);errno=saved;return 0;}
++        hle_path_changed();return 1;
++    }
++    if(hle_host_path_for_write(to,dest,sizeof dest,0)<0)return 0;
++    if(S_ISDIR(st.st_mode)) {
++        /* Only empty directory moves are implemented; reject other cases
++         * explicitly instead of mutating an original directory tree. */
++        char base[1024],ov[1024];base_host_path(from,base,sizeof base);
++        if(hle_overlay_of(base,ov,sizeof ov)<0 || !dir_empty(base,1) || !dir_empty(ov,0))return 0;
++        if(mkdir(dest,st.st_mode&0777))return 0;
++    } else if(!S_ISREG(st.st_mode) || !copy_new(source,dest))return 0;
++    if(!path_delete(from,S_ISDIR(st.st_mode),1)) {
++        int saved=errno;if(S_ISDIR(st.st_mode))rmdir(dest);else unlink(dest);errno=saved;return 0;
++    }
++    hle_path_changed();return 1;
++}
++
++int hle_path_set_readonly(const char *guest,int readonly) {
++    char source[1024],dest[1024];struct stat st;
++    if(!hle_host_path(guest,source,sizeof source) || stat(source,&st)){errno=ENOENT;return 0;}
++    if(S_ISDIR(st.st_mode))return 1; /* Win32 ignores the directory readonly bit. */
++    if(hle_host_path_for_write(guest,dest,sizeof dest,1)<0)return 0;
++    if(chmod(dest,readonly?(st.st_mode&~0222):(st.st_mode|S_IWUSR)))return 0;
++    hle_path_changed();return 1;
+ }
+ 
+ /* The game's own path for guest, ignoring any overlay. */
+-int hle_host_path_base(const char *guest, char *out, size_t n) { return host_path_plain(guest, out, n); }
++int hle_host_path_base(const char *guest, char *out, size_t n) { return base_host_path(guest, out, n); }
+ 
+ static int host_path_plain(const char *guest, char *out, size_t n) {
+     out[0] = 0;
+@@ -310,7 +513,7 @@
+     while (*p) {
+         const char *e = p;
+         while (*e && *e != '\\' && *e != '/') e++;
+-        if (e > p) join_component(out, n, anchor, p, (size_t)(e - p));
++        if(e>p && join_component(out,n,anchor,p,(size_t)(e-p))<0)return 0;
+         p = e;
+         while (*p == '\\' || *p == '/') p++;
+     }
+--- a/runtime/win32hle/kernel32_ext.c
++++ b/runtime/win32hle/kernel32_ext.c
+@@ -48,6 +48,8 @@
+     case ENOENT:  return ERROR_FILE_NOT_FOUND;
+     case ENOTDIR: return ERROR_PATH_NOT_FOUND;
+     case EEXIST:  return ERROR_FILE_EXISTS;
++    case ENOTEMPTY: return 145u;
++    case ELOOP: return ERROR_ACCESS_DENIED;
+     case EACCES: case EPERM: case EROFS: return ERROR_ACCESS_DENIED;
+     default:      return ERROR_INVALID_FUNCTION;
+     }
+@@ -115,15 +117,23 @@
+     if (is_device(name, path, sizeof path)) {
+         if (!path[0]) { hle_set_last_error(ERROR_FILE_NOT_FOUND); RET(INVALID_HANDLE, 7); }
+         exists = 1;
+-    } else if ((access & 0x40000000u) || disp == 1 || disp == 2 || disp == 4) {
+-        /* a write or a create: under a mod's overlay, into the overlay (a file
+-         * opened to change in place is copied there first) */
+-        int keep = (access & 0x40000000u) && (disp == 3 || disp == 4);
+-        struct stat there;
+-        hle_host_path_for_write(name, path, sizeof path, keep);
+-        exists = stat(path, &there) == 0;
+     } else {
+-        exists = hle_host_path(name, path, sizeof path);
++        exists=hle_host_path(name,path,sizeof path);
++        if(disp<1 || disp>5){hle_set_last_error(87);RET(INVALID_HANDLE,7);}
++        if(disp==1 && exists){hle_set_last_error(ERROR_FILE_EXISTS);RET(INVALID_HANDLE,7);}
++        if((disp==3 || disp==5) && !exists){hle_set_last_error(ERROR_FILE_NOT_FOUND);RET(INVALID_HANDLE,7);}
++        if(disp==5 && !(access&0x40000000u)){hle_set_last_error(ERROR_ACCESS_DENIED);RET(INVALID_HANDLE,7);}
++        struct stat original;
++        if(exists && !stat(path,&original) && !S_ISDIR(original.st_mode) &&
++           ((access&0x40000000u) || disp==2 || disp==5) && !(original.st_mode&S_IWUSR)) {
++            hle_set_last_error(ERROR_ACCESS_DENIED);RET(INVALID_HANDLE,7);
++        }
++        if((access&0x40000000u) || disp==1 || disp==2 || disp==5 || (disp==4 && !exists)) {
++            int keep=exists && (disp==3 || disp==4 || disp==5);
++            if(hle_host_path_for_write(name,path,sizeof path,keep)<0) {
++                hle_set_last_error(errno_to_win(errno));RET(INVALID_HANDLE,7);
++            }
++        }
+     }
+     int rd = (access & 0x80000000u) || !(access & 0x40000000u), wr = (access & 0x40000000u) != 0;
+     int fl = rd && wr ? O_RDWR : wr ? O_WRONLY : O_RDONLY;
+@@ -143,7 +153,7 @@
+     if (hle_filetrace())
+         fprintf(stderr, "[file] CreateFileA \"%s\" -> %s %s\n", name, path, fd >= 0 ? "ok" : strerror(errno));
+     if (fd < 0) { hle_set_last_error(errno_to_win(errno)); RET(INVALID_HANDLE, 7); }
+-    if ((fl & O_CREAT) && !exists) hle_path_changed();
++    if (fl & (O_CREAT | O_TRUNC)) hle_path_changed();
+     hle_set_last_error(exists && (disp == 2 || disp == 4) ? ERROR_ALREADY_EXISTS : 0);
+     RET(new_file(fd), 7);
+ }
+@@ -309,6 +319,7 @@
+ }
+ static void k_SetFileTime(void) {                        /* (h, &create, &access, &write) */
+     int fd = fd_of(A32(0));
++    if(fd<0 || (fcntl(fd,F_GETFL)&O_ACCMODE)==O_RDONLY){hle_set_last_error(ERROR_ACCESS_DENIED);RET(0,4);}
+     struct timespec ts[2] = { { 0, UTIME_OMIT }, { 0, UTIME_OMIT } };
+     for (int i = 0; i < 2; i++) {
+         uint32_t at = A32(2 + i);
+@@ -350,42 +361,35 @@
+     }
+     RET(attrs_of(&st), 1);
+ }
+-static void k_SetFileAttributesA(void) { char path[1024]; RET(hle_host_path(ASTR(0), path, sizeof path) ? 1u : 0u, 2); }
++static void k_SetFileAttributesA(void) {
++    int ok=hle_path_set_readonly(ASTR(0),(A32(1)&FILE_ATTRIBUTE_READONLY)!=0);
++    if(!ok)hle_set_last_error(errno_to_win(errno));
++    RET(ok?1u:0u,2);
++}
+ static void k_CreateDirectoryA(void) {
+     char path[1024];
+-    hle_host_path_for_write(ASTR(0), path, sizeof path, 0);
++    if(hle_host_path(ASTR(0),path,sizeof path)){hle_set_last_error(ERROR_ALREADY_EXISTS);RET(0,2);}
++    if(hle_host_path_for_write(ASTR(0),path,sizeof path,0)<0){hle_set_last_error(errno_to_win(errno));RET(0,2);}
+     if (mkdir(path, 0755) == 0) { hle_path_changed(); RET(1, 2); }
+     hle_set_last_error(errno == EEXIST ? ERROR_ALREADY_EXISTS : errno_to_win(errno));
+     RET(0, 2);
+ }
+ static void k_RemoveDirectoryA(void) {
+-    char path[1024];
+-    hle_host_path(ASTR(0), path, sizeof path);
+-    if (rmdir(path) == 0) { hle_path_changed(); RET(1, 1); }
+-    hle_set_last_error(errno_to_win(errno));
+-    RET(0, 1);
++    int ok=hle_path_delete(ASTR(0),1);if(!ok)hle_set_last_error(errno_to_win(errno));RET(ok?1u:0u,1);
+ }
+ static void k_DeleteFileA(void) {
+-    char path[1024];
+-    if (hle_host_path(ASTR(0), path, sizeof path) && unlink(path) == 0) { hle_path_changed(); RET(1, 1); }
+-    hle_set_last_error(ERROR_FILE_NOT_FOUND);
+-    RET(0, 1);
++    int ok=hle_path_delete(ASTR(0),0);if(!ok)hle_set_last_error(errno_to_win(errno));RET(ok?1u:0u,1);
+ }
+ static void k_MoveFileA(void) {
+-    char a[1024], b[1024];
+-    hle_host_path(ASTR(0), a, sizeof a);
+-    hle_host_path(ASTR(1), b, sizeof b);
+-    if (rename(a, b) == 0) { hle_path_changed(); RET(1, 2); }
+-    hle_set_last_error(errno_to_win(errno));
+-    RET(0, 2);
++    int ok=hle_path_move(ASTR(0),ASTR(1));if(!ok)hle_set_last_error(errno_to_win(errno));RET(ok?1u:0u,2);
+ }
+ static void k_CopyFileA(void) {                          /* (src, dst, failIfExists) */
+     char a[1024], b[1024];
+     int ok = 0;
+-    hle_host_path(ASTR(0), a, sizeof a);
+-    int dst_exists = hle_host_path(ASTR(1), b, sizeof b);
+-    hle_host_path_for_write(ASTR(1), b, sizeof b, 0);
+-    if (A32(2) && dst_exists) { hle_set_last_error(ERROR_FILE_EXISTS); RET(0, 3); }
++    if(!hle_host_path(ASTR(0),a,sizeof a)){hle_set_last_error(ERROR_FILE_NOT_FOUND);RET(0,3);}
++    int dst_exists=hle_host_path(ASTR(1),b,sizeof b);
++    if(A32(2) && dst_exists){hle_set_last_error(ERROR_FILE_EXISTS);RET(0,3);}
++    if(hle_host_path_for_write(ASTR(1),b,sizeof b,0)<0){hle_set_last_error(errno_to_win(errno));RET(0,3);}
+     int in = open(a, O_RDONLY | O_CLOEXEC), out = in >= 0 ? open(b, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+     if (out >= 0) hle_path_changed();
+     if (in >= 0 && out >= 0) {
+@@ -471,6 +475,8 @@
+     struct dirent *e;
+     while (d && (e = readdir(d))) {
+         int dot = !strcmp(e->d_name, ".") || !strcmp(e->d_name, "..");
++        char full[1300];snprintf(full,sizeof full,"%s/%s",base?f->base_dir:f->dir,e->d_name);
++        if(hle_path_hidden(full))continue;
+         if ((dot && (!f->dots || base)) || !wild(f->mask, e->d_name) || (base && listed(f, e->d_name))) continue;
+         if (f->n % 64 == 0) f->names = (found_t *)realloc(f->names, sizeof *f->names * (size_t)(f->n + 64));
+         snprintf(f->names[f->n].name, sizeof f->names[0].name, "%s", e->d_name);
+@@ -495,11 +501,14 @@
+     char gdir[1024];
+     snprintf(gdir, sizeof gdir, "%.*s", (int)(sl - pat), pat);
+     if (!gdir[0]) snprintf(gdir, sizeof gdir, ".");
+-    hle_host_path_base(gdir, f->dir, sizeof f->dir);
++    char visible[1024];
++    if(!hle_host_path(gdir,visible,sizeof visible)){free(f);hle_set_last_error(ERROR_PATH_NOT_FOUND);RET(INVALID_HANDLE,2);}
++    hle_host_path_base(gdir,f->dir,sizeof f->dir);
+     char overlay_dir[1024];
+-    if (hle_overlay_of(f->dir, overlay_dir, sizeof overlay_dir) == 1 && (f->base = opendir(f->dir))) {
+-        snprintf(f->base_dir, sizeof f->base_dir, "%s", f->dir);
+-        snprintf(f->dir, sizeof f->dir, "%s", overlay_dir);
++    if(hle_overlay_of(f->dir,overlay_dir,sizeof overlay_dir)==1) {
++        if(!hle_path_hidden(f->dir))f->base=opendir(f->dir);
++        snprintf(f->base_dir,sizeof f->base_dir,"%s",f->dir);
++        snprintf(f->dir,sizeof f->dir,"%s",overlay_dir);
+     }
+     snprintf(f->mask, sizeof f->mask, "%s", sl);
+     f->dots = strchr(f->mask, '*') || strchr(f->mask, '?');
+@@ -514,7 +523,7 @@
+             uint32_t h = hle_handle_alloc(HLE_H_FIND, f);
+             RET(h ? h : INVALID_HANDLE, 2);
+         }
+-        free(f);
++        find_closer(f);
+         if (hle_filetrace()) fprintf(stderr, "[file] FindFirstFileA \"%s\": not found\n", pat);
+         hle_set_last_error(ERROR_FILE_NOT_FOUND);
+         RET(INVALID_HANDLE, 2);
+@@ -681,8 +690,13 @@
+ static uint32_t lopen_common(const char *name, int fl, int create) {
+     char path[1024];
+     /* a write goes to a mod's overlay, as CreateFileA's does */
+-    if (create || fl != O_RDONLY) hle_host_path_for_write(name, path, sizeof path, !create);
+-    else hle_host_path(name, path, sizeof path);
++    int exists=hle_host_path(name,path,sizeof path);
++    if(!create && !exists){hle_set_last_error(ERROR_FILE_NOT_FOUND);return INVALID_HANDLE;}
++    if(create || fl!=O_RDONLY) {
++        struct stat st;
++        if(exists && !stat(path,&st) && !(st.st_mode&S_IWUSR)){hle_set_last_error(ERROR_ACCESS_DENIED);return INVALID_HANDLE;}
++        if(hle_host_path_for_write(name,path,sizeof path,!create)<0){hle_set_last_error(errno_to_win(errno));return INVALID_HANDLE;}
++    }
+     int fd = open(path, fl | O_CLOEXEC | (create ? (O_CREAT | O_TRUNC) : 0), 0644);
+     if (create && fd >= 0) hle_path_changed();
+     if (hle_filetrace()) fprintf(stderr, "[file] _lopen \"%s\" -> %s %s\n", name, path, fd >= 0 ? "ok" : strerror(errno));
+@@ -724,7 +738,6 @@
+     const char *name = ASTR(0);
+     uint8_t *of = (uint8_t *)APTR(1);
+     uint32_t style = A32(2), m = style & 3, h;
+-    char path[1024];
+     if (of) {                                            /* cBytes, fFixedDisk, nErrCode, reserved, szPathName[128] */
+         memset(of, 0, 136);
+         of[0] = 136, of[1] = 1;
+@@ -733,8 +746,9 @@
+     if (!name) RET(INVALID_HANDLE, 3);
+     if (style & OF_PARSE) RET(0, 3);
+     if (style & OF_DELETE) {
+-        hle_host_path(name, path, sizeof path);
+-        RET(unlink(path) == 0 ? 1u : INVALID_HANDLE, 3);
++        int ok=hle_path_delete(name,0);
++        if(!ok){uint16_t e=(uint16_t)errno_to_win(errno);hle_set_last_error(e);if(of)memcpy(of+2,&e,2);}
++        RET(ok?1u:INVALID_HANDLE,3);
+     }
+     h = lopen_common(name, (style & OF_CREATE) ? O_RDWR : m == 1 ? O_WRONLY : m == 2 ? O_RDWR : O_RDONLY,
+                      (style & OF_CREATE) != 0);
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -217,6 +217,10 @@
+ int  hle_host_path_for_write(const char *guest, char *out, size_t n, int keep);
+ int  hle_host_path_base(const char *guest, char *out, size_t n);  /* ignoring the overlay */
+ void hle_guest_path(const char *host, char *out, size_t n);
++int hle_path_hidden(const char *host); /* private metadata or whiteouted base entry */
++int hle_path_delete(const char *guest, int directory); /* errno on failure */
++int hle_path_move(const char *from, const char *to); /* copy-on-write, no replacement */
++int hle_path_set_readonly(const char *guest, int readonly);
+ void hle_path_changed(void);          /* a file was made, removed or renamed: the kept directory listings go */
+ 
+ /* ---- host services a shim may need (kernel32.c) ---- */

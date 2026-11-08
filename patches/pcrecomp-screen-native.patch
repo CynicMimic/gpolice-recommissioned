@@ -1,0 +1,123 @@
+--- a/runtime/win32hle/screen.c
++++ b/runtime/win32hle/screen.c
+@@ -44,6 +44,20 @@
+ static unsigned g_shown_seq = ~0u;
+ static uint32_t g_last_present;
+ static int g_headless, g_fullscreen;
++static int g_window_w=1280, g_window_h=960, g_vsync=1, g_native_open;
++int (*hle_screen_native_open_hook)(void *sdl_window);
++void (*hle_screen_native_present_hook)(void);
++void (*hle_screen_native_close_hook)(void);
++void hle_screen_configure(int width, int height, int vsync) {
++    if (width >= 320 && width <= 16384) g_window_w=width;
++    if (height >= 200 && height <= 16384) g_window_h=height;
++    g_vsync=vsync != 0;
++}
++/* ExitProcess also runs atexit handlers; release GL while its window exists. */
++static void native_close(void) {
++    if (g_native_open && hle_screen_native_close_hook) hle_screen_native_close_hook();
++    g_native_open=0;
++}
+ static SDL_Rect g_dst;                                   /* where the picture is in the window */
+ static pthread_t g_video_thread;                         /* SDL's video calls stay on the thread that opened it */
+ static SDL_Texture *g_pre, *g_small;                     /* sharp's integer prescale; the bars' blur */
+@@ -172,11 +186,17 @@
+ 
+ /* window points -> game pixels, clamped to the picture */
+ static int g_src_w, g_src_h;                            /* the picture last shown: what the window maps to */
++void hle_screen_native_view(int logical_w, int logical_h, int x, int y, int w, int h) {
++    if (logical_w <= 0 || logical_h <= 0 || w <= 0 || h <= 0) return;
++    g_src_w=logical_w; g_src_h=logical_h;
++    g_dst=(SDL_Rect){x,y,w,h};
++}
+ static void to_game(int x, int y, int *gx, int *gy) {
+     int w = g_src_w, h = g_src_h, bpp, pw, ph, ww, wh;
+     if (w <= 0 || h <= 0) hle_dd_mode(&w, &h, &bpp);
+-    if (g_ren && g_win) {                                /* HiDPI: the renderer counts pixels, events points */
+-        SDL_GetRendererOutputSize(g_ren, &pw, &ph);
++    if (g_win && (g_ren || g_native_open)) { /* HiDPI: drawable pixels, event points. */
++        if (g_ren) SDL_GetRendererOutputSize(g_ren, &pw, &ph);
++        else SDL_GL_GetDrawableSize(g_win, &pw, &ph);
+         SDL_GetWindowSize(g_win, &ww, &wh);
+         if (ww > 0 && wh > 0) x = x * pw / ww, y = y * ph / wh;
+     }
+@@ -202,6 +222,10 @@
+ }
+ #endif
+ static void present(void) {
++    if (g_native_open && hle_screen_native_present_hook) {
++        if (pthread_equal(pthread_self(), g_video_thread)) hle_screen_native_present_hook();
++        return;
++    }
+     const uint8_t *px;
+     const uint32_t *pal;
+     int w, h, pitch, bpp;
+@@ -754,9 +778,9 @@
+  * (macOS's spinning cursor). The events wait in SDL's queue for the pump. */
+ static void primary_changed(void) {
+     static uint32_t last_events;
+-    if (!g_ren || !pthread_equal(pthread_self(), g_video_thread)) return;
++    if ((!g_ren && !g_native_open) || !pthread_equal(pthread_self(), g_video_thread)) return;
+     uint32_t now = hle_ticks_ms();
+-    if (now - g_last_present < 15) return;
++    if (!g_native_open && now - g_last_present < 15) return;
+     if (now - last_events >= 100) SDL_PumpEvents(), last_events = now;
+     present();
+ }
+@@ -768,9 +792,29 @@
+     if (headless) return 0;
+     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");      /* SIGINT and SIGTERM end the process: SDL would make them a close the game can refuse */
+     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "[screen] SDL: %s\n", SDL_GetError()); return -1; }
+-    g_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 960,
+-                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
++    /* A compositor normally sizes desktop fullscreen, but a bare X server
++     * need not. Start at the current desktop size as well; never switch modes. */
++    int initial_w=g_window_w, initial_h=g_window_h;
++    SDL_DisplayMode desktop;
++    if (fullscreen && !SDL_GetDesktopDisplayMode(0,&desktop)) {
++        initial_w=desktop.w; initial_h=desktop.h;
++    }
++    g_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, initial_w, initial_h,
++                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (hle_screen_native_open_hook ? SDL_WINDOW_OPENGL : 0) | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+     if (!g_win) { fprintf(stderr, "[screen] window: %s\n", SDL_GetError()); return -1; }
++    g_video_thread = pthread_self();
++    if (hle_screen_native_open_hook) {
++        if (hle_screen_native_open_hook(g_win)) {
++            SDL_DestroyWindow(g_win); g_win=NULL; return -1;
++        }
++        g_native_open=1;
++        atexit(native_close);
++        SDL_ShowCursor(SDL_DISABLE);
++        hle_cursor_hook=warp;
++        hle_dd_primary_hook=primary_changed;
++        fprintf(stderr,"[screen] %s, native engine renderer, fullscreen F11\n",SDL_GetCurrentVideoDriver());
++        return 0;
++    }
+ #ifdef __EMSCRIPTEN__
+     /* In a browser the game runs on a worker thread and the canvas belongs
+      * to the page's: SDL's GL renderer would need the WebGL context made
+@@ -779,7 +823,7 @@
+      * framebuffer, which SDL hands to the canvas from the page's thread. */
+     g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
+ #else
+-    g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_PRESENTVSYNC);
++    g_ren = SDL_CreateRenderer(g_win, -1, g_vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
+     if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
+ #endif
+     if (!g_ren) { fprintf(stderr, "[screen] renderer: %s\n", SDL_GetError()); return -1; }
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -332,6 +332,13 @@
+ int  hle_screen_scale(const char *name);   /* sharp, smooth, crt, nearest, integer: 0 if unknown */
+ void hle_screen_bars(int blur);            /* the bars beside the picture: a blur of it, or black */
+ extern void (*hle_screen_settings_hook)(const char *scale, int bars, int fullscreen);   /* F11/F12 changed them */
++/* Direct native renderer owns its context and frame submission. Set hooks
++ * before open; native_view shares its viewport with input hit testing. */
++extern int (*hle_screen_native_open_hook)(void *sdl_window);
++extern void (*hle_screen_native_present_hook)(void);
++extern void (*hle_screen_native_close_hook)(void);
++void hle_screen_native_view(int logical_w,int logical_h,int x,int y,int w,int h);
++void hle_screen_configure(int width,int height,int vsync);
+ void hle_screen_fullscreen(int on);        /* as F11 does, the settings hook told */
+ const char *hle_screen_settings(int *bars, int *fullscreen);   /* the scaling now; bars and fullscreen if asked */
+ /* A popup menu over the picture, the kind the Windows presenter opens on F10:

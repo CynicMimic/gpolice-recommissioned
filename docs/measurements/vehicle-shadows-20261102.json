@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-02",
+  "feature": "Hard straight-down shadows for rendered allied, enemy and civilian vehicles",
+  "binary_sha256": "0abbdc030c67f2032d2aa88e30e2fde0d99e2ac7814bf896728afd96e41cbc52",
+  "baseline_sha256": "70bad6f0cf0b21888aada54ade318e208828ac36e77e777ca8090939fdb50545",
+  "limits": [
+    "Only resolved rendered vehicle casters; offscreen/distance-culled casters absent",
+    "Visible receiver clipping is not a top-down first-hit map; stacked overhang occlusion remains limited",
+    "Vehicle hulls excluded as NPC receivers",
+    "Perfectly vertical walls cannot receive finite-area downward projections",
+    "Original OEM geometry catalogue; custom replacement models need catalogue update",
+    "All-mission ally/enemy visuals, broad performance and Windows remain unverified"
+  ]
+}

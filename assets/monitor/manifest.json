@@ -1,0 +1,14 @@
+{
+  "g-police-hq-blind-artifacts-repaired-2773x1191.png": {
+    "bytes": 2350192,
+    "sha256": "3ce09d8d72d390e3caacce727341d308d0cbb92ce090474edb8f22186f270fad"
+  },
+  "GPoliceMonitor.bin": {
+    "bytes": 9907949,
+    "sha256": "50700bc7f8336fca402b72cb8c0a453ef80ef2b6143ceca5456a46717fb2f0e5"
+  },
+  "crt shader research.odt": {
+    "bytes": 50147,
+    "sha256": "152041502ab4389ccca1fafb7178276c3d5eadcb9952fd9c3e8789364ae26d06"
+  }
+}

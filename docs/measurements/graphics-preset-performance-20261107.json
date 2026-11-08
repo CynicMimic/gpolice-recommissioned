@@ -1,0 +1,10 @@
+{
+  "date": "2026-11-07",
+  "totals": {
+    "validated_launches": 30,
+    "timed_windows": 220,
+    "timed_frames": 41223,
+    "fixed_windows": 130,
+    "flight_windows": 75
+  }
+}

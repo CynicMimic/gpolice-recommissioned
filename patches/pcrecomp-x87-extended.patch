@@ -1,0 +1,358 @@
+diff --git a/runtime/recomp32/recomp_types.h b/runtime/recomp32/recomp_types.h
+--- a/runtime/recomp32/recomp_types.h
++++ b/runtime/recomp32/recomp_types.h
+@@ -54,7 +54,17 @@
+  * like __ftol receive their argument on the FPU stack from the caller, and the
+  * control word persists across calls. A per-function local stack would make every
+  * cross-call FPU value read as 0. */
+-extern double   g_st[8];
++/* Extended mode is opt-in and deliberately rejects incompatible hosts. */
++#ifdef RECOMP_X87_EXTENDED
++#include <float.h>
++#if !defined(__GNUC__) || !defined(__x86_64__) || LDBL_MANT_DIG != 64 || LDBL_MAX_EXP != 16384
++#error "RECOMP_X87_EXTENDED requires GCC/Clang x86-64 with 80-bit long double"
++#endif
++typedef long double recomp_fp_t;
++#else
++typedef double recomp_fp_t;
++#endif
++extern recomp_fp_t g_st[8];
+ extern int      g_fp_top;
+ extern uint16_t g_fpu_cw;
+ 
+@@ -988,6 +998,9 @@
+ #endif
+ RECOMP_SHARED_DATA int64_t g_st_i64[8] = {0};
+ 
++#ifdef RECOMP_X87_EXTENDED
++#include "x87_extended.h"
++#else
+ static inline void fp_push_impl(double* st, int* top, double val) {
+     /* Shift stack down, push new value */
+     for (int i = 7; i > 0; i--) { st[i] = st[i-1]; g_st_i64[i] = g_st_i64[i-1]; }
+@@ -1061,6 +1074,18 @@
+     }
+     memcpy(p, &m, 8); memcpy(p + 8, &se, 2);
+ }
++
++/* Arithmetic wrappers also let the lifter target the extended backend. */
++static inline double fp_add_cw(double a, double b, uint16_t cw) { (void)cw; return a+b; }
++static inline double fp_sub_cw(double a, double b, uint16_t cw) { (void)cw; return a-b; }
++static inline double fp_mul_cw(double a, double b, uint16_t cw) { (void)cw; return a*b; }
++static inline double fp_div_cw(double a, double b, uint16_t cw) { (void)cw; return a/b; }
++static inline double fp_sqrt_cw(double a, uint16_t cw) { (void)cw; return sqrt(a); }
++static inline float fp_to_f32(double a, uint16_t cw) { (void)cw; return (float)a; }
++static inline double fp_to_f64(double a, uint16_t cw) { (void)cw; return a; }
++static inline int16_t fp_to_i16(double a, uint16_t cw) { return (int16_t)fp_round_cw(a,cw); }
++static inline int32_t fp_to_i32(double a, uint16_t cw) { return (int32_t)fp_round_cw(a,cw); }
++#endif /* RECOMP_X87_EXTENDED */
+ 
+ /* ============================================================
+  * CPUID stub
+diff --git a/runtime/recomp32/x87_extended.h b/runtime/recomp32/x87_extended.h
+new file mode 100644
+--- /dev/null
++++ b/runtime/recomp32/x87_extended.h
+@@ -0,0 +1,94 @@
++/* Opt-in x86-64 x87 arithmetic backend for statically lifted code.
++ * No guest instructions are decoded or executed from guest memory. Every
++ * operation here is a fixed host instruction selected at C compilation.
++ *
++ * Scope: 80-bit stack/load/store; masked basic arithmetic, sqrt, integer and
++ * float conversion under guest PC/RC. Guest exception/status flags, stack tags,
++ * transcendental instructions, FSAVE/FRSTOR and unmasked exceptions are NOT
++ * implemented by this backend. It does not make the whole x87 model accurate.
++ * The complete host x87 environment is restored after each bounded operation.
++ */
++#ifndef RECOMP_X87_EXTENDED_H
++#define RECOMP_X87_EXTENDED_H
++
++static inline void fp_x87_check_cw(uint16_t cw) {
++    if ((cw & 0x3f) != 0x3f || (cw & 0x300) == 0x100) {
++        fprintf(stderr, "Unsupported x87 control word %04x (unmasked exceptions or reserved precision)\n", cw);
++        abort();
++    }
++}
++
++/* Memory operands and all eight x87 clobbers force any compiler-owned x87
++ * values out before entry. Two loads/two pops preserve the hardware stack;
++ * fnstenv/fldenv preserve the host control/status/tag environment as well.
++ * These are AT&T instructions (the build must not use -masm=intel). */
++#define FP_X87_CLOBBERS "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)", "memory"
++#define FP_X87_BINARY(name, instruction) \
++static inline recomp_fp_t fp_##name##_cw(recomp_fp_t a, recomp_fp_t b, uint16_t cw) { \
++    struct { unsigned char bytes[28]; } env; recomp_fp_t r; \
++    fp_x87_check_cw(cw); \
++    __asm__ volatile ("fnstenv %[env]\n\tfldcw %[cw]\n\tfldt %[a]\n\tfldt %[b]\n\t" instruction "\n\tfstpt %[r]\n\tfldenv %[env]" \
++        : [env] "=m" (env), [r] "=m" (r) \
++        : [cw] "m" (cw), [a] "m" (a), [b] "m" (b) : FP_X87_CLOBBERS); \
++    return r; \
++}
++FP_X87_BINARY(add, "faddp")
++FP_X87_BINARY(sub, "fsubrp")
++FP_X87_BINARY(mul, "fmulp")
++FP_X87_BINARY(div, "fdivrp")
++#undef FP_X87_BINARY
++
++#define FP_X87_UNARY(name, instruction) \
++static inline recomp_fp_t fp_##name##_cw(recomp_fp_t a, uint16_t cw) { \
++    struct { unsigned char bytes[28]; } env; recomp_fp_t r; \
++    fp_x87_check_cw(cw); \
++    __asm__ volatile ("fnstenv %[env]\n\tfldcw %[cw]\n\tfldt %[a]\n\t" instruction "\n\tfstpt %[r]\n\tfldenv %[env]" \
++        : [env] "=m" (env), [r] "=m" (r) \
++        : [cw] "m" (cw), [a] "m" (a) : FP_X87_CLOBBERS); \
++    return r; \
++}
++FP_X87_UNARY(sqrt, "fsqrt")
++FP_X87_UNARY(round, "frndint")
++#undef FP_X87_UNARY
++
++#define FP_X87_CONVERT(name, type, instruction) \
++static inline type fp_to_##name(recomp_fp_t a, uint16_t cw) { \
++    struct { unsigned char bytes[28]; } env; type r; \
++    fp_x87_check_cw(cw); \
++    __asm__ volatile ("fnstenv %[env]\n\tfldcw %[cw]\n\tfldt %[a]\n\t" instruction " %[r]\n\tfldenv %[env]" \
++        : [env] "=m" (env), [r] "=m" (r) \
++        : [cw] "m" (cw), [a] "m" (a) : FP_X87_CLOBBERS); \
++    return r; \
++}
++FP_X87_CONVERT(f32, float, "fstps")
++FP_X87_CONVERT(f64, double, "fstpl")
++FP_X87_CONVERT(i16, int16_t, "fistps")
++FP_X87_CONVERT(i32, int32_t, "fistpl")
++FP_X87_CONVERT(i64, int64_t, "fistpq")
++#undef FP_X87_CONVERT
++#undef FP_X87_CLOBBERS
++
++static inline void fp_push_impl(recomp_fp_t *st, int *top, recomp_fp_t val) {
++    for (int i=7;i>0;i--) { st[i]=st[i-1]; g_st_i64[i]=g_st_i64[i-1]; }
++    st[0]=val; g_st_i64[0]=0; ++*top;
++}
++static inline recomp_fp_t fp_pop_impl(recomp_fp_t *st, int *top) {
++    recomp_fp_t val=st[0];
++    for (int i=0;i<7;i++) { st[i]=st[i+1]; g_st_i64[i]=g_st_i64[i+1]; }
++    st[7]=0; g_st_i64[7]=0; --*top; return val;
++}
++#define fp_push(val) fp_push_impl(_st, &_fp_top, (val))
++#define fp_pop() fp_pop_impl(_st, &_fp_top)
++#define fp_push_i64(v) fp_push((recomp_fp_t)(int64_t)(v))
++#define fp_xch(i) do { recomp_fp_t _t=_st[0]; _st[0]=_st[i]; _st[i]=_t; } while(0)
++#define fp_to_int(v) fp_round_cw((v),_fpu_cw)
++static inline int64_t fp_st0_to_i64(recomp_fp_t v, int64_t shadow, uint16_t cw) {
++    (void)shadow; return fp_to_i64(v,cw);
++}
++/* The supported ABI stores x87 extended values in the low ten bytes. memcpy
++ * neither rounds them to 53 bits nor depends on the host's rounding mode. */
++static inline recomp_fp_t fp_ld80(const uint8_t *p) {
++    recomp_fp_t v=0; memcpy(&v,p,10); return v;
++}
++static inline void fp_st80(uint8_t *p, recomp_fp_t v) { memcpy(p,&v,10); }
++#endif
+diff --git a/runtime/win32hle/host_lite.c b/runtime/win32hle/host_lite.c
+--- a/runtime/win32hle/host_lite.c
++++ b/runtime/win32hle/host_lite.c
+@@ -26,7 +26,7 @@
+  * recomp_types.h declares these extern; exactly one translation unit defines
+  * them, and for a win32hle host that is here. (Mirrors native32.c.) */
+ uint32_t  g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi, g_ebp;
+-double    g_st[8];
++recomp_fp_t g_st[8];
+ int       g_fp_top;
+ uint16_t  g_fpu_cw = 0x027F;
+ uint16_t  g_seg_cs, g_seg_ds, g_seg_es, g_seg_fs, g_seg_gs, g_seg_ss;
+@@ -91,7 +91,7 @@
+ 
+ typedef struct {
+     uint32_t eax, ecx, edx, esp, ebx, esi, edi, ebp, fs, cur;
+-    double   st[8];
++    recomp_fp_t st[8];
+     int      fp_top;
+     uint16_t fpu_cw;
+     uint64_t mm[8];
+diff --git a/tools/lift/lift32.py b/tools/lift/lift32.py
+--- a/tools/lift/lift32.py
++++ b/tools/lift/lift32.py
+@@ -1620,9 +1620,9 @@
+                 if ops[0].type == X86_OP_MEM:
+                     addr = self._fmt_mem_addr(ops[0].mem)
+                     if ops[0].size == 4:
+-                        lines.append(f"{{ float _v = (float)fp_pop(); *(float*)ADDR({addr}) = _v; }} {comment}")
++                        lines.append(f"{{ float _v = fp_to_f32(fp_pop(), _fpu_cw); *(float*)ADDR({addr}) = _v; }} {comment}")
+                     elif ops[0].size == 8:
+-                        lines.append(f"{{ double _v = fp_pop(); *(double*)ADDR({addr}) = _v; }} {comment}")
++                        lines.append(f"{{ double _v = fp_to_f64(fp_pop(), _fpu_cw); *(double*)ADDR({addr}) = _v; }} {comment}")
+                     else:
+                         lines.append(f"fp_st80((uint8_t*)ADDR({addr}), fp_pop()); {comment}")
+                 else:
+@@ -1637,9 +1637,9 @@
+             if ops and ops[0].type == X86_OP_MEM:
+                 addr = self._fmt_mem_addr(ops[0].mem)
+                 if ops[0].size == 4:
+-                    lines.append(f"{{ float _v = (float)_st[0]; *(float*)ADDR({addr}) = _v; }} {comment}")
++                    lines.append(f"{{ float _v = fp_to_f32(_st[0], _fpu_cw); *(float*)ADDR({addr}) = _v; }} {comment}")
+                 elif ops[0].size == 8:
+-                    lines.append(f"*(double*)ADDR({addr}) = _st[0]; {comment}")
++                    lines.append(f"*(double*)ADDR({addr}) = fp_to_f64(_st[0], _fpu_cw); {comment}")
+             elif ops:
+                 # fst st(i): ST(i) <- ST(0), no pop. It used to lift to nothing,
+                 # silently: Shadows of the Empire keeps 1/z in st(1) this way
+@@ -1654,73 +1654,34 @@
+                 addr = self._fmt_mem_addr(ops[0].mem)
+                 src = 'fp_pop()' if m == 'fistp' else '_st[0]'
+                 if ops[0].size == 2:
+-                    lines.append(f"MEM16({addr}) = (int16_t)fp_to_int({src}); {comment}")
++                    lines.append(f"MEM16({addr}) = fp_to_i16({src}, _fpu_cw); {comment}")
+                 elif ops[0].size == 4:
+-                    lines.append(f"MEM32({addr}) = (uint32_t)(int32_t)fp_to_int({src}); {comment}")
++                    lines.append(f"MEM32({addr}) = (uint32_t)fp_to_i32({src}, _fpu_cw); {comment}")
+                 else:
+                     pop = ' (void)fp_pop();' if m == 'fistp' else ''
+                     lines.append(f"{{ int64_t _q = fp_st0_to_i64(_st[0], g_st_i64[0], _fpu_cw);{pop} "
+                                  f"MEM64({addr}) = (uint64_t)_q; }} {comment}")
+ 
+-        elif m == 'fadd':
+-            if ops:
+-                lines.append(f"{self._fpu_dst(ops)} += {self._fmt_fpu_src(ops)}; {comment}")
++        elif m in ('fadd', 'fsub', 'fsubr', 'fmul', 'fdiv', 'fdivr',
++                   'faddp', 'fsubp', 'fsubrp', 'fmulp', 'fdivp', 'fdivrp'):
++            base = m.rstrip('p')
++            helper = {'fadd': 'add', 'fsub': 'sub', 'fsubr': 'sub',
++                      'fmul': 'mul', 'fdiv': 'div', 'fdivr': 'div'}[base]
++            reverse = base in ('fsubr', 'fdivr')
++            if m.endswith('p'):
++                dst = self._fpu_popdst(ops)
++                a, b = ('_v', dst) if reverse else (dst, '_v')
++                lines.append(f"{{ recomp_fp_t _v = fp_pop(); {dst} = fp_{helper}_cw({a}, {b}, _fpu_cw); }} {comment}")
+             else:
+-                lines.append(f"_st[0] += _st[1]; {comment}")
+-
+-        elif m == 'faddp':
+-            lines.append(f"{{ double _v = fp_pop(); {self._fpu_popdst(ops)} += _v; }} {comment}")
+-
+-        elif m == 'fsub':
+-            if ops:
+-                lines.append(f"{self._fpu_dst(ops)} -= {self._fmt_fpu_src(ops)}; {comment}")
+-            else:
+-                lines.append(f"_st[0] -= _st[1]; {comment}")
+-
+-        elif m == 'fsubp':
+-            d = self._fpu_popdst(ops)
+-            lines.append(f"{{ double _v = fp_pop(); {d} -= _v; }} {comment}")
+-
+-        elif m == 'fsubr':
+-            if ops:
+-                lines.append(f"{self._fpu_dst(ops)} = {self._fmt_fpu_src(ops)} - {self._fpu_dst(ops)}; {comment}")
+-
+-        elif m == 'fsubrp':
+-            d = self._fpu_popdst(ops)
+-            lines.append(f"{{ double _v = fp_pop(); {d} = _v - {d}; }} {comment}")
+-
+-        elif m == 'fmul':
+-            if ops:
+-                lines.append(f"{self._fpu_dst(ops)} *= {self._fmt_fpu_src(ops)}; {comment}")
+-            else:
+-                lines.append(f"_st[0] *= _st[1]; {comment}")
+-
+-        elif m == 'fmulp':
+-            lines.append(f"{{ double _v = fp_pop(); {self._fpu_popdst(ops)} *= _v; }} {comment}")
+-
+-        elif m == 'fdiv':
+-            if ops:
+-                lines.append(f"{self._fpu_dst(ops)} /= {self._fmt_fpu_src(ops)}; {comment}")
+-            else:
+-                lines.append(f"_st[0] /= _st[1]; {comment}")
+-
+-        elif m == 'fdivp':
+-            d = self._fpu_popdst(ops)
+-            lines.append(f"{{ double _v = fp_pop(); {d} = _v == 0.0 ? {d} : {d} / _v; }} {comment}")
+-
+-        elif m == 'fdivr':
+-            if ops:
+-                lines.append(f"{self._fpu_dst(ops)} = {self._fmt_fpu_src(ops)} / {self._fpu_dst(ops)}; {comment}")
+-
+-        elif m == 'fdivrp':
+-            d = self._fpu_popdst(ops)
+-            lines.append(f"{{ double _v = fp_pop(); {d} = {d} == 0.0 ? _v : _v / {d}; }} {comment}")
++                dst, src = self._fpu_dst(ops), self._fmt_fpu_src(ops)
++                a, b = (src, dst) if reverse else (dst, src)
++                lines.append(f"{dst} = fp_{helper}_cw({a}, {b}, _fpu_cw); {comment}")
+ 
+         elif m == 'fchs':
+             lines.append(f"_st[0] = -_st[0]; {comment}")
+ 
+         elif m == 'fabs':
+-            lines.append(f"_st[0] = fabs(_st[0]); {comment}")
++            lines.append(f"_st[0] = fabsl(_st[0]); {comment}")
+ 
+         elif m in ('fimul', 'fiadd', 'fisub', 'fisubr', 'fidiv', 'fidivr'):
+             # The memory operand is a 16- or 32-bit INTEGER, not a float.
+@@ -1728,16 +1689,16 @@
+                 addr = self._fmt_mem_addr(ops[0].mem)
+                 src = (f"(double)(int16_t)MEM16({addr})" if ops[0].size == 2
+                        else f"(double)(int32_t)MEM32({addr})")
+-                op = {'fimul': '*', 'fiadd': '+', 'fisub': '-', 'fidiv': '/'}.get(m)
++                op = {'fimul': 'mul', 'fiadd': 'add', 'fisub': 'sub', 'fidiv': 'div'}.get(m)
+                 if op:
+-                    lines.append(f"_st[0] = _st[0] {op} {src}; {comment}")
++                    lines.append(f"_st[0] = fp_{op}_cw(_st[0], {src}, _fpu_cw); {comment}")
+                 elif m == 'fisubr':
+-                    lines.append(f"_st[0] = {src} - _st[0]; {comment}")
++                    lines.append(f"_st[0] = fp_sub_cw({src}, _st[0], _fpu_cw); {comment}")
+                 else:
+-                    lines.append(f"_st[0] = {src} / _st[0]; {comment}")
++                    lines.append(f"_st[0] = fp_div_cw({src}, _st[0], _fpu_cw); {comment}")
+ 
+         elif m == 'fsqrt':
+-            lines.append(f"_st[0] = sqrt(_st[0]); {comment}")
++            lines.append(f"_st[0] = fp_sqrt_cw(_st[0], _fpu_cw); {comment}")
+ 
+         elif m == 'fxch':
+             # capstone reports fxch st(N) as [st(0), st(N)]; swap st(0) with the
+diff --git a/tools/lift/difftest.py b/tools/lift/difftest.py
+--- a/tools/lift/difftest.py
++++ b/tools/lift/difftest.py
+@@ -28,6 +28,7 @@
+ import argparse
+ import os
+ import shutil
++import shlex
+ import struct
+ import subprocess
+ import sys
+@@ -907,7 +908,7 @@
+ #include "recomp_types.h"
+ 
+ uint32_t g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi, g_ebp;
+-double   g_st[8];
++recomp_fp_t g_st[8];
+ int      g_fp_top;
+ /* Round to nearest, all exceptions masked, and precision control = double
+    (53-bit) rather than the x87 default of extended (64-bit).
+@@ -979,7 +980,8 @@
+     g_edx = 0x{regs['edx']:08X}u; g_ebx = 0x{regs['ebx']:08X}u;
+     g_esp = 0x{regs['esp']:08X}u; g_ebp = 0x{regs['ebp']:08X}u;
+     g_esi = 0x{regs['esi']:08X}u; g_edi = 0x{regs['edi']:08X}u;
+-    memset(g_st, 0, sizeof g_st); g_fp_top = 0;
++    memset(g_st, 0, sizeof g_st); g_fp_top = 0; g_fpu_cw = 0x{FPU_CONTROL_WORD:04X};
++    memset(g_st_i64, 0, sizeof g_st_i64);
+     memset(g_mm, 0, sizeof g_mm); memset(g_xmm, 0, sizeof g_xmm); g_mxcsr = 0x1F80;
+     out_eflags = 0;
+     case_{i}();
+@@ -989,7 +991,7 @@
+     printf("F %08X\\n", out_eflags);
+     printf("T %d\\n", g_fp_top);
+     {{ int _k; for (_k = 0; _k < g_fp_top && _k < 8; _k++)
+-        printf("S %d %.17g\\n", _k, g_st[_k]); }}
++        printf("S %d %.17g\\n", _k, (double)g_st[_k]); }}
+     for (i = 0; i < WIN_SIZE; i++)
+         if (win[i] != ref[i]) printf("M %08X %02X\\n", (unsigned)(WIN_BASE + i), win[i]);
+     printf("ENDCASE\\n");
+@@ -1028,7 +1030,7 @@
+     # rather than the first that exists.
+     err = ''
+     for cc in compilers():
+-        r = subprocess.run([cc, '-O0', '-g', '-w', '-I', include, src, '-o', exe],
++        r = subprocess.run([cc, '-O0', '-g', '-w', *shlex.split(os.environ.get('RECOMP_CFLAGS', '')), '-I', include, src, '-o', exe, '-lm'],
+                            capture_output=True, text=True)
+         if r.returncode == 0:
+             break

@@ -1,0 +1,272 @@
+diff --git a/runtime/win32hle/gdidc.c b/runtime/win32hle/gdidc.c
+index 40fe7d8..fdfae65 100644
+--- a/runtime/win32hle/gdidc.c
++++ b/runtime/win32hle/gdidc.c
+@@ -820,6 +820,9 @@ static void g_LineTo(void) {                             /* Bresenham cp -> (x,y
+  * back-buffer-to-window blit is ---- */
+ static void blt(dc_t *dst, int dx, int dy, int w, int h, dc_t *src, int sx, int sy, int sw, int sh) {
+     if (!dst || !dst->px || !src || !src->px || w <= 0 || h <= 0) return;
++    /* Both DCs express their coordinates in logical space. */
++    dx += dst->vox - dst->wox; dy += dst->voy - dst->woy;
++    sx += src->vox - src->wox; sy += src->voy - src->woy;
+     int same = src->bpp == dst->bpp && src->is555 == dst->is555 && src->bpp != 8;
+     if (dst->win) g_win_seq++;
+     for (int j = 0; j < h; j++) {
+diff --git a/runtime/win32hle/user32.c b/runtime/win32hle/user32.c
+index b4e7ec8..31f85c7 100644
+--- a/runtime/win32hle/user32.c
++++ b/runtime/win32hle/user32.c
+@@ -6,9 +6,9 @@
+  * and WM_TIMER generated as Windows generates them; focus, capture and
+  * activation; dialogs built from their templates; and the standard controls
+  * (button, static, edit, list box, combo box, trackbar, ...) as procedures
+- * that keep their state and notify their parents. Nothing is drawn: a game
+- * that paints its own controls (Westwood's menus) paints them into its own
+- * surfaces, and a presenter (present.c, or a host's) shows those.
++ * that keep their state and notify their parents. Ordinary dialogs, buttons,
++ * static labels/bitmaps and selection fields paint through the GDI surface.
++ * Owner-drawn controls continue to call the guest, which paints its own surfaces.
+  *
+  * Every window procedure is called through hle_call_guest, the lifted ones
+  * and these built-in ones alike (the built-ins are registered shims), so a
+@@ -759,6 +759,7 @@ static uint32_t def_proc(uint32_t h, uint32_t m, uint32_t w, uint32_t l) {
+     case WM_NCHITTEST: return 1;                         /* HTCLIENT */
+     case WM_SETTEXT:
+         snprintf(x->text, sizeof x->text, "%s", l ? (const char *)hle_ptr(l) : "");
++        invalidate(x, 0);
+         return 1;
+     case WM_GETTEXT: {
+         uint32_t n = (uint32_t)strlen(x->text);
+@@ -769,7 +770,7 @@ static uint32_t def_proc(uint32_t h, uint32_t m, uint32_t w, uint32_t l) {
+         return n;
+     }
+     case WM_GETTEXTLENGTH: return (uint32_t)strlen(x->text);
+-    case WM_SETFONT: x->font = w; return 0;
++    case WM_SETFONT: x->font = w; if (l) invalidate(x, 0); return 0;
+     case WM_GETFONT: return x->font;
+     case WM_MOUSEACTIVATE: return 1;                     /* MA_ACTIVATE */
+     case WM_SETCURSOR: return 0;
+@@ -807,6 +808,185 @@ static void u_DefWindowProcA(void) { RET(def_proc(A32(0), A32(1), A32(2), A32(3)
+ static void u_DefFrameProcA(void)    { RET(def_proc(A32(0), A32(2), A32(3), A32(4)), 5); }
+ static void u_DefMDIChildProcA(void) { RET(def_proc(A32(0), A32(1), A32(2), A32(3)), 4); }
+ 
++/* Classic, non-owner-drawn controls. Use the same GDI window surface that
++ * screen.c presents; it used to remain absent while WM_PAINT was validated.
++ * Allocate lazily so DirectDraw-only games retain their existing surface path.
++ * This is a small classic-style subset, not a theme or full USER32 renderer. */
++static uint32_t *g_control_pixels;
++static size_t g_control_capacity;
++static uint32_t ui_call(const char *name, unsigned n, const uint32_t *args) {
++    return hle_call_guest(hle_resolve(name), n, args);
++}
++#define UI_CALL(name, ...) ui_call(name, sizeof((uint32_t[]){__VA_ARGS__}) / sizeof(uint32_t), (uint32_t[]){__VA_ARGS__})
++static uint32_t ui_begin(win_t *x) {
++    const uint8_t *px;
++    int w, h, pitch, bpp, ox, oy;
++    unsigned seq;
++    if (!visible(x)) return 0;
++    if (!hle_gdi_window_frame(&px, &w, &h, &pitch, &bpp, &seq)) {
++        if (g_screen_w <= 0 || g_screen_h <= 0 || g_screen_w > 8192 || g_screen_h > 8192) return 0;
++        size_t count = (size_t)g_screen_w * g_screen_h;
++        if (count > g_control_capacity) {
++            uint32_t *next = realloc(g_control_pixels, count * sizeof(*next));
++            if (!next) return 0;
++            g_control_pixels = next, g_control_capacity = count;
++        }
++        memset(g_control_pixels, 0, count * sizeof(*g_control_pixels));
++        hle_gdi_window_surface((uint8_t *)g_control_pixels, g_screen_w, g_screen_h, g_screen_w * 4, 32);
++    }
++    uint32_t dc = hle_gdi_window_dc();
++    origin(x, &ox, &oy);
++    UI_CALL("SetViewportOrgEx", dc, ox, oy, 0);
++    UI_CALL("SetBkMode", dc, 1);
++    UI_CALL("SetTextColor", dc, x->style & WS_DISABLED ? 0x808080 : 0);
++    if (x->font) UI_CALL("SelectObject", dc, x->font);
++    return dc;
++}
++static void ui_fill(uint32_t dc, int l, int t, int r, int b, uint32_t color) {
++    if (l >= r || t >= b) return;
++    uint32_t mark = hle_scratch_mark();
++    int rect[4] = {l,t,r,b};
++    uint32_t brush = UI_CALL("CreateSolidBrush", color);
++    UI_CALL("FillRect", dc, hle_scratch_copy(rect, sizeof rect), brush);
++    UI_CALL("DeleteObject", brush);
++    hle_scratch_release(mark);
++}
++static void ui_edge(uint32_t dc, int l, int t, int r, int b, int sunken) {
++    uint32_t top = sunken ? 0x808080 : 0xffffff, bottom = sunken ? 0xffffff : 0x404040;
++    ui_fill(dc,l,t,r,t+1,top); ui_fill(dc,l,t,l+1,b,top);
++    ui_fill(dc,l,b-1,r,b,bottom); ui_fill(dc,r-1,t,r,b,bottom);
++}
++static void ui_text(uint32_t dc, const char *raw, int l, int t, int r, int b, int align, int vcenter) {
++    char text[512]; size_t n = 0;
++    /* Ampersand introduces a mnemonic, && is a literal ampersand. */
++    for (size_t i=0; raw[i] && n+1<sizeof text; i++) {
++        if (raw[i]=='&') { if (raw[i+1]=='&') i++; else continue; }
++        text[n++]=raw[i];
++    }
++    text[n]=0;
++    uint32_t mark=hle_scratch_mark();
++    uint32_t size=hle_scratch_copy((int[2]){0,0}, 8);
++    char *line=text;
++    while (*line) {
++        char *next=strchr(line,'\n');
++        if (next) *next=0;
++        size_t len=strlen(line);
++        if (len && line[len-1]=='\r') line[--len]=0;
++        uint32_t str=hle_scratch_copy(line,len+1);
++        UI_CALL("GetTextExtentPoint32A",dc,str,len,size);
++        int width=(int)MEM32(size), height=(int)MEM32(size+4);
++        int x=align==1 ? l+(r-l-width)/2 : align==2 ? r-width : l;
++        int y=vcenter ? t+(b-t-height)/2 : t;
++        UI_CALL("TextOutA",dc,x,y,str,len);
++        if (!next) break;
++        line=next+1; t+=height;
++    }
++    hle_scratch_release(mark);
++}
++static void ui_end(uint32_t dc) {
++    hle_gdi_release_dc(dc);
++    hle_gdi_window_touched();
++}
++static void paint_dialog(win_t *x) {
++    uint32_t dc=ui_begin(x);
++    if (!dc) return;
++    ui_fill(dc,-3,-3,x->w+3,x->h+3,0xc0c0c0);
++    ui_edge(dc,-3,-3,x->w+3,x->h+3,0);
++    if ((x->style & 0x00c00000u)==0x00c00000u) {
++        ui_fill(dc,-3,-21,x->w+3,-2,0xc0c0c0);
++        ui_edge(dc,-3,-21,x->w+3,x->h+3,0);
++        ui_fill(dc,0,-18,x->w,-2,0x800000);
++        UI_CALL("SetTextColor",dc,0xffffff);
++        ui_text(dc,x->text,3,-18,x->w-3,-2,0,1);
++    }
++    /* Repainting a parent covers its controls, so schedule each visible child. */
++    for (int i=0;i<MAX_WIN;i++)
++        if (g_win[i].used && g_win[i].parent==x->hwnd) invalidate(&g_win[i],1);
++    ui_end(dc);
++}
++static void paint_button(win_t *x) {
++    uint32_t dc=ui_begin(x), bs=x->style & 15u;
++    if (!dc) return;
++    uint32_t fg=x->style & WS_DISABLED ? 0x808080 : 0;
++    if (bs==7) { /* BS_GROUPBOX: background belongs to the parent. */
++        ui_edge(dc,0,6,x->w,x->h,1);
++        uint32_t mark=hle_scratch_mark(), size=hle_scratch_copy((int[2]){0,0},8);
++        UI_CALL("GetTextExtentPoint32A",dc,hle_scratch_copy(x->text,strlen(x->text)+1),strlen(x->text),size);
++        ui_fill(dc,6,0,12+(int)MEM32(size),13,0xc0c0c0);
++        ui_text(dc,x->text,9,0,x->w-3,13,0,0);
++        hle_scratch_release(mark);
++    } else if (bs==2 || bs==3 || bs==4 || bs==5 || bs==6 || bs==9) {
++        int y=(x->h-13)/2;
++        ui_fill(dc,0,0,x->w,x->h,0xc0c0c0);
++        if (bs==4 || bs==9) { /* classic radio circle */
++            for (int row=0;row<13;row++) {
++                int inset=(row==0 || row==12) ? 4 : (row==1 || row==11) ? 2 : (row==2 || row==10) ? 1 : 0;
++                ui_fill(dc,inset,y+row,13-inset,y+row+1,fg);
++                if (row>0 && row<12) ui_fill(dc,inset+1,y+row,12-inset,y+row+1,0xffffff);
++            }
++            if (x->check) { ui_fill(dc,5,y+4,8,y+9,fg); ui_fill(dc,4,y+5,9,y+8,fg); }
++        } else {
++            ui_fill(dc,0,y,13,y+13,0xffffff); ui_edge(dc,0,y,13,y+13,1);
++            if (x->check) for (int i=0;i<7;i++) {
++                int cy=i<3 ? y+6+i : y+11-i;
++                ui_fill(dc,3+i,cy,4+i,cy+2,fg);
++            }
++        }
++        ui_text(dc,x->text,17,0,x->w,x->h,0,1);
++    } else {
++        ui_fill(dc,0,0,x->w,x->h,0xc0c0c0);
++        if (bs==1) ui_edge(dc,0,0,x->w,x->h,1);
++        int inset=bs==1 ? 1 : 0;
++        ui_edge(dc,inset,inset,x->w-inset,x->h-inset,x->state);
++        ui_text(dc,x->text,x->state ? 2 : 0,x->state ? 2 : 0,x->w,x->h,1,1);
++    }
++    ui_end(dc);
++}
++static uint32_t load_bitmap(uint32_t hinst, uint32_t name, int from_file);
++static void paint_static(win_t *x) {
++    uint32_t dc=ui_begin(x), ss=x->style & 31u;
++    if (!dc) return;
++    if (ss==14 && x->extra[0]) { /* SS_BITMAP */
++        uint32_t bmp=x->extra[0];
++        if (bmp<0x10000) bmp=load_bitmap(x->hinst,bmp,0);
++        uint32_t mark=hle_scratch_mark(), obj=hle_scratch_copy((uint32_t[6]){0},24);
++        if (UI_CALL("GetObjectA",bmp,24,obj)) {
++            int w=(int)MEM32(obj+4), h=(int)MEM32(obj+8);
++            uint32_t mem=UI_CALL("CreateCompatibleDC",dc);
++            UI_CALL("SelectObject",mem,bmp);
++            int dx=x->style & 0x200u ? (x->w-w)/2 : 0, dy=x->style & 0x200u ? (x->h-h)/2 : 0;
++            UI_CALL("BitBlt",dc,dx,dy,w,h,mem,0,0,0x00cc0020u);
++            UI_CALL("DeleteDC",mem);
++        }
++        hle_scratch_release(mark);
++    } else if (ss<=2 || ss==12) {
++        ui_fill(dc,0,0,x->w,x->h,0xc0c0c0);
++        ui_text(dc,x->text,0,0,x->w,x->h,ss<=2 ? ss : 0,(x->style & 0x200u)!=0);
++    }
++    ui_end(dc);
++}
++static void paint_selection(win_t *x) {
++    uint32_t dc=ui_begin(x);
++    if (!dc) return;
++    ui_fill(dc,0,0,x->w,x->h,x->style & WS_DISABLED ? 0xc0c0c0 : 0xffffff);
++    ui_edge(dc,0,0,x->w,x->h,1);
++    if (x->kind==K_COMBOBOX) {
++        int bx=x->w-18;
++        ui_fill(dc,bx,1,x->w-1,x->h-1,0xc0c0c0);
++        ui_edge(dc,bx,1,x->w-1,x->h-1,0);
++        for(int i=0;i<4;i++) ui_fill(dc,bx+5+i,x->h/2-2+i,bx+12-i,x->h/2-1+i,0);
++        ui_text(dc,x->cursel>=0 && x->cursel<x->nitems ? x->items[x->cursel].text : x->text,3,0,bx-2,x->h,0,1);
++    } else {
++        for (int row=0; 2+(row+1)*x->item_h<x->h && x->top+row<x->nitems; row++) {
++            int selected=x->top+row==x->cursel, t=2+row*x->item_h;
++            if(selected) ui_fill(dc,2,t,x->w-2,t+x->item_h,0x800000);
++            UI_CALL("SetTextColor",dc,selected ? 0xffffff : 0);
++            ui_text(dc,x->items[x->top+row].text,3,t,x->w-2,t+x->item_h,0,0);
++        }
++    }
++    ui_end(dc);
++}
++
+ /* ---- the standard controls ---- */
+ static void owner_draw(win_t *x, uint32_t type, int item, uint32_t state, int l, int t, int r, int b) {
+     win_t *p = W(x->parent);
+@@ -867,6 +1047,7 @@ static uint32_t button_proc(win_t *x, uint32_t m, uint32_t w, uint32_t l) {
+     case WM_PAINT:
+         if (bs == 0xB) owner_draw(x, 4 /* ODT_BUTTON */, 0, (x->state ? 1u : 0u) | (g_focus == h ? 0x10u : 0u) |
+                                   (x->style & WS_DISABLED ? 4u : 0u), 0, 0, x->w, x->h);
++        else paint_button(x);
+         if ((x = W(h))) x->inval = 0;
+         return 0;
+     default: return def_proc(h, m, w, l);
+@@ -877,10 +1058,11 @@ static uint32_t static_proc(win_t *x, uint32_t m, uint32_t w, uint32_t l) {
+     switch (m) {
+     case WM_NCHITTEST: return x->style & 0x100u ? 1u : 0xFFFFFFFFu;   /* SS_NOTIFY, else HTTRANSPARENT */
+     case WM_LBUTTONDOWN: if (x->style & 0x100u) notify(x, 0); return 0;   /* STN_CLICKED */
+-    case 0x0172u: { uint32_t o = x->extra[0]; x->extra[0] = l; return o; }   /* STM_SETIMAGE */
++    case 0x0172u: { uint32_t o = x->extra[0]; x->extra[0] = l; invalidate(x, 0); return o; }   /* STM_SETIMAGE */
+     case 0x0173u: return x->extra[0];                    /* STM_GETIMAGE */
+     case WM_PAINT:
+         if ((x->style & 0x1Fu) == 0xDu) owner_draw(x, 5 /* ODT_STATIC */, 0, 0, 0, 0, x->w, x->h);   /* SS_OWNERDRAW */
++        else paint_static(x);
+         if ((x = W(x->hwnd))) x->inval = 0;
+         return 0;
+     default: return def_proc(x->hwnd, m, w, l);
+@@ -1056,6 +1238,7 @@ static void paint_list(win_t *x) {
+                 if (!(x = W(h))) return;
+             }
+     }
++    else paint_selection(x);
+     if ((x = W(h))) x->inval = 0;
+ }
+ static uint32_t listbox_proc(win_t *x, uint32_t m, uint32_t w, uint32_t l) {
+@@ -1212,7 +1395,7 @@ static uint32_t dialog_proc(win_t *x, uint32_t m, uint32_t w, uint32_t l) {
+     }
+     switch (m) {
+     case WM_CLOSE: q_push(h, WM_COMMAND, IDCANCEL, 0); return 0;
+-    case WM_PAINT: x->inval = 0; return 0;
++    case WM_PAINT: paint_dialog(x); x->inval = 0; return 0;
+     case WM_ERASEBKGND: return 1;
+     case WM_GETDLGCODE: return 0;
+     default: return def_proc(h, m, w, l);

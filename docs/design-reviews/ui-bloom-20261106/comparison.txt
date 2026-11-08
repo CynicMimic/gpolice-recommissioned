@@ -1,0 +1,11 @@
+Selective HUD and menu bloom
+
+Selective HUD and menu bloom
+
+The added outer halo uses the existing strength of 100. Original phosphor and CRT remain in both views. HUD captures are from a frozen scene; the radar and FPS can still animate.
+
+HUDControl Setup
+
+Bloom offBloom on
+
+Bloom comparison capture

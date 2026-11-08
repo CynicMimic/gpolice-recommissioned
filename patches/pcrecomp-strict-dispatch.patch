@@ -1,0 +1,35 @@
+diff --git a/runtime/recomp32/recomp_types.h b/runtime/recomp32/recomp_types.h
+--- a/runtime/recomp32/recomp_types.h
++++ b/runtime/recomp32/recomp_types.h
+@@ -1189,6 +1189,14 @@
+     g_cur_func = _caller;  /* the callee RECOMP_ENTER clobbered it */ \
+ } while(0)
+ 
++/* A strict AOT host must never turn an unresolved target into a successful
++ * return value. Keep the upstream permissive default for other projects. */
++#ifdef RECOMP_STRICT_DISPATCH
++#define RECOMP_DISPATCH_MISS() abort()
++#else
++#define RECOMP_DISPATCH_MISS() ((void)0)
++#endif
++
+ /* Indirect call through dispatch */
+ #define RECOMP_ICALL(target_va) do { \
+     uint32_t _va = (uint32_t)(target_va); \
+@@ -1213,6 +1221,7 @@
+          * (Nocturne's CRT init runner lost its saved registers that way and \
+          * skipped ~90 static constructors after its first unlifted entry.) */ \
+         fprintf(stderr, "ICALL: unresolved VA 0x%08X from 0x%08X\n", _va, g_cur_func); \
++        RECOMP_DISPATCH_MISS(); \
+         eax = 0; \
+     } \
+ } while(0)
+@@ -1230,7 +1239,7 @@
+     if (_fn) { RECOMP_FLAGS_OUT(); RECOMP_REGS_OUT(); _fn(); RECOMP_REGS_IN(); } \
+     else if (_va == RECOMP_RETADDR) { /* setjmp and friends return by jumping \
+         to the saved return address; that is a return, not a missing target. */ } \
+-    else { fprintf(stderr, "ITAIL: unresolved VA 0x%08X from 0x%08X\n", _va, g_cur_func); } \
++    else { fprintf(stderr, "ITAIL: unresolved VA 0x%08X from 0x%08X\n", _va, g_cur_func); RECOMP_DISPATCH_MISS(); } \
+ } while(0)
+ 
+ /* `push target; ret` (Lifter dos=True): a jump to a computed address. Its own

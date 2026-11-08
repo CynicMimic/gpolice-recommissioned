@@ -1,0 +1,52 @@
+{
+  "source": "../../replacements/loading-artwork-1536x1024.png",
+  "crops_xywh": {
+    "logo": [
+      114,
+      85,
+      1279,
+      675
+    ],
+    "label": [
+      495,
+      768,
+      556,
+      159
+    ]
+  },
+  "logical_reference": [
+    640,
+    480
+  ],
+  "original_tile_origin": [
+    155,
+    120
+  ],
+  "original_label_origin": [
+    278,
+    280
+  ],
+  "original_source": [
+    0,
+    1,
+    127,
+    127
+  ],
+  "original_tile_destination": [
+    128,
+    128
+  ],
+  "original_logo_opaque_bounds": [
+    31,
+    4,
+    300,
+    128
+  ],
+  "original_label_opaque_bounds": [
+    1,
+    2,
+    87,
+    26
+  ],
+  "placement": "Fit each crop inside its original visible bounds with one uniform scale; centre the 640x480 layout in the actual viewport."
+}

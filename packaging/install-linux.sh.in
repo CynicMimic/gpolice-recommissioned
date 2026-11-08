@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# G-Police: Recommissioned Linux beta. Run with bash; never run the whole installer as root.
+set -euo pipefail
+die() { printf '\n%s\n' "$*" >&2; exit 1; }
+if [[ ${1:-} == --help ]]; then
+    printf '%s\n' 'G-Police: Recommissioned' \
+      'bash install-linux.sh [--source /path/disc.cue] [--target /new/folder] [--no-deps]' \
+      'Use --check to check dependencies without installing anything.' \
+      '--source is the original PC OEM v1.19.2 disc image, CD drive, or its folder.' \
+      '--target is the game installation folder. The default is /Games/G-Police.' \
+      'Keep GPoliceRecommissioned.data beside this script. Place your disc image here for automatic detection.'
+    exit 0
+fi
+[[ $EUID != 0 ]] || die 'Run this as your normal user. Setup uses sudo only for approved packages or to create the default game folder.'
+no_deps=0; check=0; args=(); source_path=''
+while (($#)); do
+    case $1 in
+      --no-deps) no_deps=1; shift;;
+      --check) check=1; shift;;
+      --source|--target)
+        (($# >= 2)) && [[ -n $2 && $2 != --* ]] || die "Missing value after $1"
+        if [[ $1 == --source ]]; then source_path=$2; fi
+        args+=("$1" "$2"); shift 2;;
+      *) die "Unknown option: $1 (use --help)";;
+    esac
+done
+script=${BASH_SOURCE[0]}
+case $script in
+    */*) here=$(cd -- "${script%/*}/" && pwd -P);;
+    *) here=$PWD;;
+esac
+data="$here/GPoliceRecommissioned.data"
+expected='@PAYLOAD_SHA256@'
+shopt -s nullglob nocaseglob
+local_media=("$here"/*.{bin,cue,img,iso} "$here"/[g]police.exe "$here"/*/[g]police.exe)
+shopt -u nullglob nocaseglob
+can_link() {
+    cc -std=c11 -x c - -o /dev/null "$@" >/dev/null 2>&1
+}
+find_tools() {
+    missing=()
+    local tool version compiler_ok=1
+    if command -v uname >/dev/null; then
+        [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'This release requires x86-64 Linux.'
+    fi
+    for tool in uname env dirname mkdir mktemp rm realpath sha256sum chown; do
+        if ! command -v "$tool" >/dev/null; then missing+=(coreutils); break; fi
+    done
+    command -v bash >/dev/null || missing+=(bash)
+    command -v sh >/dev/null || missing+=(dash)
+    if python3 -c 'import sys; sys.exit(sys.version_info < (3,11))' >/dev/null 2>&1; then
+        if ! python3 - <<'PY' >/dev/null 2>&1
+import pathlib, tempfile, venv
+with tempfile.TemporaryDirectory() as work:
+    venv.EnvBuilder(with_pip=True).create(pathlib.Path(work) / "venv")
+PY
+        then missing+=(python3-venv); fi
+        python3 -c 'import ctypes; ctypes.CDLL("libGL.so.1")' >/dev/null 2>&1 || missing+=(libgl1)
+    else
+        missing+=(python3 python3-venv)
+    fi
+    version=$(cmake --version 2>/dev/null) || version=''
+    if [[ ! $version =~ ^cmake[[:space:]]version[[:space:]]([0-9]+)\.([0-9]+) ]] ||
+       (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 20) )); then
+        missing+=(cmake)
+    fi
+    if can_link -pthread -lm <<< $'#include <stdint.h>\n#include <pthread.h>\nint main(void) { return 0; }'; then
+        can_link -l:libSDL2-2.0.so.0 <<< $'#include <SDL2/SDL.h>\n#include <SDL2/SDL_opengl.h>\nint main(void) { return SDL_Init(0); }' || missing+=(libsdl2-dev)
+        can_link -l:libSDL2_ttf-2.0.so.0 <<< $'#include <SDL2/SDL_ttf.h>\nint main(void) { return TTF_Init(); }' || missing+=(libsdl2-ttf-dev)
+    else
+        compiler_ok=0
+        [[ -r /usr/include/SDL2/SDL.h && -r /usr/include/SDL2/SDL_opengl.h ]] || missing+=(libsdl2-dev)
+        [[ -r /usr/include/SDL2/SDL_ttf.h ]] || missing+=(libsdl2-ttf-dev)
+    fi
+    if ((compiler_ok == 0)) || ! command -v make >/dev/null; then missing+=(build-essential); fi
+    if ! command -v ar >/dev/null || ! command -v ranlib >/dev/null; then missing+=(binutils); fi
+    command -v isoinfo >/dev/null || missing+=(genisoimage)
+    optical=0
+    if [[ -b $source_path || $source_path =~ ^/dev/(sr[0-9]+|cdrom[0-9]*)$ ]] ||
+       { [[ -z $source_path && ${#local_media[@]} == 0 ]] && compgen -G '/dev/sr[0-9]*' >/dev/null; }; then
+        optical=1
+        command -v cdparanoia >/dev/null || missing+=(cdparanoia)
+    fi
+    command -v flock >/dev/null || missing+=(util-linux)
+    command -v tar >/dev/null || missing+=(tar)
+    command -v gzip >/dev/null || missing+=(gzip)
+}
+find_tools
+if ((${#missing[@]})); then
+    printf 'Missing dependencies: %s\n' "${missing[*]}"
+    printf '%s\n' 'Required versions: Python 3.11 or newer and CMake 3.20 or newer.'
+    ((check == 0 && no_deps == 0)) || exit 1
+    command -v sudo >/dev/null && command -v apt-get >/dev/null || die 'Install the dependencies using your distribution package manager, then rerun setup.'
+    printf '%s\n' 'sudo apt-get update'
+    printf 'sudo apt-get install -- '; printf '%q ' "${missing[@]}"; printf '\n'
+    printf '%s\n' 'These commands use your configured repositories. The package manager will show its download and disk-space requirements.'
+    read -r -p 'Run these commands? [y/N] ' answer || exit 1
+    [[ $answer == y || $answer == Y || $answer == yes ]] || die 'Cancelled. No packages were installed.'
+    sudo apt-get update
+    sudo apt-get install -- "${missing[@]}"
+    find_tools
+    ((${#missing[@]} == 0)) || die "Dependencies still missing: ${missing[*]}. Check your distribution versions or tool paths."
+fi
+printf 'Using %s\n' "$(python3 --version)"
+if ((check)); then
+    printf '%s\n' 'System dependency checks passed. Setup verifies the disc, and starting the game tests the graphics driver and sound.'
+    if ((optical)); then
+        printf '%s\n' 'Physical CD reader (cdparanoia) found.'
+    else
+        printf '%s\n' 'For a physical CD, also run: bash install-linux.sh --check --source /dev/sr0'
+    fi
+    exit 0
+fi
+[[ -r $data ]] || die 'Keep GPoliceRecommissioned.data in the same folder as install-linux.sh.'
+actual=$(sha256sum < "$data"); actual=${actual%% *}
+[[ $actual == "$expected" ]] || die 'Shared data checksum failed. Use the data file supplied with this installer.'
+work=$(mktemp -d -t gpolice-setup.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/source"
+printf '%s\n' 'Extracting shared installation data...'
+tar -xzf "$data" --no-same-owner -C "$work/source"
+python3 "$work/source/scripts/linux_install.py" install --media-dir "$here" "${args[@]}"

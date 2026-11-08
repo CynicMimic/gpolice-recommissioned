@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-02",
+  "baseline_commit": "c2ecca2",
+  "binary_sha256": "db0a0a2a0af51d7509941caf0f3d824890388ca4e48708239d01d3ca17e15911",
+  "baseline_binary_sha256": "0abbdc030c67f2032d2aa88e30e2fde0d99e2ac7814bf896728afd96e41cbc52",
+  "ctest": {
+    "passed": 95,
+    "failed": 0,
+    "log": "local/shadow-opt-20261102/ctest-final.log"
+  },
+  "equivalence": {
+    "model_pose_height_cases": 612,
+    "distinct_models": 102,
+    "silhouette_comparison": "bit-identical pieces",
+    "receiver_comparison": "same XYZ, alpha, status and ordering",
+    "replayed_frames": 60,
+    "casters": 36,
+    "receiver_triangles": 10000,
+    "replay_comparison": "same ordered output digest, nonempty output every frame",
+    "cpu_ms_per_frame_before": 4.09,
+    "cpu_ms_per_frame_after": 1.416,
+    "cpu_reduction_percent": 65.4,
+    "scope": "deterministic CPU fixture, including both receiver collectors, index construction, vehicle pose cache and clipping; projection/draw mocked, not whole-game FPS",
+    "log": "local/shadow-opt-20261102/equivalence.log"
+  },
+  "sanitizers": {
+    "address_and_undefined": "passed",
+    "leak_detection": false,
+    "log": "local/shadow-opt-20261102/sanitizer.log"
+  }
+}

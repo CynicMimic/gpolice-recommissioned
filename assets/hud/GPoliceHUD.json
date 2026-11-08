@@ -1,0 +1,952 @@
+{
+  "signature": "GPHUD004",
+  "sha256": "e4d173ebfe558ae5d310551eaf0ef96f07727912d76d738669393d4e295c203d",
+  "bytes": 190226364,
+  "planes": [
+    "phosphor",
+    "core"
+  ],
+  "entries": [
+    {
+      "id": 7064,
+      "key": "7064-gph6",
+      "handle": "0x514d50",
+      "source_size": [
+        32,
+        16
+      ],
+      "size": [
+        320,
+        192
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "5824f037d94ab75ec3fbeecc37547416aa0cfec476eda9e80dc87028d3a2a608",
+      "source_rgba_sha256": "063a28e1740ae758966515e3f3f5ffc1f2d8f284176f257c7f4b441d9c04879d",
+      "review_svg_sha256": "e95ba48f302633d4f74718a1bcc8bd40c1620bda3f0d3d4d7b964a7eccf832f6"
+    },
+    {
+      "id": 7066,
+      "key": "7066-radrcolr",
+      "handle": "0x514d58",
+      "source_size": [
+        128,
+        32
+      ],
+      "size": [
+        1088,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "6dcb708efb4e943ae803e1bd8c5367ea7811a4f3454c4f74f4b2ea9453aa50de",
+      "source_rgba_sha256": "bc05acd1b389f96ed094a0c1f12a1e3c25bfaa962a5f594ad335aaffdbbc7eb8",
+      "review_svg_sha256": "fe2e03bcc5f2c31b4e53abc10540859c0285cd3922754b5fd3052be31c35b60f"
+    },
+    {
+      "id": 7067,
+      "key": "7067-radrline",
+      "handle": "0x514d5c",
+      "source_size": [
+        128,
+        32
+      ],
+      "size": [
+        1088,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "38317c3cbea8887a318bdb44a3a499800d9d54d2783f72b4f9bd9f2095631edb",
+      "source_rgba_sha256": "173d98616d15fdac47608185e73e1e1480ba49cc9bf2e4ba626a02130a2ee919",
+      "review_svg_sha256": "53457fa088ae331e46007155682643eb4cb1ade854f181d80fbc35ea7603eb17"
+    },
+    {
+      "id": 7068,
+      "key": "7068-barcolr1",
+      "handle": "0x514d60",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ab97665bb060223aca54c738eb18f44760df95f5d10cd7a8da864f91576b2a04",
+      "source_rgba_sha256": "9ae0f2d727f036aa1f48e1e6b832ad950108aca72eadb6caeaa322c8172656d9",
+      "review_svg_sha256": "90cfc6538bf7097da986e307ac9be6ed51943e497d3b6e656b377fcd3ff176f9"
+    },
+    {
+      "id": 7069,
+      "key": "7069-barcolr2",
+      "handle": "0x514d64",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "583bc654fede0bd4d0685e3aa09d188ef68670fe4efaa88175d30415abe44c09",
+      "source_rgba_sha256": "ed09756004c498866fa8f0509e2bc5757606038e9deaaef1c26d5f7aeb900564",
+      "review_svg_sha256": "a9cced357bab76cd8dc6fbadffe0e9564a7ab7ea6159893ffa5c2c3792eb9fb0"
+    },
+    {
+      "id": 7070,
+      "key": "7070-barline1",
+      "handle": "0x514d68",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "cc0c82a35bfe56856b8eea6484de04a26c930d7462cf78d8b2548c7bdcfd0f6b",
+      "source_rgba_sha256": "efc95f41e1131a5116b7fd9b0b6b0a95e7911e468ba00f0318e465a087735ccd",
+      "review_svg_sha256": "a91ac517e1fe5c1f84e76f6edcdd1a0e057b29c515c9b37e5b03490e8df426b7"
+    },
+    {
+      "id": 7071,
+      "key": "7071-barline2",
+      "handle": "0x514d6c",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "26e5b660e4a8e54875e658b9edf5a1bd39ff79816003b65fe1ec0b5a45ecc5fe",
+      "source_rgba_sha256": "2ac1e0bef12f71392589db09aa0bad2216576e3b9ae494f7eb2a4e94685037df",
+      "review_svg_sha256": "ece3912aff5920db99199e7e979afc70a3872f41b8eff0a472d834e4fef2a7eb"
+    },
+    {
+      "id": 7072,
+      "key": "7072-xadrcolr",
+      "handle": "0x514d70",
+      "source_size": [
+        64,
+        16
+      ],
+      "size": [
+        576,
+        192
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "024f9bb2a1fd7c1ea92802766af78c773b0b8890f6600a6c09baa346776c75bc",
+      "source_rgba_sha256": "5cc7e4f013eca647d750897f17fbac58ee2f90f1ffff68ce458cdc56d32f5084",
+      "review_svg_sha256": "9e16f333ac699d14a7662ecc41ef56bc8fa29a39c47b7db524d95735a3d97230"
+    },
+    {
+      "id": 7073,
+      "key": "7073-xadrline",
+      "handle": "0x514d74",
+      "source_size": [
+        64,
+        16
+      ],
+      "size": [
+        576,
+        192
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "2e1fb961033128edcc703d9dde777d026b88b9f534559e96af6b846bc5d41a70",
+      "source_rgba_sha256": "7cc2816ee4835c94216416b064a25da65b3620f2fb4e807d66b491a0b4e81d24",
+      "review_svg_sha256": "90d4075212a21b96dedc03ebb60e58e1876be6fecc5a5aa8d78f66a266588a27"
+    },
+    {
+      "id": 7074,
+      "key": "7074-xarcolr1",
+      "handle": "0x514d78",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "c8051564d0ad2a385586158f59b0d971d2b834e7bfa9fc2b09c142275dd6ca85",
+      "source_rgba_sha256": "a6645d0d87ed4ce3ab096eefa4bf91ac6c0d2b7f721320331db7d38bbd996bed",
+      "review_svg_sha256": "3c303cdfd850cb4e3d073e612b4d251474fccb2ec0e4e0c7c45ffe596f69c40d"
+    },
+    {
+      "id": 7075,
+      "key": "7075-xarcolr2",
+      "handle": "0x514d7c",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "8a11c374126a67046566d77400c9dfd4458c4ea6ca5b7be1d0333d64633d7c5d",
+      "source_rgba_sha256": "7357eb8d106d4a9dc1e9a74f91779e7c4cf296903e9424210ade18fb4e1ed18a",
+      "review_svg_sha256": "8a7295d379e8a5a896a94664066fa166206b56a954d0dbb54edcbad7b198ef3a"
+    },
+    {
+      "id": 7076,
+      "key": "7076-xarline1",
+      "handle": "0x514d80",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "3a15f1ebd1784cb8cba2d13df98b3cc87f0b4081fef08b205f279730b03e0dfa",
+      "source_rgba_sha256": "0462dc89b9704392ce181c578908cffff6e0d2ab39efc209fab4b4cf244929bf",
+      "review_svg_sha256": "8ea74275ccbba0940fe0e1d3e2738b597d287d6f5c3a0472d060a64a7acc650d"
+    },
+    {
+      "id": 7077,
+      "key": "7077-xarline2",
+      "handle": "0x514d84",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "1789f1db24835b99d891ce1789cc3713657a8d4e436c3f9efdf81072497103f5",
+      "source_rgba_sha256": "a2af30ee90e0173bd54a32ef35ab5e15f6e3a9fd3f4fae9171c59c2fc9782204",
+      "review_svg_sha256": "bd63a17c12bd5e20bb219e73b5443d3b1000ddfe915e5f8e25545b0e3e6bee6d"
+    },
+    {
+      "id": 7078,
+      "key": "7078-hudcirc2",
+      "handle": "0x514d88",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "14a92fad95164bd97d11ee18b59f05bd11a4566e755e2e514028e43ba44b655d",
+      "source_rgba_sha256": "7226681a6c96c6bc40d327e63aa5acdefd9c412395fe58e452c36ecd85f69219",
+      "review_svg_sha256": "a126f51f999d070c7885797a4c0a1e06cf7aa814c2767f6241107caa5dcdcf9e"
+    },
+    {
+      "id": 7079,
+      "key": "7079-hudcirc3",
+      "handle": "0x514d8c",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "b265e343da10e5544c39073e6c13f8dc0d09ab484a70ab04c266aacbc16a88ba",
+      "source_rgba_sha256": "4c975c9622f975cb6f9888c5648ed5083e89f0cccb7eb4ccaf08da2f23f5fac1",
+      "review_svg_sha256": "eb55f92638ee4937bac009d35692f7351151a025942d2aa9ae7828098b2c9c0a"
+    },
+    {
+      "id": 7080,
+      "key": "7080-hudcirc5",
+      "handle": "0x514d90",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "85c0f9215ee224c9544d659c4874826d37427eaf0695a8730a8e39b728551245",
+      "source_rgba_sha256": "01634362b19a4c65f64424710ffc4bea94da1295c8d4da9c6a997110e7c3e566",
+      "review_svg_sha256": "5611fda708db4d20e0d6391e2e90e045f50b5d9afef200e403d24beccaf33a63"
+    },
+    {
+      "id": 7081,
+      "key": "7081-hudcirc6",
+      "handle": "0x514d94",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "311efa308558c13f421962a83cb4a052100c255bda3952f7b89910ceaaa2b4fe",
+      "source_rgba_sha256": "f199663d22fca80cebfe505a5147ad16078c9d06bea933d80ff667299f8d5516",
+      "review_svg_sha256": "8d272d8ffd63fe34deeaae45de58c6f8d38efb4a147eb9429e3ecbea29ad9a8e"
+    },
+    {
+      "id": 7083,
+      "key": "7083-radar01",
+      "handle": "0x514d9c",
+      "source_size": [
+        64,
+        16
+      ],
+      "size": [
+        576,
+        192
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "d610bd6abb4bff3234127072e3f39f93949b72e5a88ccf2c72c36a32d301d477",
+      "source_rgba_sha256": "512c9c460dff72dc35594826c17881b2de50d96d5fae6176698011397654b85a",
+      "review_svg_sha256": "f374a8f6e31960f2fcb25aaf656c9dca50fa2196c17c92f914c495ba154929a0"
+    },
+    {
+      "id": 7084,
+      "key": "7084-radar02",
+      "handle": "0x514da0",
+      "source_size": [
+        64,
+        16
+      ],
+      "size": [
+        576,
+        192
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "11fe46970aff9e6d676331eb3eb8630e7038c79c1e12a57bfce12b86599a1fc1",
+      "source_rgba_sha256": "e7b659186553175448449011beeed2dc379bd41910244ddb2b187d4bf970d408",
+      "review_svg_sha256": "fe7f03af5218697c9066616dd8a66b22474280c1d09f6277f6c71258d8a64902"
+    },
+    {
+      "id": 7089,
+      "key": "7089-pshiel0",
+      "handle": "0x514db4",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "d86900461863ea7d5a94d36d583e080857b9839044b7ae346be4a12b7141ab58",
+      "review_svg_sha256": "68b19ef78d1f2cdfd5339c9ba41675958ab9d1d8869728414c100fd94910e02a"
+    },
+    {
+      "id": 7090,
+      "key": "7090-pshiel1",
+      "handle": "0x514db8",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "8e31b6dfade7afcbb08ab9626faffc96cf17fdb214f14a51f736815853445059",
+      "review_svg_sha256": "9c09f5e5424f93eaf799aa2028edd52c0118f03834d5716bb933ea2c4ae21d6c"
+    },
+    {
+      "id": 7091,
+      "key": "7091-pshiel2",
+      "handle": "0x514dbc",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "051f1e1839f1161c5c0dddab5efbf24bd98cbf339ab22bb4e48179cc1fad54dc",
+      "review_svg_sha256": "f5f8e8811b644f13fd9b2d10149e27bd87ffd0a7565ad98b134f8c42c2f7a65a"
+    },
+    {
+      "id": 7092,
+      "key": "7092-pshiel3",
+      "handle": "0x514dc0",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "aa4920c7350d5fcb19d848849b1f9e96e52656b4f3c4c0124f652110fdccb103",
+      "review_svg_sha256": "df0ed6ffd39372d744b81c72b3af8b53514f1384ebde4aa5661b9a91e57f1e6d"
+    },
+    {
+      "id": 7093,
+      "key": "7093-pshiel4",
+      "handle": "0x514dc4",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "1fc0fc5460b27211708bc0fc4290e119aa46e24c6d3283138fc6fe2131442c48",
+      "review_svg_sha256": "689ccbf7d7a874795e5ff01902e59247cb398f2f147259b5c6350b88d09516b1"
+    },
+    {
+      "id": 7094,
+      "key": "7094-pshiel5",
+      "handle": "0x514dc8",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "a62580b1e0e6534307389abe057ae1dca1b13618d566d158528e1452fe924230",
+      "review_svg_sha256": "cfdcb221c844603db9422d5b63aee400dc78fc5ef835d49a7ccba9c73eb7c1f4"
+    },
+    {
+      "id": 7095,
+      "key": "7095-pshiel6",
+      "handle": "0x514dcc",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "ff3b1893a1fb4e80b0b3d735d2f454a001759145dc5d7f7fc8cda83382e68bac",
+      "review_svg_sha256": "46c873b1a214b398bb5897a8ee66e160e8438694ad0b7ec4e11f3d93a2554fee"
+    },
+    {
+      "id": 7096,
+      "key": "7096-pshiel7",
+      "handle": "0x514dd0",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "3efa69d4c46028e2c5404484d6d4cbdbee602359fbfc61d0111ab6f9e4af5609",
+      "review_svg_sha256": "f9e9a44f23cf9c1bab621d9ca555561ed06ef5ef75dd91b5df4733717ecff20a"
+    },
+    {
+      "id": 7097,
+      "key": "7097-pshiel8",
+      "handle": "0x514dd4",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "7a89a6aa9e17a00265f1fa11d2c73aba1e528a21b0d78e5e473ae09e9741c2c9",
+      "review_svg_sha256": "d431f8cd6f1ee6c8bc2ff120da96e7c2d666c8f6dd599d4a41e9debe5ce396b4"
+    },
+    {
+      "id": 7098,
+      "key": "7098-pshiel9",
+      "handle": "0x514dd8",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "32885cbaccc6856e2b20fb5dd0cd7aa16247dc76216237ed37e1e42e01441dff",
+      "review_svg_sha256": "453be1f1613404eee07b5631c92aded760fe612de485bc4a3cbf745e517d324c"
+    },
+    {
+      "id": 7099,
+      "key": "7099-pshiel10",
+      "handle": "0x514ddc",
+      "source_size": [
+        32,
+        32
+      ],
+      "size": [
+        320,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "0b39aff79983a43b7f39e3bbe8a1784ce41c08e339daf941e9ebc42dcfa0f5c4",
+      "source_rgba_sha256": "b56e3c610f6baa439f16acaac5db99b30b5bef4139578458a6eed646bbf15530",
+      "review_svg_sha256": "5dd1135460300151fef83703c17b7c9ae3a33254d820bce1a687e31332805ffe"
+    },
+    {
+      "id": 7100,
+      "key": "7100-audcirc2",
+      "handle": "0x514de0",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "f8c792c23ddb4dafbd61843c0e5b37874486be96ce8346962d583363afb34761",
+      "source_rgba_sha256": "458655932ef15cdd86ce0cc2917ab494295e269cfbfc407609358c8c928e9bae",
+      "review_svg_sha256": "22a02ad39ffe84ca4bd16cc37d0ff0fddec2166b9b311b020769d6a39f8de85e"
+    },
+    {
+      "id": 7101,
+      "key": "7101-audcirc3",
+      "handle": "0x514de4",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "94d4bc5be06b5e768dce2af7b828801c8a5ac4b24755ca7d754308276036a12d",
+      "source_rgba_sha256": "6235a5de5c406684711cd719b5bd9616a6491cc79d8b9f498e8407eb0483e89a",
+      "review_svg_sha256": "7cedefe15a7e5fccebc898e0dec62af1cc9ca23545569ed6adb2d447f16b964f"
+    },
+    {
+      "id": 7102,
+      "key": "7102-audcirc5",
+      "handle": "0x514de8",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "d1aaf3570221cbeefbccbb1abe3d95411a493355dad3ebf2e10477643785a670",
+      "source_rgba_sha256": "ab4fa365377108026ab00d075dd073f56e0a7135a5bc82cce63905385b6bca78",
+      "review_svg_sha256": "ad178f0c721e878c349d3256594c6880164fef42de9f076e022fa0c187817695"
+    },
+    {
+      "id": 7103,
+      "key": "7103-audcirc6",
+      "handle": "0x514dec",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1088,
+        1088
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "19bc32d0315f0aae6f6750b32109d919efa7085dd59aa33dee19017efad042e7",
+      "source_rgba_sha256": "b2cbb1d84a9ffb9403b8d0ff08f08c2538e30b40b5569cb89699f4487907e9f5",
+      "review_svg_sha256": "4a1fa723bcc7e60e0aaa4fa044176b84791c0f1a19ed7c3b1f47d4302ed2104b"
+    },
+    {
+      "id": 7106,
+      "key": "7106-aradar01",
+      "handle": "0x514df8",
+      "source_size": [
+        128,
+        32
+      ],
+      "size": [
+        1088,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "aeb85717b7dc789519cf2708d190f6009679d01588b93f583aaa0f1b153acb86",
+      "source_rgba_sha256": "fdc85fd8f4709dc5c0ce91656f6379f5441f26105c4b6f3ad4d2c7d59cba435c",
+      "review_svg_sha256": "7a32246e17c25c8ac66f3d8e4885c929c34fe5bde267b2370c9275ff7c325737"
+    },
+    {
+      "id": 7107,
+      "key": "7107-aradar02",
+      "handle": "0x514dfc",
+      "source_size": [
+        128,
+        32
+      ],
+      "size": [
+        1088,
+        320
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "4f998e6596c516f7938f5117bdd4d76f8eee5787ad4bb5eda43bcee9564608ab",
+      "source_rgba_sha256": "2a2ccb67fdc1fb7beb5a07358ccb988b24e1ad63276d6d8438099a879adcda3b",
+      "review_svg_sha256": "60a8659e92c84226c86faefec1d1516fe55680307cde88f227603a27cf801b7c"
+    },
+    {
+      "id": 7112,
+      "key": "7112-ashiel0",
+      "handle": "0x514e10",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "d02658fbd6e742ef79c4f856dd4d1cff3f629a31aca378b92345fd176719217b",
+      "review_svg_sha256": "e0da4b2ac2d7e87fa048764bf9553ec26b000288edf0b848bccc4f83982bb867"
+    },
+    {
+      "id": 7113,
+      "key": "7113-ashiel1",
+      "handle": "0x514e14",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "59f281086500bbac133a46226893f8cb5d52ad017ef57ef33980f77f4e21b29c",
+      "review_svg_sha256": "47e834ef16da71bb0d2a800c086abec2064c04c357a06db93ef303c58237177c"
+    },
+    {
+      "id": 7114,
+      "key": "7114-ashiel2",
+      "handle": "0x514e18",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "bd8d01b55ebd489ea0a439b471f6ada703fef21b7354d0697739f9e3f0b746e7",
+      "review_svg_sha256": "d5b6ba98db9a64f58d5171452a54f0381e8e78ec8427c475c12a3bf70630d341"
+    },
+    {
+      "id": 7115,
+      "key": "7115-ashiel3",
+      "handle": "0x514e1c",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "8e31d5f8968753d0ff5aa7b034955d7cc373a719f5ed07016c4288c2ab47d359",
+      "review_svg_sha256": "23aac98bddfd40f3fbedc7c82817ec81917f41090c491cb1a2202fa5b3ff2d67"
+    },
+    {
+      "id": 7116,
+      "key": "7116-ashiel4",
+      "handle": "0x514e20",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "45f1a44be996933e60c4fa857e36679d33eef36b6342b20d871a437ac87dfbc6",
+      "review_svg_sha256": "07137975901e702a3835d6a444c07c56983971593c51b378c5086593fa6be9cf"
+    },
+    {
+      "id": 7117,
+      "key": "7117-ashiel5",
+      "handle": "0x514e24",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "5e90b6d23bdbbd312bff2ca4d0454827f9832a53224ef2887187a21fbe649bc8",
+      "review_svg_sha256": "554d48760f9afdc1704858b3fd1e15212fbb2a26fff21a0ccad4867121e02d53"
+    },
+    {
+      "id": 7118,
+      "key": "7118-ashiel6",
+      "handle": "0x514e28",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "8a7e121b0531addb29e458b8fc7233cf86b8e10121c7b6a2d261de3f29531f4e",
+      "review_svg_sha256": "7aec0235ac1219b7a6cfa7f36ee296a63ee28f68d440dcdaa9e70b7c2ed7122f"
+    },
+    {
+      "id": 7119,
+      "key": "7119-ashiel7",
+      "handle": "0x514e2c",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "d92b9dcefd43ca24115630acadd12dcc16263d828858ad16f1a9bfb83bc84ed0",
+      "review_svg_sha256": "e6b1302fa04542c05d27d886889fc4a1dbcd88d47c25ede87c383c91c8c974b8"
+    },
+    {
+      "id": 7120,
+      "key": "7120-ashiel8",
+      "handle": "0x514e30",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "863b5cc3a78942464d44c19cfd6aaa327800e8c6f621be83f1d79d0a8e277fb7",
+      "review_svg_sha256": "fa5681de799e6c75639eaa1459bb72497019de9622f2246f10e44644050058c7"
+    },
+    {
+      "id": 7121,
+      "key": "7121-ashiel9",
+      "handle": "0x514e34",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "68ec020944df19f487ab6786cdeb18fe4a968add437443e39f301d9112c3c9dd",
+      "review_svg_sha256": "f1cba05d7cc16abdb8a3c53718efa1e130b85e915615c4838c07b4d6813879b6"
+    },
+    {
+      "id": 7122,
+      "key": "7122-ashiel10",
+      "handle": "0x514e38",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        576,
+        576
+      ],
+      "padding": 4,
+      "atlas": false,
+      "isolated_glyphs": 0,
+      "source_bitmap_sha256": "ecfd6d2f097cb497402fcfb35ecb6419ecd0db4a2c6505b3f0546415b6e11261",
+      "source_rgba_sha256": "e61568cc055e16c25d11fd99e68b2f86c5f32e979671eb75eb273c14fdb6ffc4",
+      "review_svg_sha256": "4e3d7cd15daa1e1ef1454a33f9d5f3e42b93b8cf8801a4512b767403d81e2fdf"
+    },
+    {
+      "id": 7082,
+      "key": "7082-mazfont",
+      "handle": "0x514d98",
+      "source_size": [
+        64,
+        64
+      ],
+      "size": [
+        1024,
+        1408
+      ],
+      "padding": 4,
+      "atlas": true,
+      "isolated_glyphs": 60,
+      "source_bitmap_sha256": "63e2b8469dde345aae1d123951cd01d21654b77888e13f86de4aa364e9ab3dc9",
+      "source_rgba_sha256": "d9a96a312212ce4acb885091c9834ee6e39a2f93cdf04f5633a20f1eac307780",
+      "review_svg_sha256": "00c0bc8f01035431b12ac25d28401b39cd9c0a24704713c0915064e332b9b55a"
+    },
+    {
+      "id": 7105,
+      "key": "7105-amazfont",
+      "handle": "0x514df4",
+      "source_size": [
+        128,
+        128
+      ],
+      "size": [
+        1536,
+        2304
+      ],
+      "padding": 4,
+      "atlas": true,
+      "isolated_glyphs": 60,
+      "source_bitmap_sha256": "2c1fcc31497470204441b647de95a273507d7661f47beb86acaede77e02e3025",
+      "source_rgba_sha256": "cf7f1f66aadb2fd2ae3abdab09662d4e15baf7bdc22b63a65221ce9aece95d3f",
+      "review_svg_sha256": "321df729a6e2aedf6b0c33fb5f42ce86ab2c2d3f1ac15e138ec9036f138771c4"
+    }
+  ],
+  "segmented_digit_style": {
+    "stroke_width_design_units": 4,
+    "join": "miter",
+    "miter_limit": 2,
+    "clip": "original ink envelope",
+    "broad_sigma": 0.3,
+    "broad_opacity": 0.18,
+    "near_sigma": 0.1,
+    "near_opacity": 0.24
+  }
+}

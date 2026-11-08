@@ -1,0 +1,18 @@
+{
+  "date_local": "2026-11-08",
+  "base_revision": "4e5abca25218b7d704eb6b63e4ceafabd0c64ff0",
+  "release_elf_sha256": "e3a7583103dea7695a8c6c7050b175d10d8d4cdc1274dd45c96fbc129d0dde09",
+  "ctest": {
+    "passed": 124,
+    "failed": 0,
+    "elapsed": "36.85 sec",
+    "backend": "offscreen NVIDIA EGL and private audio"
+  },
+  "device_coverage": {
+    "observed_physical_device": "Xbox 360 Controller, named by SDL. Selection was driven using the private pointer.",
+    "virtual": "Two simultaneously attached SDL virtual devices with different raw numbering. Verified semantic mapping, active-device isolation and unplug, button and directional-axis capture. Injected SDL button 255 and fractional horizontal wheel input. Native chooser fixture tests commit, cancellation and reset under both styles."
+  },
+  "limits": [
+    "Physical actuation on additional mouse/gamepad models, Windows, and full-campaign testing were outside these checks. Raw controls on unmapped hardware depend on its reported layout."
+  ]
+}

@@ -1,0 +1,302 @@
+diff --git a/runtime/win32hle/dsound.c b/runtime/win32hle/dsound.c
+index 8880749..cdd82f6 100644
+--- a/runtime/win32hle/dsound.c
++++ b/runtime/win32hle/dsound.c
+@@ -29,13 +29,20 @@
+ #define DSERR_INVALIDCALL   0x88780032u
+ #define DSERR_PRIOLEVELNEEDED 0x88780046u
+ #define DSERR_BUFFERLOST    0x88780096u
++#define DSERR_OUTOFMEMORY   0x8007000Eu
++#define DSERR_NOINTERFACE   0x80004002u
++#define DSERR_BUFFERPLAYING 0x8878000Au
+ #define DSBCAPS_PRIMARYBUFFER 0x00000001u
++#define DSBCAPS_CTRLPOSITIONNOTIFY 0x00000100u
++#define DSBPN_OFFSETSTOP    0xFFFFFFFFu
++#define DSBNOTIFICATIONS_MAX 100000u
+ #define DSBPLAY_LOOPING     0x00000001u
+ #define DSBSTATUS_PLAYING   0x00000001u
+ #define DSBSTATUS_LOOPING   0x00000004u
+ 
+ #define OUT_RATE 44100
+ 
++typedef struct { uint32_t offset; void *event; } dsnotify;
+ typedef struct {
+     uint8_t *data;              /* the samples, guest-visible */
+     int *data_refs;             /* shared with duplicates */
+@@ -45,6 +52,9 @@ typedef struct {
+     double pos;                 /* the play cursor, in frames */
+     int volume, pan;            /* hundredths of a dB; -10000..10000 */
+     float gl, gr;
++    uint32_t object, notify_object, refs;
++    dsnotify *notify;
++    uint32_t notify_count;
+ } dsbuf;
+ 
+ static pthread_mutex_t g_mix = PTHREAD_MUTEX_INITIALIZER;
+@@ -68,6 +78,26 @@ static inline float sample(const dsbuf *b, uint32_t frame, int ch) {
+     return b->bits == 16 ? (float)*(const int16_t *)p / 32768.0f : ((float)*p - 128.0f) / 128.0f;
+ }
+ 
++/* Called under g_mix. Event references survive CloseHandle and handle reuse;
++ * the audio callback must never enter the guest machine or handle table. */
++static void notify_stop(const dsbuf *b) {
++    for (uint32_t i = 0; i < b->notify_count; i++)
++        if (b->notify[i].offset == DSBPN_OFFSETSTOP) hle_event_signal(b->notify[i].event);
++}
++static void notify_range(const dsbuf *b, double from, double length) {
++    for (uint32_t i = 0; i < b->notify_count; i++) {
++        double off = b->notify[i].offset;
++        if (b->notify[i].offset == DSBPN_OFFSETSTOP) continue;
++        if (length >= b->bytes || (off >= from && off < from + length) ||
++            (off + b->bytes >= from && off + b->bytes < from + length))
++            hle_event_signal(b->notify[i].event);
++    }
++}
++static void notify_free(dsnotify *notify, uint32_t count) {
++    for (uint32_t i = 0; i < count; i++) hle_event_release(notify[i].event);
++    free(notify);
++}
++
+ static int audio_open(void);
+ static int audio_open_once(void) { return audio_open(); }
+ 
+@@ -128,17 +158,24 @@ static void mix(void *ud, Uint8 *stream, int len) {
+         dsbuf *b = g_buf[i];
+         if (!b || !b->playing || b->primary || !b->block) continue;
+         uint32_t nframes = b->bytes / (uint32_t)b->block;
++        if (!nframes) { b->playing = 0; notify_stop(b); continue; }
+         double step = (double)b->rate / OUT_RATE;
+         for (int f = 0; f < frames && b->playing; f++) {
+             uint32_t at = (uint32_t)b->pos;
+             if (at >= nframes) {
+                 if (b->looping) { b->pos -= nframes; at = (uint32_t)b->pos; if (at >= nframes) b->pos = 0, at = 0; }
+-                else { b->playing = 0; b->pos = 0; break; }
++                else { b->playing = 0; b->pos = 0; notify_stop(b); break; }
+             }
+             float l = sample(b, at, 0), r = b->channels > 1 ? sample(b, at, 1) : l;
+             acc[2 * f] += l * b->gl;
+             acc[2 * f + 1] += r * b->gr;
+-            b->pos += step;
++            double advance = !b->looping && b->pos + step > nframes ? nframes - b->pos : step;
++            notify_range(b, b->pos * b->block, advance * b->block);
++            b->pos += advance;
++            if (b->pos >= nframes) {
++                if (b->looping) b->pos = fmod(b->pos, nframes);
++                else { b->playing = 0; b->pos = 0; notify_stop(b); }
++            }
+         }
+     }
+     for (int i = 0; i < MAX_STREAMS; i++) {
+@@ -271,7 +308,12 @@ static int audio_open(void) {
+ #define SLOT(self) MEM32((self) + 8)
+ static dsbuf *buf_of(uint32_t self) { uint32_t i = SLOT(self); return i < MAX_BUFS ? g_buf[i] : NULL; }
+ 
+-static uint32_t g_vt_ds, g_vt_buf;
++static uint32_t g_vt_ds, g_vt_buf, g_vt_notify;
++static const uint8_t iid_unknown[16] = {0,0,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46};
++static const uint8_t iid_ds[16] = {0x83,0xfa,0x9a,0x27,0x81,0x49,0xce,0x11,0xa5,0x21,0,0x20,0xaf,0x0b,0xe5,0x60};
++static const uint8_t iid_buffer[16] = {0x85,0xfa,0x9a,0x27,0x81,0x49,0xce,0x11,0xa5,0x21,0,0x20,0xaf,0x0b,0xe5,0x60};
++static const uint8_t iid_notify[16] = {0x83,0x07,0x21,0xb0,0xcd,0x89,0xd0,0x11,0xaf,0x08,0,0xa0,0xc9,0x25,0xcd,0x16};
++static int iid_is(uint32_t iid, const uint8_t expected[16]) { return iid && !memcmp(hle_ptr(iid), expected, 16); }
+ static uint32_t new_buffer(dsbuf *b) {
+     pthread_mutex_lock(&g_mix);
+     int slot = -1;
+@@ -281,22 +323,49 @@ static uint32_t new_buffer(dsbuf *b) {
+     if (slot < 0) return 0;
+     uint32_t o = hle_com_new(g_vt_buf, 12);
+     SLOT(o) = (uint32_t)slot;
++    b->object = o, b->notify_object = 0, b->refs = 1;
+     return o;
+ }
+ 
+ /* ---- IDirectSoundBuffer ---- */
++static void b_QueryInterface(void) {
++    uint32_t self = A32(0), iid = A32(1), out = A32(2), result = 0;
++    dsbuf *b = buf_of(self);
++    if (!out) RET(DSERR_INVALIDPARAM, 3);
++    MEM32(out) = 0;
++    if (!b || !iid) RET(DSERR_INVALIDPARAM, 3);
++    if (iid_is(iid, iid_unknown) || iid_is(iid, iid_buffer)) result = b->object;
++    else if (iid_is(iid, iid_notify) && !b->primary && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY)) {
++        if (!b->notify_object) {
++            b->notify_object = hle_com_new(g_vt_notify, 12);
++            SLOT(b->notify_object) = SLOT(self);
++            MEM32(b->notify_object + 4) = 0;
++        }
++        result = b->notify_object;
++    }
++    if (!result) RET(DSERR_NOINTERFACE, 3);
++    MEM32(result + 4)++, b->refs++;
++    MEM32(out) = result;
++    RET(DS_OK, 3);
++}
++static void b_AddRef(void) {
++    dsbuf *b = buf_of(A32(0));
++    if (!b) RET(0, 1);
++    b->refs++;
++    RET(++MEM32(A32(0) + 4), 1);
++}
+ static void b_Release(void) {
+     uint32_t self = A32(0), n = --MEM32(self + 4);
+-    if (!n) {
++    dsbuf *b = buf_of(self);
++    if (b && !--b->refs) {
+         pthread_mutex_lock(&g_mix);
+-        dsbuf *b = buf_of(self);
+         g_buf[SLOT(self)] = NULL;
+         pthread_mutex_unlock(&g_mix);
+-        if (b) {
+-            if (--*b->data_refs == 0) { hle_free(b->data); free(b->data_refs); }
+-            free(b);
+-        }
+-        hle_com_free(self);
++        notify_free(b->notify, b->notify_count);
++        if (--*b->data_refs == 0) { hle_free(b->data); free(b->data_refs); }
++        if (b->notify_object) hle_com_free(b->notify_object);
++        hle_com_free(b->object);
++        free(b);
+     }
+     RET(n, 1);
+ }
+@@ -313,10 +382,11 @@ static void b_GetCurrentPosition(void) {                 /* (this, &play, &write
+     pthread_mutex_lock(&g_mix);
+     uint32_t play = b->block ? (uint32_t)b->pos * (uint32_t)b->block : 0;
+     uint32_t lead = b->block ? (uint32_t)(b->rate / 100) * (uint32_t)b->block : 0;   /* 10 ms ahead */
++    int playing = b->playing;
+     pthread_mutex_unlock(&g_mix);
+     if (b->bytes) play %= b->bytes;
+     if (A32(1)) MEM32(A32(1)) = play;
+-    if (A32(2)) MEM32(A32(2)) = b->bytes ? (play + (b->playing ? lead : 0)) % b->bytes : 0;
++    if (A32(2)) MEM32(A32(2)) = b->bytes ? (play + (playing ? lead : 0)) % b->bytes : 0;
+     RET(DS_OK, 3);
+ }
+ static void b_GetFormat(void) {                          /* (this, &wfx, size, &written) */
+@@ -336,7 +406,9 @@ static void b_GetPan(void)       { dsbuf *b = buf_of(A32(0)); if (A32(1) && b) M
+ static void b_GetFrequency(void) { dsbuf *b = buf_of(A32(0)); if (A32(1) && b) MEM32(A32(1)) = (uint32_t)b->rate; RET(b ? DS_OK : DSERR_INVALIDPARAM, 2); }
+ static void b_GetStatus(void) {
+     dsbuf *b = buf_of(A32(0));
++    pthread_mutex_lock(&g_mix);
+     if (A32(1) && b) MEM32(A32(1)) = (b->playing ? DSBSTATUS_PLAYING : 0u) | (b->playing && b->looping ? DSBSTATUS_LOOPING : 0u);
++    pthread_mutex_unlock(&g_mix);
+     RET(b ? DS_OK : DSERR_INVALIDPARAM, 2);
+ }
+ static void b_Initialize(void) { RET(DSERR_INVALIDCALL, 3); }   /* already initialized */
+@@ -412,12 +484,52 @@ static void b_Stop(void) {
+     if (!b) RET(DSERR_INVALIDPARAM, 1);
+     pthread_mutex_lock(&g_mix);
+     b->playing = 0;
++    notify_stop(b);
+     pthread_mutex_unlock(&g_mix);
+     RET(DS_OK, 1);
+ }
+ static void b_Restore(void) { RET(DS_OK, 1); }
+ 
++/* ---- IDirectSoundNotify (distinct four-entry vtable) ---- */
++static void n_SetNotificationPositions(void) {
++    dsbuf *b = buf_of(A32(0));
++    uint32_t count = A32(1), array = A32(2);
++    if (!b || b->primary || (count && !array) || count > DSBNOTIFICATIONS_MAX ||
++        (count && array > UINT32_MAX - count * 8u)) RET(DSERR_INVALIDPARAM, 3);
++    pthread_mutex_lock(&g_mix);
++    int playing = b->playing;
++    pthread_mutex_unlock(&g_mix);
++    if (playing) RET(DSERR_BUFFERPLAYING, 3);
++    dsnotify *next = count ? calloc(count, sizeof *next) : NULL;
++    if (count && !next) RET(DSERR_OUTOFMEMORY, 3);
++    for (uint32_t i = 0; i < count; i++) {
++        uint32_t offset = MEM32(array + i * 8);
++        if ((offset != DSBPN_OFFSETSTOP && offset >= b->bytes) ||
++            (i && offset < next[i - 1].offset) ||
++            !(next[i].event = hle_event_retain(MEM32(array + i * 8 + 4)))) {
++            notify_free(next, i);
++            RET(DSERR_INVALIDPARAM, 3);
++        }
++        next[i].offset = offset;
++    }
++    pthread_mutex_lock(&g_mix);
++    dsnotify *old = b->notify; uint32_t old_count = b->notify_count;
++    b->notify = next, b->notify_count = count;
++    pthread_mutex_unlock(&g_mix);
++    notify_free(old, old_count);
++    RET(DS_OK, 3);
++}
++
+ /* ---- IDirectSound ---- */
++static void d_QueryInterface(void) {
++    uint32_t self = A32(0), iid = A32(1), out = A32(2);
++    if (!out) RET(DSERR_INVALIDPARAM, 3);
++    MEM32(out) = 0;
++    if (!iid) RET(DSERR_INVALIDPARAM, 3);
++    if (!iid_is(iid, iid_unknown) && !iid_is(iid, iid_ds)) RET(DSERR_NOINTERFACE, 3);
++    MEM32(self + 4)++; MEM32(out) = self;
++    RET(DS_OK, 3);
++}
+ static void d_Release(void) {
+     uint32_t self = A32(0), n = --MEM32(self + 4);
+     if (!n) hle_com_free(self);
+@@ -432,13 +544,15 @@ static void d_CreateSoundBuffer(void) {                  /* (this, &DSBUFFERDESC
+     b->channels = 2, b->bits = 16, b->rate = 22050, b->block = 4;
+     if (wfx) {
+         b->channels = MEM16(wfx + 2), b->rate = (int)MEM32(wfx + 4), b->block = MEM16(wfx + 12), b->bits = MEM16(wfx + 14);
+-        if (MEM16(wfx) != 1 || (b->bits != 8 && b->bits != 16) || b->channels < 1 || b->channels > 2) {
++        if (MEM16(wfx) != 1 || (b->bits != 8 && b->bits != 16) || b->channels < 1 || b->channels > 2 ||
++            b->block != b->channels * (b->bits / 8) || b->rate <= 0) {
+             fprintf(stderr, "[dsound] buffer format tag %u, %d bits, %d channels: not PCM this mixer plays\n", MEM16(wfx), b->bits, b->channels);
+             free(b);
+             RET(DSERR_INVALIDPARAM, 4);
+         }
+     }
+     if (b->primary) bytes = 4096 * 4;
++    if (!bytes || bytes % (uint32_t)b->block) { free(b); RET(DSERR_INVALIDPARAM, 4); }
+     b->bytes = bytes;
+     b->data = (uint8_t *)hle_alloc(bytes ? bytes : 4);
+     if (b->bits == 8) memset(b->data, 128, bytes);
+@@ -472,7 +586,9 @@ static void d_DuplicateSoundBuffer(void) {               /* (this, original, &ou
+     (*b->data_refs)++;
+     pthread_mutex_unlock(&g_mix);
+     b->playing = 0, b->pos = 0;
++    b->notify = NULL, b->notify_count = 0;
+     uint32_t o = new_buffer(b);
++    if (!o) { --*b->data_refs; free(b); }
+     MEM32(A32(2)) = o;
+     RET(o ? DS_OK : DSERR_INVALIDPARAM, 3);
+ }
+@@ -485,14 +601,14 @@ static void d_Initialize(void) { RET(DS_OK, 2); }
+ static void vtables(void) {
+     if (g_vt_ds) return;
+     static const win32hle_shim ds[] = {
+-        { "IDirectSound::QueryInterface", hle_com_QueryInterface }, { "IDirectSound::AddRef", hle_com_AddRef },
++        { "IDirectSound::QueryInterface", d_QueryInterface }, { "IDirectSound::AddRef", hle_com_AddRef },
+         { "IDirectSound::Release", d_Release }, { "IDirectSound::CreateSoundBuffer", d_CreateSoundBuffer },
+         { "IDirectSound::GetCaps", d_GetCaps }, { "IDirectSound::DuplicateSoundBuffer", d_DuplicateSoundBuffer },
+         { "IDirectSound::SetCooperativeLevel", d_SetCooperativeLevel }, { "IDirectSound::Compact", d_Compact },
+         { "IDirectSound::GetSpeakerConfig", d_GetSpeakerConfig }, { "IDirectSound::SetSpeakerConfig", d_SetSpeakerConfig },
+         { "IDirectSound::Initialize", d_Initialize }, { 0, 0 } };
+     static const win32hle_shim buf[] = {
+-        { "IDirectSoundBuffer::QueryInterface", hle_com_QueryInterface }, { "IDirectSoundBuffer::AddRef", hle_com_AddRef },
++        { "IDirectSoundBuffer::QueryInterface", b_QueryInterface }, { "IDirectSoundBuffer::AddRef", b_AddRef },
+         { "IDirectSoundBuffer::Release", b_Release }, { "IDirectSoundBuffer::GetCaps", b_GetCaps },
+         { "IDirectSoundBuffer::GetCurrentPosition", b_GetCurrentPosition }, { "IDirectSoundBuffer::GetFormat", b_GetFormat },
+         { "IDirectSoundBuffer::GetVolume", b_GetVolume }, { "IDirectSoundBuffer::GetPan", b_GetPan },
+@@ -505,6 +621,11 @@ static void vtables(void) {
+         { "IDirectSoundBuffer::Restore", b_Restore }, { 0, 0 } };
+     g_vt_ds = hle_com_vtable(ds);
+     g_vt_buf = hle_com_vtable(buf);
++    static const win32hle_shim notify[] = {
++        { "IDirectSoundNotify::QueryInterface", b_QueryInterface }, { "IDirectSoundNotify::AddRef", b_AddRef },
++        { "IDirectSoundNotify::Release", b_Release }, { "IDirectSoundNotify::SetNotificationPositions", n_SetNotificationPositions },
++        { 0, 0 } };
++    g_vt_notify = hle_com_vtable(notify);
+ }
+ 
+ static void s_DirectSoundCreate(void) {                  /* (guid, &out, outer) */
+@@ -525,7 +646,8 @@ static void s_DirectSoundEnumerateA(void) {              /* (callback, context):
+ /* CoCreateInstance(CLSID_DirectSound): the object DirectSoundCreate makes;
+  * the caller's IDirectSound::Initialize follows. */
+ static uint32_t ds_create(const uint8_t *iid, uint32_t *out) {
+-    (void)iid;
++    *out = 0;
++    if (!iid || (memcmp(iid, iid_unknown, 16) && memcmp(iid, iid_ds, 16))) return DSERR_NOINTERFACE;
+     vtables();
+     if (!audio_open()) { *out = 0; return DSERR_NODRIVER; }
+     *out = hle_com_new(g_vt_ds, 12);

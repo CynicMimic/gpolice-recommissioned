@@ -1,0 +1,7 @@
+{
+  "format": "GPUIF001: 96 byte advances; 4096x1728 alpha; fixed 16x detail",
+  "source_pack_sha256": "7fdb746118c928ec65c5482e981924db0232a2b7fff52ce82ba06c00bcffe4db",
+  "sha256": "ed5fa6f5b3298710afa245910c1f65fc34a689bb64a368356c3824dcba3425c4",
+  "copied": "!'+,-.0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+  "extended": "\"#$%&()*/;<=>?@[\\]^_`{|}~\u007f"
+}

@@ -1,0 +1,5 @@
+THIRD PASS — 2026-11-04
+
+The Interface Condensed capitals and numerals now share cap and baseline planes. Lowercase letters use a common baseline and x-height while retaining ascenders and descenders. Lowercase i is 20 percent lighter across its width. Briefing Wide T has a continuous top stroke; briefing letters share cap and baseline planes. TTF, WOFF, SVG outlines, PNG glyphs and specimens are regenerated from the same corrected geometry. Font version is 0.300. Earlier v2 review notes remain historical.
+
+The native atlas builder uses common vertical metrics and advance widths, compensates for the original one-pixel capital destination offset, and reserves the V/W shared UV strip. It no longer stretches every glyph to its old bitmap ink bounds. That integration fix is separate from these editable source corrections.

@@ -1,0 +1,29 @@
+--- a/runtime/win32hle/screen.c
++++ b/runtime/win32hle/screen.c
+@@ -49,6 +49,7 @@
+ int (*hle_screen_native_open_hook)(void *sdl_window);
+ void (*hle_screen_native_present_hook)(void);
+ void (*hle_screen_native_close_hook)(void);
++int (*hle_screen_native_point_hook)(int,int,int *,int *);
+ void hle_screen_configure(int width, int height, int vsync) {
+     if (width >= 320 && width <= 16384) g_window_w=width;
+     if (height >= 200 && height <= 16384) g_window_h=height;
+@@ -201,6 +202,7 @@
+         SDL_GetWindowSize(g_win, &ww, &wh);
+         if (ww > 0 && wh > 0) x = x * pw / ww, y = y * ph / wh;
+     }
++    if (g_native_open && hle_screen_native_point_hook && hle_screen_native_point_hook(x,y,gx,gy)) return;
+     if (g_dst.w <= 0 || g_dst.h <= 0) { *gx = x, *gy = y; return; }
+     *gx = (int)((long long)(x - g_dst.x) * w / g_dst.w);
+     *gy = (int)((long long)(y - g_dst.y) * h / g_dst.h);
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -343,6 +343,8 @@
+ extern int (*hle_screen_native_open_hook)(void *sdl_window);
+ extern void (*hle_screen_native_present_hook)(void);
+ extern void (*hle_screen_native_close_hook)(void);
++/* Optional inverse presentation transform, after HiDPI conversion. */
++extern int (*hle_screen_native_point_hook)(int,int,int *,int *);
+ void hle_screen_native_view(int logical_w,int logical_h,int x,int y,int w,int h);
+ void hle_screen_configure(int width,int height,int vsync);
+ void hle_screen_fullscreen(int on);        /* as F11 does, the settings hook told */

@@ -1,0 +1,167 @@
+{
+  "source": "User-supplied artwork preserved unchanged; native loadout 2026-11-02 and loading 2026-11-03; separate non-destructive loading crop layers",
+  "files": [
+    {
+      "file": "layers/ChatGPT Image 30 Oct 2026, 22_37_35.png",
+      "sha256": "8f75447c8cdb87493f616af4e3b4a2594d7887ecac08f775ed1942df639b27e0",
+      "bytes": 1763003
+    },
+    {
+      "file": "layers/ChatGPT Image 30 Oct 2026, 23_49_38.png",
+      "sha256": "710c1bdea0c59a47eee55b2ec8ac25e12012ac30f5bc6998a4a0f84a1957ed1e",
+      "bytes": 658584
+    },
+    {
+      "file": "layers/g-police-hangar-reconstructed-v1.png",
+      "sha256": "56d7c860e6f639d9639054664c0819b270b0bdfa76ddd093e88f81ed7f1d71bd",
+      "bytes": 843609
+    },
+    {
+      "file": "layers/g-police-mission-briefing-overlay-1448x1086-v1.png",
+      "sha256": "94d0c8703b27f00c9e09125d7819df43e9a537daa3dba43236a63c630512257f",
+      "bytes": 552353
+    },
+    {
+      "file": "layers/g-police-mission-debriefing-overlay-1448x1086-v1.png",
+      "sha256": "98b0a17d6aa4e35006c0db8802d901bd9526d97d50af1d4de8a92bbcdea3c8d9",
+      "bytes": 644097
+    },
+    {
+      "file": "replacements/ChatGPT Image 31 Oct 2026, 13_48_57.png",
+      "sha256": "7fb6d0726f31c3f2965896f9813f16852cbe1b3671b170cac92e16deca055637",
+      "bytes": 1924610
+    },
+    {
+      "file": "replacements/ChatGPT Image 31 Oct 2026, 14_12_14.png",
+      "sha256": "6f809848cb2502024969469f91b4858aec75359f2c783c38e3cd0e3c6bf9eaee",
+      "bytes": 1824342
+    },
+    {
+      "file": "replacements/g-police-mission-briefing-1448x1086-v1.png",
+      "sha256": "cb4dca2eb597af7c0ad2ef6cc6dfef9963cdd73264510e2dcadae54928c48999",
+      "bytes": 979954
+    },
+    {
+      "file": "replacements/g-police-mission-debriefing-1448x1086-v1.png",
+      "sha256": "c9c3f141803bbde9ba3dc83c2a314429470bac372ae39e592f5aab7bb5551b26",
+      "bytes": 1008262
+    },
+    {
+      "file": "GPoliceMenus.bin",
+      "sha256": "12e0789f05e0f05a03eeb84a77f3382de9ba6cd6e4608db9c21d5dccb658df81",
+      "bytes": 37743592
+    },
+    {
+      "file": "replacements/weapon-loadout-composite-1448x1086.png",
+      "sha256": "220afbc2b930e3eb496fb85b1e56e368827003d5c8b90a450f37b6a69d6d50a8",
+      "bytes": 744203
+    },
+    {
+      "file": "replacements/loading-artwork-1536x1024.png",
+      "sha256": "3b28cefb471a37295148c7080949cb520536045381441a3d172170478e8deede",
+      "bytes": 1478775
+    },
+    {
+      "file": "layers/loading/label.svg",
+      "sha256": "cbd1839854812ea655569b8c6a24f3dd6b6507d790e45f8b9fdb7074e1eb4b98",
+      "bytes": 321
+    },
+    {
+      "file": "layers/loading/layout.json",
+      "sha256": "014556b54b5a2e26e984786b7e544381a3f8a96802bce498c33f905a17cabf73",
+      "bytes": 763
+    },
+    {
+      "file": "layers/loading/logo.svg",
+      "sha256": "edbeb8ceb6984bc4c86a726f523a306d5c82a166c8690c61a3d0a39f12f1e4e0",
+      "bytes": 321
+    }
+  ],
+  "mapping": [
+    {
+      "id": 1422,
+      "label": "General menu",
+      "replacement": {
+        "source_relative_path": "replacements/ChatGPT Image 31 Oct 2026, 13_48_57.png",
+        "width": 1447,
+        "height": 1087,
+        "mode": "RGB",
+        "sha256": "7fb6d0726f31c3f2965896f9813f16852cbe1b3671b170cac92e16deca055637"
+      }
+    },
+    {
+      "id": 1430,
+      "label": "Disc insertion",
+      "replacement": null
+    },
+    {
+      "id": 1434,
+      "label": "Mission debriefing",
+      "replacement": {
+        "source_relative_path": "replacements/g-police-mission-debriefing-1448x1086-v1.png",
+        "width": 1448,
+        "height": 1086,
+        "mode": "RGB",
+        "sha256": "c9c3f141803bbde9ba3dc83c2a314429470bac372ae39e592f5aab7bb5551b26"
+      }
+    },
+    {
+      "id": 1454,
+      "label": "Mission briefing",
+      "replacement": {
+        "source_relative_path": "replacements/g-police-mission-briefing-1448x1086-v1.png",
+        "width": 1448,
+        "height": 1086,
+        "mode": "RGB",
+        "sha256": "cb4dca2eb597af7c0ad2ef6cc6dfef9963cdd73264510e2dcadae54928c48999"
+      }
+    },
+    {
+      "id": 1464,
+      "label": "Weapon loadout",
+      "replacement": {
+        "source_relative_path": "replacements/weapon-loadout-composite-1448x1086.png",
+        "width": 1448,
+        "height": 1086,
+        "mode": "RGB",
+        "sha256": "220afbc2b930e3eb496fb85b1e56e368827003d5c8b90a450f37b6a69d6d50a8"
+      },
+      "original": {
+        "name": "IMG pcwr",
+        "bytes": 614400,
+        "crc32": "a5731774",
+        "sha256": "967a84d42f59afe2ee7703fd684bffc709e70c8f1ab85e83244b131ab435e415"
+      }
+    },
+    {
+      "id": 6935,
+      "label": "Title screen",
+      "replacement": {
+        "source_relative_path": "replacements/ChatGPT Image 31 Oct 2026, 14_12_14.png",
+        "width": 1448,
+        "height": 1086,
+        "mode": "RGB",
+        "sha256": "6f809848cb2502024969469f91b4858aec75359f2c783c38e3cd0e3c6bf9eaee"
+      }
+    },
+    {
+      "id": 2037,
+      "original": "TEX loading1-4, native composite owner",
+      "replacement": {
+        "source_relative_path": "replacements/loading-artwork-1536x1024.png",
+        "sha256": "3b28cefb471a37295148c7080949cb520536045381441a3d172170478e8deede",
+        "width": 1536,
+        "height": 1024
+      }
+    }
+  ],
+  "pack_order": [
+    1422,
+    1434,
+    1454,
+    6935,
+    1464,
+    2037
+  ],
+  "previous_pack_sha256": "2fc6cfecab166cf742035555fdd27737bf0fd74653da90515c8691ad788896dc"
+}

@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "source_sha256": {
+    "cfg": "b5b4a948219e6dc4891cc4932f733080b3a89be4f31ff8ff886765fbeb3ce62c",
+    "ini": "cb18d7b464f06949904d3db8511dbd9c0cdc4831d265d0253d7f71e1ddd0bbd5"
+  },
+  "audio": {
+    "FX_Vol": "5",
+    "FX_Reverb": "OFF",
+    "FX_SampleRate": "22,050Khz",
+    "FX_Mode": "STEREO",
+    "Music_Vol": "5",
+    "Music_Ingame": "ON"
+  },
+  "graphics_profiles": {
+    "software": {
+      "Lensflare": "OFF",
+      "Filtering": "OFF",
+      "Haze": "OFF",
+      "TrafficDensity": "LOW",
+      "ViewDepth": "V_FAR",
+      "GammaCorrect": "NORMAL",
+      "AntiAliasing": "OFF",
+      "AnimTextures": "NORMAL",
+      "Resolution": "640x480"
+    },
+    "hardware1": {
+      "Lensflare": "ON",
+      "Filtering": "OFF",
+      "Haze": "ON",
+      "TrafficDensity": "HIGH",
+      "ViewDepth": "V_FAR",
+      "GammaCorrect": "NORMAL",
+      "AntiAliasing": "ON",
+      "AnimTextures": "V_HIGH",
+      "Resolution": "3200x2000"
+    },
+    "hardware2": {
+      "Lensflare": "ON",
+      "Filtering": "OFF",
+      "Haze": "ON",
+      "TrafficDensity": "LOW",
+      "ViewDepth": "MID",
+      "GammaCorrect": "NORMAL",
+      "AntiAliasing": "ON",
+      "AnimTextures": "NORMAL",
+      "Resolution": "3200x2000"
+    }
+  }
+}

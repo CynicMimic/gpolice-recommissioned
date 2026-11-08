@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-08",
+  "before_release": "46841de8c7ee2727fcdc6e9e4eacf7a512f418447a32124a940c2fd2faa8fd7d",
+  "after_release": "f51e704fdc2c1b1e4737c08e8e8ae3c3a4166d446e35c10d62adf2f41678df53",
+  "call_counts": {
+    "before": {
+      "frames": 146,
+      "calls_per_frame": {
+        "Uniform1i": 12555.0,
+        "Uniform1f": 6263.0,
+        "Uniform2f": 3196.0,
+        "Uniform4f": 3193.0,
+        "BindTexture": 6246.0,
+        "ActiveTexture": 6253.0,
+        "DrawBuffers": 3157.0,
+        "Enable": 3577.0,
+        "Disable": 6194.0,
+        "DepthFunc": 3122.0,
+        "DepthMask": 3169.0,
+        "BlendFunc": 386.0,
+        "PolygonOffset": 0.0,
+        "DrawElements": 3121.0,
+        "DrawArrays": 110.0
+      },
+      "triangles_per_frame": 16301.0,
+      "log": "local/traffic-shadow-20261108/calls-before-retry/3-count"
+    },
+    "after": {
+      "frames": 162,
+      "calls_per_frame": {
+        "Uniform1i": 225.0,
+        "Uniform1f": 590.0,
+        "Uniform2f": 101.0,
+        "Uniform4f": 404.0,
+        "BindTexture": 3345.0,
+        "ActiveTexture": 1191.0,
+        "DrawBuffers": 48.0,
+        "Enable": 239.0,
+        "Disable": 306.0,
+        "DepthFunc": 112.0,
+        "DepthMask": 72.0,
+        "BlendFunc": 40.0,
+        "PolygonOffset": 0.0,
+        "DrawElements": 3087.0,
+        "DrawArrays": 140.0
+      },
+      "triangles_per_frame": 16156.0,
+      "log": "local/traffic-shadow-20261108/calls-after-retry/3-count"
+    }
+  },
+  "tests": {
+    "tests": 123,
+    "failures": 0,
+    "disabled": 0,
+    "skipped": 0
+  },
+  "suite_seconds": 32.4
+}

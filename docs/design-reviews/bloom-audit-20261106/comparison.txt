@@ -1,0 +1,7 @@
+Selective bloom · verified comparisons
+
+Selective bloomOffOn · 100On againG switches on/off
+
+Original frozen game captures, 3200 × 2000, 2× MSAA. Missions 2 and 12 repeat exactly. Mission 35 effects continue animating, so that scene is a qualitative check. Strength 100 is the current user setting; default is 35.
+
+Frozen game comparison

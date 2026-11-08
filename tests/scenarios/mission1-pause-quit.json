@@ -1,0 +1,63 @@
+[
+  {
+    "at": 1.5,
+    "key": "Return"
+  },
+  {
+    "at": 3,
+    "key": "Return"
+  },
+  {
+    "at": 4.5,
+    "key": "Escape"
+  },
+  {
+    "at": 6,
+    "key": "Return"
+  },
+  {
+    "at": 8,
+    "key": "Return"
+  },
+  {
+    "at": 25,
+    "key": "Escape"
+  },
+  {
+    "at": 29,
+    "key": "Return"
+  },
+  {
+    "at": 30,
+    "key": "c",
+    "hold": 1
+  },
+  {
+    "at": 32,
+    "key": "Escape"
+  },
+  {
+    "at": 33,
+    "key": "Down"
+  },
+  {
+    "at": 33.5,
+    "key": "Down"
+  },
+  {
+    "at": 34,
+    "key": "Return"
+  },
+  {
+    "at": 37,
+    "key": "Up"
+  },
+  {
+    "at": 38,
+    "key": "Return"
+  },
+  {
+    "at": 41,
+    "key": "Return"
+  }
+]

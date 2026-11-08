@@ -1,0 +1,11 @@
+G-Police HUD — phosphor review
+
+Review only · nothing installed
+
+G-Police phosphor HUD
+
+The HUD textures have been reconstructed as scalable artwork, with crisp cores and a faint local glow. Compare the original shapes, clean reconstruction and phosphor version. The cockpit and the G-Police, Krakov, Nanosoft and Civilian symbols remain as-is.
+
+All eleven shield states are included. The four target symbols remain unchanged and are excluded from this set. Reticles and weapon bars are representative samples taken from the original drawing routines. Click any image to inspect its full resolution.
+
+PhosphorCleanOriginalLight backgroundComparison sheetNotesOriginal source coordinates and colours are retained as the reference. Curve fitting and font redraws need your visual approval. Source lighting, state-dependent colours, animation and in-game placement will be verified during a later integration. Source inventory · Reconstruction detailsClose

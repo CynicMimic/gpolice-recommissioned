@@ -1,0 +1,40 @@
+diff --git a/tools/lift/lift32.py b/tools/lift/lift32.py
+--- a/tools/lift/lift32.py
++++ b/tools/lift/lift32.py
+@@ -2313,6 +2313,23 @@
+                         except ValueError:
+                             pass
+ 
++        # Address order is not execution order when x86 instruction streams
++        # overlap (Watcom uses TEST AX,imm16 to skip an alternate two-byte MOV).
++        # Preserve every decoded block's real fallthrough explicitly when the
++        # next emitted label is not its next instruction address. Treat these
++        # new gotos as incoming branch edges for lazy-flag join handling too.
++        fallthroughs = {}
++        for i, addr in enumerate(sorted_addrs):
++            b = func.blocks[addr]
++            last = b.instructions[-1] if b.instructions else None
++            if not last or b.is_exit or last.mnemonic in ('jmp', 'ret', 'retn', 'retf'):
++                continue
++            end = last.address + last.size
++            next_emitted = sorted_addrs[i + 1] if i + 1 < len(sorted_addrs) else None
++            if end != next_emitted:
++                fallthroughs[addr] = end
++                targeted.add(end)
++
+         prev_end = None
+         prev_was_jcc = False
+         for addr in sorted_addrs:
+@@ -2326,6 +2343,12 @@
+             prev_end = (last.address + last.size) if last else None
+             block_lines = self.lift_basic_block(block)
+             lines.extend(block_lines)
++            if addr in fallthroughs:
++                end = fallthroughs[addr]
++                if end in self._labels:
++                    lines.append(f"    goto L_{end:08X}; /* actual block fallthrough */")
++                else:
++                    lines.append(f"    RECOMP_ITAIL(0x{end:08X}u); return; /* external fallthrough */")
+             lines.append("")
+ 
+         lines.append("}")

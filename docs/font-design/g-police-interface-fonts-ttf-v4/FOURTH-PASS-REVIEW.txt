@@ -1,0 +1,7 @@
+FOURTH PASS — 2026-11-04
+
+Current version: 0.400. This revision supersedes the third-pass stroke sizing. Interface Condensed and Briefing Wide fit their geometric centrelines into the required widths BEFORE adding a common stroke, so letters no longer acquire different weights through sideways scaling. Native metrics are included as native-metrics.json. Capitals, x-height, ascenders and descenders retain shared vertical planes.
+
+Briefing punctuation is generated from shared geometry for both standalone font outlines and native-briefing-punctuation.svg. The native adapter preserves original shared regions: period uses the lower percent dot, and comma/apostrophe reuse one mark with different draw origins. Two previously absent standalone punctuation glyphs are now included (497 glyphs total across nine faces).
+
+The native builder uses constant scales, compensates the original one-pixel capital destination offset, aligns the short-cell lowercase d with all other lowercase letters, and uses the actual variable-width mission digit cells. These are integration corrections, not alterations to the original game files. Prior reviews are historical. Source extracts and previous packs remain unchanged.

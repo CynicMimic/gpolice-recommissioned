@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Generate a reviewed, content-identified luminous catalogue and window masks.
+
+Original archives are read-only. No general scene brightness classification.
+Masks are binary selections of reviewed pixels, not replacement colour artwork.
+"""
+import argparse,hashlib,json,re,struct,sys
+from pathlib import Path
+from bloom_selection import extra_selection, selected_pixel, window_selection, PLAIN_SOURCES, ADDITIONS
+ROOT=Path(__file__).resolve().parents[1]
+from bloom_resources import Resources, decode_texture, u16, u32, sha
+
+
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--data',type=Path,default=ROOT/'local/oem-disc')
+p.add_argument('--check',action='store_true');p.add_argument('--preview',type=Path)
+a=p.parse_args();r=Resources(a.data)
+assert all(r.names[i].startswith('TEX ') for i in ADDITIONS)
+# Reviewed city images. b15/b18/b19 added after the user comparison showed
+# their missing windows; masks select lit yellow-green pixels, not grey structure.
+windows={9226,9227,9228,9229,9230,9232,8006,8132,8133,8134,8143,8182,8225,8226,8229,8230,8231,8236,8240,
+ 8311,8313,8316,8317,8370,8511,8587,8588,8625,8794,8796,8797,8802,8803,8806,8810,
+ 8854,8875,8879,8881,8911,8915,8917,8919,8944,8945,8946,8948,8951,8952,8978,
+ 8989,8990,8991,9015,9016,9017,9091,9092,9110,
+ 9247,9248,9249,9250,9251,9252,9268,9269,9270,9271,9272,9273,9274,9275,9292,9293,9294,9295,
+ 9304,9305,9306,9307,9308,9309,9340,9341,10024,10247,10248}
+lights={5179,5429,7750,7771,7792,8049,8181,8202,8238,8239,8488,8491,8562,9117,9124,9157,9371,9372,9373,9374,9375,9376,9377,10281,10288}
+signs={5481,5485,5486,5492,5494,5495,5553,5563,5579,7772,7773,7825,7839,8222,9845,9972}
+effects=re.compile(r'(?:[1-4]klam\d+|fbmb\d+|flash[12x]|xo\d+|expla?\d+|gcruise1|sprka[0-5]|muzf01|trac\d+|ngl\d+|plsmn|plsbod|spike2?|laz01|hplas[0-8])')
+# Existing large halos are intentionally much weaker than compact hot effects.
+halos={'lasglow','gloweng','hedlit','glo01','glo03','glo04','glo05','plshaz','hazeorng'}
+rows=[];masks=[];errors=[]
+for rid,name in r.names.items():
+ if not name.startswith('TEX '):continue
+ n=name[4:];kind=None;selection=window_selection(rid,n) or extra_selection(rid,n)
+ if selection:kind=selection['kind']
+ elif rid in windows:kind='windows'
+ elif rid in lights or n in halos:kind='lights'
+ elif rid in signs or re.fullmatch(r'[hi]sign\d+',n):kind='billboards'
+ elif effects.fullmatch(n):kind='effects'
+ if not kind:continue
+ try:
+  w,h,rgba=decode_texture(r,rid)
+  mask=None
+  if (selection and selection['rule']!='full') or (not selection and (kind=='windows' or rid in lights)):
+   # Fixed offline selections apply only to the exact reviewed image fingerprint.
+   threshold=128 if 9226<=rid<=9309 else 184 if kind=='windows' else 160
+   rule=selection or dict(rule='bright',threshold=threshold)
+   mask=bytes(255 if selected_pixel(rule,(i//4)%w,(i//4)//w,rgba[i:i+4]) else 0 for i in range(0,len(rgba),4))
+   # Empty masks are intentional for off/dim animation frames.
+   packed=bytes(sum((1<<k) if i+k<len(mask) and mask[i+k] else 0 for k in range(8)) for i in range(0,len(mask),8))
+   offset=len(masks);masks.extend(packed)
+  else:offset=-1
+  hv=0xcbf29ce484222325
+  # OEM palette load may raise RGB6 zero to one (decoded 0 to 4).
+  # Canonicalize only that lowest step for identity, preserving alpha and
+  # every other colour/position. Uploaded image pixels are never changed.
+  for i,byte in enumerate(rgba):
+   if i%4!=3 and byte<=4:byte=0
+   hv=((hv^byte)*0x100000001b3)&0xffffffffffffffff
+  gain={'windows':.55,'lights':.65,'billboards':.35,'effects':1.0,'barriers':.35}[kind]
+  if n in halos:gain=.25
+  if selection:gain=selection.get('gain',gain)
+  rows.append(dict(id=rid,name=name,width=w,height=h,kind=kind,gain=gain,fnv64=f'{hv:016x}',rgba_sha256=hashlib.sha256(rgba).hexdigest(),mask_offset=offset,selected_pixels=sum(bool(v) for v in mask) if mask else w*h,selection=selection or dict(rule='bright',threshold=threshold) if mask else dict(rule='full'),black=max(rgba[0::4]+rgba[1::4]+rgba[2::4])<=4))
+  if a.preview and mask:
+   from PIL import Image
+   a.preview.mkdir(parents=True,exist_ok=True)
+   im=Image.frombytes('RGBA',(w,h),bytes(rgba));m=Image.frombytes('L',(w,h),mask)
+   im.save(a.preview/f'{rid}-source.png');m.save(a.preview/f'{rid}-mask.png')
+ except Exception as e:errors.append((rid,name,str(e)))
+assert not errors,errors
+# Multiple names can be aliases; retain the first identical selection, rejecting conflicts.
+unique={}
+for row in rows:
+ key=(row['fnv64'],row['width'],row['height'])
+ if key in unique:
+  prior=unique[key];assert (prior['kind']==row['kind'] and prior['gain']==row['gain']) or (prior['black'] and row['black']), (prior,row)
+  if row['mask_offset']>=0:
+   size=(row['width']*row['height']+7)//8;assert masks[prior['mask_offset']:prior['mask_offset']+size]==masks[row['mask_offset']:row['mask_offset']+size]
+ else:unique[key]=row
+head='''/* Generated by scripts/catalog_bloom.py. See docs/SELECTIVE-BLOOM.md.
+ * Reviewed original image fingerprints and binary emission masks only. */
+#ifndef GP_BLOOM_CATALOG_H
+#define GP_BLOOM_CATALOG_H
+#include <stdint.h>
+#include <stddef.h>
+typedef struct { uint64_t hash; unsigned w,h; float gain; int mask; } gp_bloom_asset;
+static const uint8_t gp_bloom_masks[]={
+'''
+for i in range(0,len(masks),24):head+=','.join(str(x) for x in masks[i:i+24])+',\n'
+head+='};\nstatic const gp_bloom_asset gp_bloom_assets[]={\n'
+for row in unique.values():head+=f'{{UINT64_C(0x{row["fnv64"]}),{row["width"]},{row["height"]},{row["gain"]}f,{row["mask_offset"]}}}, /* {row["id"]} {row["name"]} */\n'
+head+='''};
+static const gp_bloom_asset *gp_bloom_match(unsigned w,unsigned h,const uint8_t *rgba,size_t bytes){
+    if(!rgba||bytes!=(size_t)w*h*4)return NULL;
+    uint64_t hash=UINT64_C(0xcbf29ce484222325);
+    for(size_t i=0;i<bytes;i++){
+        unsigned byte=rgba[i];if((i&3)!=3&&byte<=4)byte=0;
+        hash=(hash^byte)*UINT64_C(0x100000001b3);
+    }
+    for(size_t i=0;i<sizeof gp_bloom_assets/sizeof *gp_bloom_assets;i++){
+        const gp_bloom_asset *a=&gp_bloom_assets[i];if(a->hash==hash&&a->w==w&&a->h==h)return a;
+    }
+    return NULL;
+}
+#endif
+'''
+plain=[]
+for (rid,location),record in sorted(r.rows.items()):
+ if rid not in PLAIN_SOURCES:continue
+ b=r.payload(record);indices,gain,reason=PLAIN_SOURCES[rid]
+ faces=[];palette_offsets={}
+ for i in range(u16(b,14)):
+  p=u32(b,u32(b,54)+4*i);flags=u16(b,p);n=u16(b,p+2)
+  if flags&3==1 and u16(b,p+4+n*4) in indices:
+   assert not flags&128, (rid,i,'selected lit hull face')
+   faces.append(i);palette_offsets.setdefault(u16(b,p+4+n*4),p+4+n*4)
+ assert faces,(rid,'no plain emitter faces')
+ assert 0<len(indices)<=2 and all(palette_offsets[i]+2<=len(b) for i in indices)
+ plain.append(dict(id=rid,name=r.names[rid],location=location,size=len(b),palette_indices=indices,gain=gain,reason=reason,faces=faces,palette_offsets=[palette_offsets[i] for i in indices],sha256=sha(b)))
+ph='''/* Generated by scripts/catalog_bloom.py from every OEM mission table. */
+#ifndef GP_BLOOM_PLAIN_CATALOG_H
+#define GP_BLOOM_PLAIN_CATALOG_H
+#include <stddef.h>
+#include <stdint.h>
+typedef struct {uint32_t location,size,count,offsets[2];float gain;} gp_bloom_plain_source;
+static const gp_bloom_plain_source gp_bloom_plain_sources[]={
+'''
+for row in sorted(plain,key=lambda x:x['location']):
+ ph+=f'{{0x{row["location"]:08x}u,{row["size"]},{len(row["palette_offsets"])},{{{",".join(str(v) for v in row["palette_offsets"])}}},{row["gain"]}f}}, /* {row["id"]} {row["name"]} */\n'
+ph+='''};
+static const gp_bloom_plain_source *gp_bloom_plain_match(uint32_t location,size_t bytes){
+ size_t lo=0,hi=sizeof gp_bloom_plain_sources/sizeof *gp_bloom_plain_sources;
+ while(lo<hi){size_t mid=lo+(hi-lo)/2;const gp_bloom_plain_source *s=&gp_bloom_plain_sources[mid];
+  if(s->location<location)lo=mid+1;else if(s->location>location)hi=mid;else return s->size==bytes?s:NULL;
+ }return NULL;
+}
+#endif
+'''
+report={'sources':{n:hashlib.sha256(b).hexdigest() for n,b in r.files.items()},'textures':rows,'unique_images':len(unique),'mask_bytes':len(masks),'plain_sources':plain,'identity':'RGBA FNV64 with decoded RGB 0/4 canonicalized to 0; alpha unchanged'}
+hp=ROOT/'src/render/bloom_catalog.h';ep=ROOT/'evidence/bloom-catalog-audit-20261106.json';pp=ROOT/'src/render/bloom_plain_catalog.h'
+if a.check:assert hp.read_text()==head and json.loads(ep.read_text())==report
+else:hp.write_text(head);ep.write_text(json.dumps(report,indent=2)+'\n')
+if a.check:assert pp.read_text()==ph
+else:pp.write_text(ph)
+print(json.dumps({'textures':len(rows),'unique':len(unique),'mask_bytes':len(masks),'plain_sources':len(plain),'categories':{k:sum(x['kind']==k for x in rows) for k in ['windows','lights','billboards','effects','barriers']}}))

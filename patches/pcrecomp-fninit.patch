@@ -1,0 +1,13 @@
+diff --git a/tools/lift/lift32.py b/tools/lift/lift32.py
+index 16ada94..60696d0 100644
+--- a/tools/lift/lift32.py
++++ b/tools/lift/lift32.py
+@@ -2143,7 +2143,7 @@ class Lifter:
+                 lines.append(f"_fpu_cw = MEM16({addr}); {comment}")
+ 
+         elif m == 'fninit' or m == 'finit':
+-            lines.append(f"/* finit */ {comment}")
++            lines.append(f"_fp_top = 0; _fpu_cw = 0x037F; _fpu_cmp = 1; memset(_st, 0, sizeof(g_st)); memset(g_st_i64, 0, sizeof(g_st_i64)); {comment}")
+ 
+         elif m in MMX_BINOPS:
+             expr = MMX_BINOPS[m].format(a=self._mm_read(ops[0]), b=self._mm_read(ops[1]))

@@ -1,0 +1,9 @@
+Selective bloom comparison
+
+No bloom · 1Broad glow · 2Compact halo · 3Native pixels / fit
+
+Identical Mission 2 world frame, 3200 × 2000. Both bloom variants use strength 35. No exposure adjustment.
+
+GPU replay of the captured floating emission. Compact result is pixel-identical to the live capture. The world capture precedes cockpit and HUD.
+
+Compact halo comparison frame
