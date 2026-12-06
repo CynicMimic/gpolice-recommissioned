@@ -84,6 +84,10 @@ class AudioPack:
         self.archives = _index((bundle/"index.json").read_bytes())
 
     def _install(self, source, bank, key, effects):
+        # The Debian installer writes an empty archive index for disc-only audio.
+        # The native mixer accepts original-rate PCM for both sound settings.
+        if not self.archives:
+            return source
         name = bank + ".zip"
         path = self.bundle/name
         try:

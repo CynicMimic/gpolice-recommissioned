@@ -1,5 +1,7 @@
 # G-Police: Recommissioned
 
+**0.2.0 Beta 2 Debian installer.** Run `bash install-beta-2.sh` with the package and your complete PC OEM v1.19.2 image in the same folder. Add `gp1-remastered-sound.zip` for the optional remastered audio. After setup, launch the first game with `gpolice-play`. [Installer, settings and Beta 1 save migration](../gp2/tools/beta2/INSTALL.md)
+
 An unofficial native Linux port of the 1997 PC game. The beta is for players who own the **PC OEM v1.19.2** edition and can test on a 64-bit Intel or AMD Linux desktop. The first installation builds the port from your copy of the game. After setup, playing takes one command.
 
 The Beta 2 source now builds beside the [sequel](../gp2/README.md). The download instructions below apply to the packaged playtest.

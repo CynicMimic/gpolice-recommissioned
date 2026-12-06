@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-07",
+  "release": "v0.1.0-beta.2",
+  "debian_version": "0.1.0~beta.2",
+  "public_source": "7e4b016ae1d584af90a57e71b8d98b9707380bde",
+  "uploads": {
+    "INSTALL.md": {
+      "bytes": 3170,
+      "sha256": "bea22f665124009b0fb24fd659bc37951ce54a9877af87a544606b27b0dddd92"
+    },
+    "SHA256SUMS": {
+      "bytes": 483,
+      "sha256": "f370e872c332022a43ae118d8b791880e44837b7a7176165125c97971a7772be"
+    },
+    "gpolice-beta2-gp1-remastered-sounds.zip": {
+      "bytes": 131508581,
+      "sha256": "2ff149a462aab250a5d17832713acaf3510d8db2349088b9d3d57719565249d3"
+    },
+    "gpolice-beta2-gp2-remastered-sounds.zip": {
+      "bytes": 594837689,
+      "sha256": "39734a5fc16e7379236f2e23336e1aabe9d131ecfef26c80c0ba71cb95e6e3e3"
+    },
+    "gpolice-recommissioned_0.1.0-beta.2_all.deb": {
+      "bytes": 228358022,
+      "sha256": "14b660fbfbe2abaacbb8cf3e80671e2e238c0e8f9699ef0de9ac9eacc13063aa"
+    },
+    "install-beta-2.sh": {
+      "bytes": 768,
+      "sha256": "e4c82514810ac9bfc69cc04c173c44a342de46aa90d8943e255b039372c23a24"
+    }
+  },
+  "media": {
+    "pc_oem_bin": "2bbc5f99e7ceff62a1450d5fae557af620b98e697179251af36440c2938b654b",
+    "pc_iso_fixture": "36ff0868c88229ee4e1aece6a774a56f473483d6a747fae7dd06330d36e9cbf5",
+    "pal_sces_01625_bin": "d8ab752890a3f186a97f42758632c072606b6f63703c2c5a4e9ac70938d9b20d"
+  },
+  "results": {
+    "Mint 22.2 amd64": {
+      "compiler": "GCC 13.3",
+      "gp1_sha256": "c6a82284d57dab305586446171ed8fda0fff3373b5e6d7f77b9ea9c163da6bb0",
+      "gp2_sha256": "43b3a445ad06499a84c0e8f1981e15b2a3e35f028d7b81b2b1fcb47492dcd334",
+      "original_snapshot_sha256": "26102bf8b21a4cea8b9a8bbe197543568d135b45aa051d421e01116b2903eb64",
+      "gp1_entered_mission_and_exited": true,
+      "gp1_audio_entries": 776,
+      "gp2_remastered_pcm_pairs": 71,
+      "gp2_smoke": "field 25, screen 2, hull 100",
+      "gped": "validated three example projects and built Gate Watch"
+    },
+    "Debian 12.15 i386": {
+      "compiler": "GCC 12.2",
+      "gp1_sha256": "68f6f3589f8f69e1138a5da1a1e43887a28659ad456bab965b6f2906af88b8a2",
+      "gp2_sha256": "5efd1bdfcf944f8c61c5b849d502fc523e12e4a75bd80e8374f99fd2b96f3b2b",
+      "original_snapshot_sha256": "26102bf8b21a4cea8b9a8bbe197543568d135b45aa051d421e01116b2903eb64",
+      "gp1_entered_mission_and_exited": true,
+      "gp1_audio_entries": 776,
+      "gp2_remastered_pcm_pairs": 71,
+      "gp2_smoke": "field 25, screen 2, hull 100",
+      "gped": "validated three example projects and built Gate Watch"
+    }
+  },
+  "patrol": {
+    "Mint 22.2 amd64": "Mission Accomplished requested at 16916, debrief at 17937, hull 100%, cannon 212, seekers 18.",
+    "Debian 12.15 i386": "Mission Accomplished requested at 16916, debrief at 17937, hull 100%, cannon 212, seekers 18."
+  },
+  "patrol_input_sha256": "988c14ea103e9b4758ecb39546a062b4f164211bb8bb07bcd331ffad37692678",
+  "disc_only_gp2_pcm_pairs": 71,
+  "gp1_stereo_capture": {
+    "seconds": 31.96,
+    "sample_rate": 44100,
+    "channels": 2,
+    "channel_nonzero_samples": [
+      748599,
+      749344
+    ],
+    "channel_peak_abs": [
+      24372,
+      24344
+    ]
+  },
+  "qualification": [
+    "Debian metadata, inventory, ZIP CRCs, SHA-256 and root ownership",
+    "All four optional sound combinations",
+    "Raw PC BIN/CUE and ISO with embedded or sidecar audio",
+    "Bad media and corrupt sound rollback",
+    "Mint upgrade preserved INI and eight save/control files",
+    "Three GP1 CTest cases and 775 GP2 display cases",
+    "Private display, silent audio, actual title artwork lookup and editor launch"
+  ],
+  "limits": [
+    "Debian i386 userspace used the workstation kernel and a disposable namespace. Its D-Bus package ownership required namespace emulation.",
+    "Software OpenGL and isolated audio. No new physical T43 or loudspeaker qualification."
+  ]
+}

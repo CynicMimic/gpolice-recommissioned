@@ -201,12 +201,17 @@ public:
 private:
     void attach() {
         if(stick_)return;
+        const auto type=raw_?SDL_JOYSTICK_TYPE_FLIGHT_STICK:SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+#if SDL_VERSION_ATLEAST(2,24,0)
         SDL_VirtualJoystickDesc desc{};
         desc.version=SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
-        desc.type=raw_?SDL_JOYSTICK_TYPE_FLIGHT_STICK:SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+        desc.type=type;
         desc.naxes=8;desc.nbuttons=32;desc.nhats=2;
         desc.name=raw_?"Weapons of Justice unmapped virtual joystick":"Weapons of Justice virtual controller";
         const int index=SDL_JoystickAttachVirtualEx(&desc);
+#else
+        const int index=SDL_JoystickAttachVirtual(type,8,32,2);
+#endif
         if(index<0 || !(stick_=SDL_JoystickOpen(index)))throw std::runtime_error(std::string("Cannot attach a virtual controller: ")+SDL_GetError());
         if(!raw_) {
             SDL_JoystickSetVirtualAxis(stick_,SDL_CONTROLLER_AXIS_TRIGGERLEFT,-32768);

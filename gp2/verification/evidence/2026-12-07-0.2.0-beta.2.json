@@ -1,0 +1,110 @@
+{
+  "release": "v0.2.0-beta.2",
+  "debian_version": "0.2.0~beta.2-1",
+  "date": "2026-12-07",
+  "public_source": "7e4b016ae1d584af90a57e71b8d98b9707380bde",
+  "uploads": {
+    "INSTALL.md": {
+      "bytes": 3804,
+      "sha256": "b49d7e8bd1573af8d560713f3e8c6be223ea5918cb92bff6b54db831811003a9"
+    },
+    "SHA256SUMS": {
+      "bytes": 455,
+      "sha256": "a6c8960a9a88f2107af300b64896ae95915e2b4d84f6f6be894b3710c1cb83f0"
+    },
+    "gp1-remastered-sound.zip": {
+      "bytes": 131508581,
+      "sha256": "2ff149a462aab250a5d17832713acaf3510d8db2349088b9d3d57719565249d3"
+    },
+    "gp2-remastered-sound.zip": {
+      "bytes": 594837689,
+      "sha256": "39734a5fc16e7379236f2e23336e1aabe9d131ecfef26c80c0ba71cb95e6e3e3"
+    },
+    "gpolice-recommissioned_0.2.0-beta.2-1_all.deb": {
+      "bytes": 228359478,
+      "sha256": "f258a20ef4fea282f92f57ba1b77c1a28e99bf20cd6c0385cf73283f07f22c9e"
+    },
+    "install-beta-2.sh": {
+      "bytes": 770,
+      "sha256": "974a743af4ce3ce6d28e68f9661a79d020a3d1e66a009d0de5098eae72af0fe3"
+    }
+  },
+  "media": {
+    "pc_oem_bin": "2bbc5f99e7ceff62a1450d5fae557af620b98e697179251af36440c2938b654b",
+    "pal_sces_01625_bin": "d8ab752890a3f186a97f42758632c072606b6f63703c2c5a4e9ac70938d9b20d"
+  },
+  "verification_command": "python3 verification/debian-release.py releases/beta-2 --media releases/beta-2-local-test",
+  "results": [
+    "Two original sound archives reused byte for byte under stable names",
+    "All four selections installed the expected sound inventory, and a corrupt optional ZIP was rejected",
+    "Raw PC and PAL images recognised with unrelated names, an omitted extension, a misleading extension, stale CUE references and absent CUEs",
+    "Renamed reconstructed PC ISO yielded the same 40 imported files as the raw PC image",
+    "Missing, duplicate and truncated media rejected",
+    "All 1414 Debian payload files audited, all twelve UI hashes verified and APT dependency resolution simulated",
+    "Packaged setup reports 0.2.0-beta.2, and both release directories passed SHA256SUMS",
+    "The version-independent ZIP builder reproduced both original ZIP hashes from loose banks, and both distribution ZIPs retain those hashes.",
+    "Initial 0.2.0 candidate completed a fresh amd64 installation and both game launches on workstation FreeType before the Avalon report."
+  ],
+  "prior_amd64_and_i386_gameplay_evidence": "2026-12-07-beta2-debian.json",
+  "avalon": {
+    "reported_os": "Ubuntu 26.04, GCC 15.2.0",
+    "ubuntu_freetype_version": "2.14.2+dfsg-1ubuntu0.2",
+    "header_package_sha256": "215038a81ba0895911f0f2975c8d5fadc064961493d090252ce26b86f8b90c2b",
+    "runtime_package_sha256": "6d7d532b7d0c57639deb3b228f1f0d786cf5305d613ef7df9ba76c776a0f8373",
+    "old_source": "Reproduced both char* and short* to unsigned pointer conversion errors with the reported FreeType headers",
+    "fixed_source_sha256": "673e61773d0f72ea702a6455f293ec0b2fc6bea490c355eb9443d9ee5db15bc8",
+    "syntax_check": "c++ -std=c++17 -fsyntax-only -I/usr/include/SDL2 -I<build>/generated -I<freetype-headers> native/mission/hud_emblems.cpp",
+    "headers_checked": [
+      "FreeType 2.13.2 (workstation)",
+      "FreeType 2.14.2 (Avalon)"
+    ],
+    "workstation_qualification": {
+      "os": "Linux Mint 22.2 amd64, GCC 13.3",
+      "freetype": "Ubuntu headers and shared library from the reported 2.14.2 packages",
+      "installer": "APT installed into a private root. Packaged gpolice-setup ran in a new user profile with both original discs and both sound ZIPs. This run preceded the Python 3.10 export changes.",
+      "gp1_sha256": "c6a82284d57dab305586446171ed8fda0fff3373b5e6d7f77b9ea9c163da6bb0",
+      "gp2_sha256": "56e23627ce54caa7bc865fa40606032ce4fcd5f34560a860f8b02ce6c78e00b6",
+      "launch": "Installed launchers, private Xvfb, software GL and silent audio. GP1 reached Mission 1 and exited normally. GP2 reached field 25 in Back on Patrol with hull 100."
+    }
+  },
+  "apt_dependency_resolution": {
+    "bookworm-i386": "Inst gpolice-recommissioned (0.2.0~beta.2-1 local-deb [all])",
+    "noble-amd64": "Inst gpolice-recommissioned (0.2.0~beta.2-1 local-deb [all])",
+    "resolute-amd64": "Inst gpolice-recommissioned (0.2.0~beta.2-1 local-deb [all])",
+    "trixie-amd64": "Inst gpolice-recommissioned (0.2.0~beta.2-1 local-deb [all])",
+    "jammy-amd64": "Install ok installed 0.2.0~beta.2-1 in fresh Ubuntu 22.04 amd64 userspace"
+  },
+  "ubuntu22_runtime_compatibility": {
+    "python": "3.10.12",
+    "pillow": "9.0.1",
+    "sdl": "2.0.20",
+    "freetype": "2.11.1",
+    "compiler": "GCC 11.4.0",
+    "cmake": "3.22.1",
+    "font_import_bytes": 11272428,
+    "older_sdl": "The initial compile diagnosed SDL_JoystickAttachVirtualEx as unavailable in 2.0.20; the release uses SDL_JoystickAttachVirtual with identical axes, buttons, hats and type on this version.",
+    "installed": {
+      "version": "0.2.0-beta.2",
+      "beta": 2,
+      "gp1": true,
+      "gp2": true,
+      "sounds": {
+        "gp1": true,
+        "gp2": true
+      }
+    },
+    "package_sha256": "f258a20ef4fea282f92f57ba1b77c1a28e99bf20cd6c0385cf73283f07f22c9e",
+    "gp1_sha256": "ea938a0351be1ee3c036f5ea88c2deec3dd6fd9f8a41b97bd2dc004cf4339010",
+    "gp2_sha256": "ddd02580c6ff26a06cb2bb9295a0d9e4dbb23639428297487fc1b7e15483f3ff",
+    "gameplay": [
+      "Packaged gpolice-play entered Mission 1 and exited normally. The bare Xvfb window needed explicit keyboard focus for the test.",
+      "Packaged gpolice-woj reached Back on Patrol, field 25, screen 2 with hull 100.",
+      "GPed validated Gate Watch."
+    ],
+    "display_audio": "Private 640x480 Xvfb with X11, Mesa software rendering, PulseAudio null sink for GP1 and dummy SDL audio for GP2."
+  },
+  "limits": [
+    "Avalon\u2019s specific FreeType packages were tested on Mint amd64. No direct test was run on the Avalon laptop.",
+    "The final package dependency solve passed on Debian 12 i386 and Debian 13 amd64, Ubuntu 24.04 and 26.04 amd64. Gameplay on i386 belongs to the earlier candidate in the linked evidence."
+  ]
+}

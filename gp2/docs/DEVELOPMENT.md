@@ -1,5 +1,13 @@
 # Weapons of Justice public development record
 
+<a id="beta2-installer-revision"></a>
+
+## 7 December 2026 · 0.2.0 Beta 2 Debian release
+
+Package revision `0.2.0~beta.2-1` builds the players locally. The revised HUD compiles with FreeType 2.14.2, virtual controller attachment supports SDL 2.0.20, and the packaged tools support Python 3.10 and Pillow 9.0. The final package installed in a fresh Ubuntu 22.04 amd64 profile with both discs and sound packs. The installed launchers reached Mission 1 and Back on Patrol. GPed validated Gate Watch. The final Debian 12 i386 check resolved dependencies. Native i386 gameplay was tested on the earlier candidate. [Package hashes, environments and coverage](../verification/evidence/2026-12-07-0.2.0-beta.2.json)
+
+Package inspection showed that the Games menu entry invokes the wrapper without arguments, which selects the main menu. The installed PAL image contains the films. The mission checks did not exercise startup playback. [Boot commands and first-use cache](../tools/beta2/README.md#startup-films)
+
 ## 6 December 2026 · Beta 2 package artwork
 
 Development checkpoint `5efccbb` added checksum verification for the [twelve release artwork files](../tools/release-ui.sha256). A private packaging rehearsal verified all 260 ZIP members, the twelve SHA-256 values after extraction and all 77 resolution levels in the eleven still images. Missing and corrupt input tests both preserved the previous ZIP.

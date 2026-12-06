@@ -1,5 +1,7 @@
 # G-Police Recommissioned
 
+**0.2.0 Beta 2 Debian installer.** The package builds both games for your installed x86 architecture and APT resolves their dependencies. Place your supported discs and any optional remastered sound ZIPs beside the installer. [Installation and launch commands](gp2/tools/beta2/INSTALL.md)
+
 Beta 2 development source for the native Linux ports of **G-Police** and **G-Police: Weapons of Justice**, with **GPed**, the map editor for both games. Each game has its own launcher, settings and campaign. To play from source, prepare your own supported game media and follow the guide for your game.
 
 | Project | Supported media | Build and launch |

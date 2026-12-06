@@ -11,6 +11,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <type_traits>
 #include <vector>
 
 namespace woj::mission {
@@ -218,9 +219,13 @@ bool coverage(FT_Library library,const Contours& loops,int w,int h,Point scale,P
     out.assign(w*h,0);
     if(loops.empty())return true;
     std::vector<FT_Vector> points;
-    std::vector<char> tags;
-    std::vector<short> ends;
-    auto add=[&](Point p,char kind) {
+    if(loops.size()>FT_OUTLINE_CONTOURS_MAX)return false;
+    // FreeType 2.14 made the outline counts, tags and contour indices unsigned.
+    using Tag=std::remove_pointer_t<decltype(FT_Outline::tags)>;
+    using End=std::remove_pointer_t<decltype(FT_Outline::contours)>;
+    std::vector<Tag> tags;
+    std::vector<End> ends;
+    auto add=[&](Point p,Tag kind) {
         points.push_back({std::lround(64*(offset.x+p.x*scale.x)),
                           std::lround(64*(h-offset.y-p.y*scale.y))});
         tags.push_back(kind);
@@ -242,9 +247,12 @@ bool coverage(FT_Library library,const Contours& loops,int w,int h,Point scale,P
             add(p,FT_CURVE_TAG_CONIC);
             add(along(p,b,arm/db),FT_CURVE_TAG_ON);
         }
-        ends.push_back(short(points.size()-1));
+        if(ring.empty() || points.size()>FT_OUTLINE_POINTS_MAX)return false;
+        ends.push_back(static_cast<End>(points.size()-1));
     }
-    FT_Outline outline{short(ends.size()),short(points.size()),points.data(),tags.data(),ends.data(),FT_OUTLINE_EVEN_ODD_FILL};
+    FT_Outline outline{static_cast<decltype(FT_Outline::n_contours)>(ends.size()),
+                       static_cast<decltype(FT_Outline::n_points)>(points.size()),
+                       points.data(),tags.data(),ends.data(),FT_OUTLINE_EVEN_ODD_FILL};
     FT_Bitmap bitmap{};
     bitmap.width=w;bitmap.rows=h;bitmap.pitch=w;bitmap.buffer=out.data();
     bitmap.pixel_mode=FT_PIXEL_MODE_GRAY;bitmap.num_grays=256;

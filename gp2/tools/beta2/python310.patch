@@ -1,0 +1,112 @@
+--- a/gp1/scripts/import_disc.py
++++ b/gp1/scripts/import_disc.py
+@@ -3,6 +3,7 @@
+
+ import argparse
+ import hashlib
++from stream_hash import sha256_stream
+ from pathlib import Path
+ import shutil
+ import subprocess
+@@ -52,7 +53,7 @@
+ def import_bin(binary, scratch, output):
+     iso = scratch / "data.iso"
+     with binary.open("rb") as disc:
+-        if hashlib.file_digest(disc, "sha256").hexdigest() != BIN_SHA:
++        if sha256_stream(disc) != BIN_SHA:
+             raise ValueError("Unrecognised single-BIN image. Try the original CD drive or a prepared game folder.")
+         disc.seek(0)
+         with iso.open("xb") as dest:
+--- a/gp1/scripts/asset_view.py
++++ b/gp1/scripts/asset_view.py
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env python3
+ """Make a new local asset-only view; original executables are never linked."""
+ import argparse
+-import hashlib
++from stream_hash import sha256_stream
+ import json
+ from pathlib import Path
+
+@@ -27,7 +27,7 @@
+ for p in entries:
+     (dest / p.name).symlink_to(p.resolve())
+     with p.open('rb') as stream:
+-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
++        digest = sha256_stream(stream)
+     manifest.append({'name': p.name, 'size': p.stat().st_size,
+                      'sha256': digest})
+ (dest / 'asset-view.json').write_text(json.dumps({
+--- a/gp2/editor/media.py
++++ b/gp2/editor/media.py
+@@ -1,7 +1,7 @@
+ """Read the two supported personal media libraries. All IDs are scoped to a mission."""
+ from dataclasses import dataclass
+ from functools import cached_property, lru_cache
+-import hashlib
++from stream_hash import sha256_stream
+ import mmap
+ import os
+ from pathlib import Path
+@@ -247,4 +247,4 @@
+
+ def file_digest(path):
+     with path.open("rb") as f:
+-        return hashlib.file_digest(f,"sha256").hexdigest()
++        return sha256_stream(f)
+--- a/gp2/native/mission/font_assets.py
++++ b/gp2/native/mission/font_assets.py
+@@ -11,11 +11,14 @@
+ import tempfile
+ import unicodedata
+
++from PIL import Image
++
+ from disc_assets import ROOT
+ from frontend_disc import FrontendDisc
+ from pal_disc import data_track
+ from presentation_assets import decode_texture
+
++RESAMPLING = getattr(Image, "Resampling", Image)
+ FOLDER = ROOT/'assets/fonts'
+ SCALE = 4
+ FACES = dict(body='GPInterfaceCondensed', heading='GPMissionHeading', credit='GPInterfaceCondensed',
+@@ -83,7 +86,7 @@
+         dy=max(0,round(baseline*SCALE+above*ratio))
+         height=max(1,min((b-y)*SCALE-dy,round(glyph.height*ratio)))
+     size=((right-left)*SCALE,height)
+-    ink = mask(role,text).resize(size,Image.Resampling.LANCZOS)
++    ink = mask(role,text).resize(size,RESAMPLING.LANCZOS)
+     page.paste((0,0,0,0),tuple(i*SCALE for i in rect))
+     colour = (0,255,255) if role=='plot' else (249,249,249)
+     tile = Image.new('RGBA',size,(*colour,255))
+@@ -143,7 +146,7 @@
+         else:
+             height=min(cell,max(2,round(glyph.height*scale)))
+             oy=max(0,min(cell-height,round(baseline*SCALE+top*scale)))
+-        ink=glyph.resize((width,height),Image.Resampling.LANCZOS)
++        ink=glyph.resize((width,height),RESAMPLING.LANCZOS)
+         x,y=(code%16)*cell,(code//16)*cell
+         colour=(0,255,255,255) if role=='plot' else (255,255,255,255)
+         page.paste(colour,(x,y+oy,x+width,y+oy+height),ink)
+@@ -160,17 +163,17 @@
+             w,h,rgba=decode_texture(disc,rid,group)
+             original=Image.frombytes('RGBA',(w,h),rgba)
+             originals[rid]=original
+-            pages[rid]=original.resize((w*SCALE,h*SCALE),Image.Resampling.NEAREST)
++            pages[rid]=original.resize((w*SCALE,h*SCALE),RESAMPLING.NEAREST)
+         draw_slot(pages[rid],originals[rid],role,char,rect)
+     # A remaster-only minus for signed road speed. This unused lower cell is
+     # clear on the PAL disc; leave all occupied special cells intact.
+     if originals[4913].crop((24,44,32,57)).getchannel('A').getbbox():
+         raise ValueError('Unexpected occupied PAL segmented extension cell')
+-    dash=mask('segments','-').resize((6*SCALE,2*SCALE),Image.Resampling.LANCZOS)
++    dash=mask('segments','-').resize((6*SCALE,2*SCALE),RESAMPLING.LANCZOS)
+     pages[4913].paste((248,248,248,255),(25*SCALE,50*SCALE,31*SCALE,52*SCALE),dash)
+     # The prompt is a separate blinking overlay on the title photograph.
+     prompt=Image.new('RGBA',(64*SCALE,16*SCALE),(255,255,255,0))
+-    ink=mask('body','press START').resize((61*SCALE,14*SCALE),Image.Resampling.LANCZOS)
++    ink=mask('body','press START').resize((61*SCALE,14*SCALE),RESAMPLING.LANCZOS)
+     prompt.paste((255,255,255,255),(SCALE,SCALE,62*SCALE,15*SCALE),ink)
+     pages[19]=prompt
+     for role,rid in EXTENSIONS.items():
