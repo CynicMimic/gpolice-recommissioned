@@ -1,0 +1,4 @@
+#include "target_acquisition.hpp"
+#include <iostream>
+using namespace woj::mission;
+int main(){int space,star,count,current,x,y,ax,ay,elapsed,n=0;while(std::cin>>space>>star>>count>>current>>x>>y>>ax>>ay>>elapsed){std::vector<TargetProjection> targets(count);for(auto& t:targets)std::cin>>t.id>>t.x>>t.y>>t.depth>>t.visible>>t.excluded;TargetAcquisition a;a.current=current;a.x=x;a.y=y;a.initialized=true;a.select(targets,space,star,ax,ay);int expected;for(int actual:{a.current,a.pending,a.x,a.y}){std::cin>>expected;if(actual!=expected){std::cerr<<"selector "<<n<<" got "<<actual<<" expected "<<expected<<'\n';return 1;}}a.animate(targets,space,elapsed);for(int actual:{a.x,a.y}){std::cin>>expected;if(actual!=expected){std::cerr<<"reticle "<<n<<" got "<<actual<<" expected "<<expected<<'\n';return 1;}}++n;}std::cout<<"PASS "<<n<<" original target selection and reticle cases\n";return n?0:2;}

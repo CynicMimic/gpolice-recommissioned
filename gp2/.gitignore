@@ -1,0 +1,10 @@
+/build*/
+/native/build/
+/assets/audio
+/assets/cockpit
+/assets/fonts/*.ttf
+/assets/monitor/
+/assets/icons/
+/docs/images/
+*.mcr
+*.squashfs

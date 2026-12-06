@@ -1,0 +1,40 @@
+# G-Police Mission 1 benchmark flight for the ThinkPad T43 (docs/T43-BENCHMARK.md).
+# Keys are pushed into SDL's event queue by GP_BENCH_INPUT; times are wall-clock
+# milliseconds. The default [Keyboard] bindings of GPoliceLegacy.ini apply:
+# W thrust, Up/Down pitch, D turn right. Sections label the frame log.
+# The craft hovers at its start point for the first four sections, so the
+# views do not depend on how far it travelled at a given frame rate.
+section boot
+menu
+until-game Return 1500 180000
+section intro          # original mission-start view and cockpit start-up
+sleep 9000
+section city-turn      # hovering, turning right across the city
+down D
+sleep 12000
+up D
+section city-ahead     # hovering, level, buildings ahead
+sleep 8000
+section climb
+down Up
+sleep 1500
+up Up
+section sky            # nose raised, looking above the city
+sleep 10000
+section dive
+down Down
+sleep 3000
+up Down
+section ground         # nose lowered, looking down at the streets
+sleep 8000
+section level
+down Up
+sleep 1500
+up Up
+section forward        # short thrust, then flying ahead
+down W
+sleep 1500
+up W
+sleep 10000
+section end
+quit

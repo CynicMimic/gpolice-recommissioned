@@ -1,0 +1,561 @@
+#include "shadows.hpp"
+#include "projected_shadow.hpp"
+#include "graphics.hpp"
+#include "shadow_shaders.hpp"
+#include <SDL.h>
+#include <SDL_opengl.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <unordered_map>
+
+namespace woj::mission {
+namespace {
+using Matrix=std::array<double,16>;
+Matrix identity(){Matrix m{};m[0]=m[5]=m[10]=m[15]=1;return m;}
+Matrix multiply(const Matrix& a,const Matrix& b){Matrix c{};for(int j=0;j<4;++j)for(int i=0;i<4;++i)for(int k=0;k<4;++k)c[j*4+i]+=a[k*4+i]*b[j*4+k];return c;}
+Vec3 transform(const Matrix& m,Vec3 v){return {m[0]*v.x+m[4]*v.y+m[8]*v.z+m[12],m[1]*v.x+m[5]*v.y+m[9]*v.z+m[13],m[2]*v.x+m[6]*v.y+m[10]*v.z+m[14]};}
+Matrix inverse(const Matrix& m){
+    const double a=m[0],b=m[4],c=m[8],d=m[1],e=m[5],f=m[9],g=m[2],h=m[6],i=m[10];
+    const double det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
+    if(std::abs(det)<1e-12)throw std::runtime_error("singular shadow pose");
+    Matrix r=identity();r[0]=(e*i-f*h)/det;r[4]=(c*h-b*i)/det;r[8]=(b*f-c*e)/det;
+    r[1]=(f*g-d*i)/det;r[5]=(a*i-c*g)/det;r[9]=(c*d-a*f)/det;
+    r[2]=(d*h-e*g)/det;r[6]=(b*g-a*h)/det;r[10]=(a*e-b*d)/det;
+    const auto t=transform(r,{-m[12],-m[13],-m[14]});r[12]=t.x;r[13]=t.y;r[14]=t.z;return r;
+}
+struct Bounds {
+    Vec3 lo{1e30,1e30,1e30},hi{-1e30,-1e30,-1e30};
+    void add(Vec3 p){lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};}
+    void add(const Bounds& b){add(b.lo);add(b.hi);}
+    bool overlaps(const Bounds& b)const{return lo.x<=b.hi.x&&hi.x>=b.lo.x&&lo.y<=b.hi.y&&hi.y>=b.lo.y&&lo.z<=b.hi.z&&hi.z>=b.lo.z;}
+    Vec3 corner(unsigned n)const{return {n&1?hi.x:lo.x,n&2?hi.y:lo.y,n&4?hi.z:lo.z};}
+};
+Bounds transformed(const Bounds& b,const Matrix& m){Bounds r;for(int i=0;i<8;++i)r.add(transform(m,b.corner(i)));return r;}
+using Cell=std::pair<int,int>;
+int cell(double x){return int(std::floor(x/16384));}
+}
+
+struct StencilShadows::Impl {
+#define GL_FUNCTIONS(X) \
+ X(PFNGLCREATESHADERPROC,CreateShader) X(PFNGLSHADERSOURCEPROC,ShaderSource) X(PFNGLCOMPILESHADERPROC,CompileShader) \
+ X(PFNGLGETSHADERIVPROC,GetShaderiv) X(PFNGLGETSHADERINFOLOGPROC,GetShaderInfoLog) X(PFNGLDELETESHADERPROC,DeleteShader) \
+ X(PFNGLCREATEPROGRAMPROC,CreateProgram) X(PFNGLATTACHSHADERPROC,AttachShader) X(PFNGLLINKPROGRAMPROC,LinkProgram) \
+ X(PFNGLGETPROGRAMIVPROC,GetProgramiv) X(PFNGLGETPROGRAMINFOLOGPROC,GetProgramInfoLog) X(PFNGLDELETEPROGRAMPROC,DeleteProgram) \
+ X(PFNGLUSEPROGRAMPROC,UseProgram) X(PFNGLGETUNIFORMLOCATIONPROC,GetUniformLocation) X(PFNGLUNIFORM1IPROC,Uniform1i) \
+ X(PFNGLUNIFORM1FPROC,Uniform1f) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) X(PFNGLUNIFORMMATRIX4FVPROC,UniformMatrix4fv) \
+ X(PFNGLGENBUFFERSPROC,GenBuffers) X(PFNGLBINDBUFFERPROC,BindBuffer) X(PFNGLBUFFERDATAPROC,BufferData) X(PFNGLDELETEBUFFERSPROC,DeleteBuffers) \
+ X(PFNGLSTENCILOPSEPARATEPROC,StencilOpSeparate) X(PFNGLDRAWBUFFERSPROC,DrawBuffers) X(PFNGLACTIVETEXTUREPROC,ActiveTexture) \
+ X(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC,BindFramebuffer) X(PFNGLDELETEFRAMEBUFFERSPROC,DeleteFramebuffers) \
+ X(PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC,GetFramebufferAttachmentParameteriv) X(PFNGLFRAMEBUFFERTEXTURE2DPROC,FramebufferTexture2D) X(PFNGLCHECKFRAMEBUFFERSTATUSPROC,CheckFramebufferStatus) X(PFNGLBLITFRAMEBUFFERPROC,BlitFramebuffer) \
+ X(PFNGLGENRENDERBUFFERSPROC,GenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC,BindRenderbuffer) X(PFNGLRENDERBUFFERSTORAGEPROC,RenderbufferStorage) \
+ X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC,RenderbufferStorageMultisample) X(PFNGLFRAMEBUFFERRENDERBUFFERPROC,FramebufferRenderbuffer) \
+ X(PFNGLDELETERENDERBUFFERSPROC,DeleteRenderbuffers) X(PFNGLGETRENDERBUFFERPARAMETERIVPROC,GetRenderbufferParameteriv)
+#define DECL(type,name) type name=nullptr;
+    GL_FUNCTIONS(DECL)
+#undef DECL
+    GLuint volume=0,flat=0,fold=0,composite=0,blur=0;
+    GLuint mask_fbo=0,mask_colour=0,mask_depth=0,filter_fbo[2]{},filter_texture[2]{};
+    GLint volume_model=-1,flat_model=-1,volume_vp=-1,flat_vp=-1,blocker=-1;
+    GLint volume_ceiling=-1,flat_ceiling=-1,volume_eye=-1,volume_bottom=-1,blur_axis=-1,opacity=-1;
+    int width=0,height=0,samples=-1;
+    bool mask_attached=false;GLuint scene_depth=0;
+    display::Settings config;
+    bool cpu=false,post=false,fbo_context=false,shader_context=false,buffer_context=false;
+    bool available=false,enabled=false,collecting=false,deferred=false;
+    bool view_culling=true; // WOJ_VIEW_CULLING=off keeps every caster to the receiver test
+    std::string note;
+    Matrix view{},view_inverse{},projection{},view_projection{};
+    Vec3 eye{};int range=0,viewport[4]{};
+    Stats stats{};
+    struct Source {
+        GLuint buffer=0;Bounds bounds;std::vector<Bounds> triangles;
+        std::vector<bool> projects_down;
+        std::map<std::pair<unsigned,unsigned>,Bounds> ranges;
+        std::map<Cell,std::vector<unsigned>> grid;std::vector<unsigned> large;
+    };
+    std::map<const WorldMesh*,Source> sources;
+    struct Part {
+        Source* source;const WorldMesh* mesh;unsigned first,count;
+        Matrix model,modelview;Bounds bounds;std::uint64_t owner;bool receiver,world_space;
+    };
+    struct Caster {std::vector<std::size_t> parts;Bounds bounds;Vec3 origin;int category;};
+    std::vector<Part> parts;std::map<std::uint64_t,Caster> casters;
+    std::vector<Vec3> projected_vertices;
+
+    struct State {
+        Impl& s;GLint program=0,buffer=0,element=0,read=0,draw=0,renderbuffer=0,active,matrix_mode;Matrix modelview;
+        explicit State(Impl& i):s(i){
+            if(s.shader_context)glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+            if(s.buffer_context){glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&buffer);
+            glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,&element);}
+            if(s.fbo_context){glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);glGetIntegerv(GL_RENDERBUFFER_BINDING,&renderbuffer);}
+            glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+            glGetIntegerv(GL_MATRIX_MODE,&matrix_mode);glGetDoublev(GL_MODELVIEW_MATRIX,modelview.data());
+            glPushAttrib(GL_ALL_ATTRIB_BITS);glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
+        }
+        ~State(){
+            if(s.fbo_context){s.BindFramebuffer(GL_READ_FRAMEBUFFER,read);s.BindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);s.BindRenderbuffer(GL_RENDERBUFFER,renderbuffer);}
+            glPopClientAttrib();glPopAttrib();if(s.buffer_context){s.BindBuffer(GL_ARRAY_BUFFER,buffer);s.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,element);}
+            if(s.shader_context)s.UseProgram(program);
+            glActiveTexture(active);glMatrixMode(GL_MODELVIEW);glLoadMatrixd(modelview.data());glMatrixMode(matrix_mode);
+        }
+    };
+    explicit Impl(const display::Settings& c):config(c),enabled(c.shadows!=0){
+        if(const char* v=std::getenv("WOJ_VIEW_CULLING"); v && (std::string(v)=="off" || std::string(v)=="0"))view_culling=false;
+        if(!enabled){deferred=true;note="off (no shadow resources)";return;}
+        const auto caps=query_caps();
+        cpu=!caps.geometry_shaders || caps.stencil_bits<8;
+        shader_context=caps.major>=2;
+        buffer_context=caps.major>1 || caps.minor>=5;
+        fbo_context=caps.major>=3;
+        post=caps.post_processing && caps.stencil_bits>=8;
+        if(caps.stencil_bits<2){note="shadow stencil unavailable";return;}
+        bool loaded=true;
+#define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));loaded=loaded&&name;
+        GL_FUNCTIONS(LOAD)
+#undef LOAD
+        if((shader_context && !UseProgram) || (buffer_context && !BindBuffer) ||
+           (fbo_context && (!BindFramebuffer || !BindRenderbuffer || !DrawBuffers))){
+            note="required OpenGL entry points unavailable";return;
+        }
+        if(cpu && (!post || !loaded || !c.shadow_softness)){
+            post=false;available=true;note="CPU projected, hard edges";return;
+        }
+        if(!loaded){note="required OpenGL entry points unavailable";return;}
+        try {
+            State state(*this);
+            if(!cpu){
+                volume=program(shadow_shader::vertex,shadow_shader::volume,shadow_shader::solid);
+                flat=program(shadow_shader::flat,nullptr,shadow_shader::solid);
+            }
+            fold=program(shadow_shader::full,nullptr,shadow_shader::solid);
+            composite=program(shadow_shader::receiver,nullptr,shadow_shader::composite);
+            blur=program(shadow_shader::full,nullptr,shadow_shader::blur);
+            if(!cpu){
+            volume_model=GetUniformLocation(volume,"model");flat_model=GetUniformLocation(flat,"model");
+            volume_vp=GetUniformLocation(volume,"viewProjection");flat_vp=GetUniformLocation(flat,"viewProjection");
+            blocker=GetUniformLocation(volume,"blocker");volume_ceiling=GetUniformLocation(volume,"ceiling");
+            flat_ceiling=GetUniformLocation(flat,"ceiling");volume_eye=GetUniformLocation(volume,"eye");
+            volume_bottom=GetUniformLocation(volume,"bottom");
+            }
+            blur_axis=GetUniformLocation(blur,"axis");
+            opacity=GetUniformLocation(composite,"opacity");
+            UseProgram(composite);Uniform1i(GetUniformLocation(composite,"soft"),config.shadow_softness!=0);
+            Uniform1i(GetUniformLocation(composite,"shadowMask"),0);
+            UseProgram(blur);Uniform1i(GetUniformLocation(blur,"shadowMask"),0);
+            if(c.shadow_softness>0){
+                const int radius=c.shadow_softness;double w[513]{},sum=0,sigma=radius/3.;
+                for(int k=0;k<=radius;++k){w[k]=std::exp(-.5*k*k/(sigma*sigma));sum+=w[k]*(k?2:1);}
+                Uniform1f(GetUniformLocation(blur,"centreWeight"),float(w[0]/sum));
+                Uniform1i(GetUniformLocation(blur,"pairs"),(radius+1)/2);
+                for(int k=1,j=0;k<=radius;k+=2,++j){const double b=k<radius?w[k+1]:0;
+                    const auto name="taps["+std::to_string(j)+"]";
+                    Uniform2f(GetUniformLocation(blur,name.c_str()),float(k+b/(w[k]+b)),float((w[k]+b)/sum));}
+            }
+            available=true;note=std::string(cpu?"CPU projected, setting ":"GPU stencil, setting ")+std::to_string(c.shadows)+", distance "+std::to_string(c.shadow_distance)+
+                "%, opacity "+std::to_string(c.shadow_opacity)+"%, softness "+std::to_string(c.shadow_softness)+" px";
+        }catch(const std::exception& e){available=cpu;post=false;note=std::string(e.what())+(cpu?"; CPU projected, hard edges":"; shadows disabled");}
+    }
+    GLuint program(const char* vs,const char* gs,const char* fs){
+        GLuint p=CreateProgram();
+        try{
+            for(const auto& stage:{std::make_pair(GL_VERTEX_SHADER,vs),std::make_pair(GL_GEOMETRY_SHADER,gs),std::make_pair(GL_FRAGMENT_SHADER,fs)}){
+                if(!stage.second)continue;
+                GLuint shader=CreateShader(stage.first);const char* source=stage.second;std::string legacy;
+                if(cpu){legacy=source;legacy.replace(0,legacy.find('\n'),"#version 130");source=legacy.c_str();}
+                ShaderSource(shader,1,&source,nullptr);CompileShader(shader);
+                GLint ok=0;GetShaderiv(shader,GL_COMPILE_STATUS,&ok);
+                if(!ok){char log[2048]{};GetShaderInfoLog(shader,sizeof log,nullptr,log);DeleteShader(shader);throw std::runtime_error(std::string("shadow shader: ")+log);}
+                AttachShader(p,shader);DeleteShader(shader);
+            }
+            LinkProgram(p);GLint ok=0;GetProgramiv(p,GL_LINK_STATUS,&ok);
+            if(!ok){char log[2048]{};GetProgramInfoLog(p,sizeof log,nullptr,log);throw std::runtime_error(std::string("shadow link: ")+log);}
+        }catch(...){DeleteProgram(p);throw;}
+        return p;
+    }
+    void drop_mask(){
+        if(mask_fbo)DeleteFramebuffers(1,&mask_fbo);
+        if(mask_colour)DeleteRenderbuffers(1,&mask_colour);
+        if(mask_depth)DeleteRenderbuffers(1,&mask_depth);
+        if(filter_fbo[0])DeleteFramebuffers(2,filter_fbo);
+        if(filter_texture[0])glDeleteTextures(2,filter_texture);
+        mask_fbo=mask_colour=mask_depth=0;filter_fbo[0]=filter_fbo[1]=filter_texture[0]=filter_texture[1]=0;
+        width=height=0;samples=-1;
+    }
+    ~Impl(){
+        drop_mask();for(auto& entry:sources)if(entry.second.buffer)DeleteBuffers(1,&entry.second.buffer);
+        for(GLuint p:{volume,flat,fold,composite,blur})if(p)DeleteProgram(p);
+    }
+    void matrix(GLint location,const Matrix& m){float f[16];for(int i=0;i<16;++i)f[i]=float(m[i]);UniformMatrix4fv(location,1,GL_FALSE,f);}
+    Source& source(const WorldMesh& mesh){
+        auto [it,fresh]=sources.try_emplace(&mesh);auto& s=it->second;if(!fresh)return s;
+        std::vector<float> vertices;if(!cpu)vertices.reserve(mesh.vertices.size()*3);
+        for(const auto& v:mesh.vertices){if(!cpu)vertices.insert(vertices.end(),{v.x,v.y,v.z});s.bounds.add(Vec3{v.x,v.y,v.z});}
+        for(unsigned i=0;i+2<mesh.vertices.size();i+=3){Bounds b;for(int k=0;k<3;++k){const auto& v=mesh.vertices[i+k];b.add(Vec3{v.x,v.y,v.z});}s.triangles.push_back(b);
+            const auto& a=mesh.vertices[i];const auto& v=mesh.vertices[i+1];const auto& c=mesh.vertices[i+2];
+            const double area=(double(v.z)-a.z)*(double(c.x)-a.x)-(double(v.x)-a.x)*(double(c.z)-a.z);
+            s.projects_down.push_back(std::abs(area)>=.0001);
+            const int x0=cell(b.lo.x),x1=cell(b.hi.x),z0=cell(b.lo.z),z1=cell(b.hi.z);
+            if((std::int64_t(x1)-x0+1)*(std::int64_t(z1)-z0+1)>256)s.large.push_back(i);
+            else for(int x=x0;x<=x1;++x)for(int z=z0;z<=z1;++z)s.grid[{x,z}].push_back(i);
+        }
+        if(cpu)return s;
+        GLint previous;glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&previous);
+        GenBuffers(1,&s.buffer);BindBuffer(GL_ARRAY_BUFFER,s.buffer);BufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(float),vertices.data(),GL_STATIC_DRAW);BindBuffer(GL_ARRAY_BUFFER,previous);
+        return s;
+    }
+    Pose pose() const{
+        Pose result;
+        glGetDoublev(GL_MODELVIEW_MATRIX,result.modelview.data());
+        result.model=multiply(view_inverse,result.modelview);
+        const auto unit=identity();
+        result.world_space=std::equal(unit.begin(),unit.end(),result.model.begin(),
+            [](double a,double b){return std::abs(a-b)<=1e-7;});
+        if(result.world_space)result.model=unit;
+        return result;
+    }
+    void capture(const WorldMesh& mesh,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,bool receiver,const Pose* cached){
+        if(!collecting||!count)return;
+        auto& src=source(mesh);
+        const Pose current=cached?*cached:pose();
+        auto [bounds_entry,fresh]=src.ranges.try_emplace({first,count});
+        if(fresh)for(unsigned i=first;i<first+count;i+=3)bounds_entry->second.add(src.triangles.at(i/3));
+        const auto& local=bounds_entry->second;
+        parts.push_back({&src,&mesh,first,count,current.model,current.modelview,current.world_space?local:transformed(local,current.model),owner,receiver,current.world_space});
+        const int mode=config.shadows?config.shadows:5;
+        if(owner && category && category<=std::max(2,mode)){
+            const double dx=origin.x-eye.x,dy=origin.y-eye.y,dz=origin.z-eye.z;
+            if(dx*dx+dy*dy+dz*dz<double(range)*range){auto& c=casters[owner];c.parts.push_back(parts.size()-1);c.bounds.add(parts.back().bounds);c.origin=origin;c.category=category;}
+        }
+    }
+    std::vector<unsigned> select(const Part& p,const Bounds& footprint,Bounds& receiving){
+        const Bounds local=p.world_space?footprint:transformed(footprint,inverse(p.model));std::vector<unsigned> candidates;
+        const int x0=cell(local.lo.x),x1=cell(local.hi.x),z0=cell(local.lo.z),z1=cell(local.hi.z);
+        if((std::int64_t(x1)-x0+1)*(std::int64_t(z1)-z0+1)>4096){for(unsigned i=p.first;i<p.first+p.count;i+=3)candidates.push_back(i);}
+        else {
+            // Buckets are built in mesh order. A city material span only needs
+            // its own triangles, even when many materials share the same cell.
+            auto append_range=[&](const std::vector<unsigned>& bucket) {
+                const auto first=std::lower_bound(bucket.begin(),bucket.end(),p.first);
+                const auto end=std::lower_bound(first,bucket.end(),p.first+p.count);
+                candidates.insert(candidates.end(),first,end);
+            };
+            append_range(p.source->large);
+            for(int x=x0;x<=x1;++x)for(int z=z0;z<=z1;++z){
+                const auto it=p.source->grid.find({x,z});
+                if(it!=p.source->grid.end())append_range(it->second);
+            }
+            std::sort(candidates.begin(),candidates.end());candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());}
+        std::vector<unsigned> indices;
+        for(unsigned i:candidates){if(i<p.first||i>=p.first+p.count||!p.source->triangles[i/3].overlaps(local))continue;
+            if(p.world_space){
+                if(!p.source->projects_down[i/3])continue;
+                receiving.add(p.source->triangles[i/3]);
+            }else{
+                Bounds world;Vec3 v[3];for(int k=0;k<3;++k){const auto& a=p.mesh->vertices[i+k];v[k]=transform(p.model,{a.x,a.y,a.z});world.add(v[k]);}
+                const double area=(v[1].z-v[0].z)*(v[2].x-v[0].x)-(v[1].x-v[0].x)*(v[2].z-v[0].z);
+                if(std::abs(area)<.0001 || !world.overlaps(footprint))continue;
+                receiving.add(world);
+            }
+            indices.insert(indices.end(),{i,i+1,i+2});
+        }return indices;
+    }
+    void bind(const Part& p,GLuint program){
+        glLoadMatrixd(p.modelview.data());if(program==volume || program==flat)matrix(program==volume?volume_model:flat_model,p.model);
+        BindBuffer(GL_ARRAY_BUFFER,p.source->buffer);glVertexPointer(3,GL_FLOAT,0,nullptr);
+    }
+    void volumes(const Part& p,const std::vector<unsigned>* indices,bool subtract){
+        const unsigned count=indices?unsigned(indices->size()):p.count,batch=subtract?63*3:127*3;
+        for(unsigned first=0;first<count;first+=batch){
+            const unsigned n=std::min(batch,count-first);UseProgram(volume);bind(p,volume);
+            Uniform1i(blocker,subtract);glStencilMask(0x7f);glEnable(GL_DEPTH_TEST);glEnable(GL_DEPTH_CLAMP);
+            glDepthFunc(subtract?GL_LESS:GL_LEQUAL);glStencilFunc(GL_ALWAYS,0,0xff);
+            StencilOpSeparate(GL_FRONT,GL_KEEP,GL_DECR_WRAP,GL_KEEP);StencilOpSeparate(GL_BACK,GL_KEEP,GL_INCR_WRAP,GL_KEEP);
+            if(indices)glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,indices->data()+first);else glDrawArrays(GL_TRIANGLES,p.first+first,n);
+            glDisable(GL_DEPTH_CLAMP);glDisable(GL_DEPTH_TEST);UseProgram(fold);
+            glStencilMask(0xff);glStencilFunc(GL_NOTEQUAL,0x80,0x7f);glStencilOp(GL_KEEP,GL_KEEP,subtract?GL_ZERO:GL_REPLACE);
+            glDrawArrays(GL_TRIANGLES,0,3);stats.draws+=2;
+        }
+    }
+    void check_fbo(){if(CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)throw std::runtime_error("incomplete shadow feather target");}
+    void mask_renderbuffer(GLuint& id,GLenum format,GLenum attachment) {
+        GenRenderbuffers(1,&id);BindRenderbuffer(GL_RENDERBUFFER,id);
+        if(samples)RenderbufferStorageMultisample(GL_RENDERBUFFER,samples,format,width,height);
+        else RenderbufferStorage(GL_RENDERBUFFER,format,width,height);
+        FramebufferRenderbuffer(GL_FRAMEBUFFER,attachment,GL_RENDERBUFFER,id);
+    }
+    void prepare_mask(int w,int h,int ns) {
+        if(width!=w || height!=h || samples!=ns){
+            drop_mask();width=w;height=h;samples=ns;
+            GenFramebuffers(2,filter_fbo);glGenTextures(2,filter_texture);
+            for(int i=0;i<2;++i){
+                glBindTexture(GL_TEXTURE_2D,filter_texture[i]);glTexImage2D(GL_TEXTURE_2D,0,GL_R16F,w,h,0,GL_RED,GL_FLOAT,nullptr);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+                BindFramebuffer(GL_FRAMEBUFFER,filter_fbo[i]);FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,filter_texture[i],0);check_fbo();
+            }
+            GenFramebuffers(1,&mask_fbo);BindFramebuffer(GL_FRAMEBUFFER,mask_fbo);
+            if(ns)mask_renderbuffer(mask_colour,GL_R8,GL_COLOR_ATTACHMENT0);
+            else FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,filter_texture[0],0);
+            mask_attached=false;
+        }
+        BindFramebuffer(GL_FRAMEBUFFER,mask_fbo);
+        if(!mask_attached) {
+            // Attach once per frame. Resizing or recreating the scene can recycle
+            // the numeric GL name while this framebuffer still holds the old object.
+            if(!scene_depth && !mask_depth)mask_renderbuffer(mask_depth,GL_DEPTH24_STENCIL8,GL_DEPTH_STENCIL_ATTACHMENT);
+            FramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,scene_depth?scene_depth:mask_depth);
+            check_fbo();mask_attached=true;
+        }
+    }
+    void feather(GLuint scene,int w,int h,int ns,int left,int low,int right,int top){
+        prepare_mask(w,h,ns);
+        if(!scene_depth){
+            BindFramebuffer(GL_READ_FRAMEBUFFER,scene);BindFramebuffer(GL_DRAW_FRAMEBUFFER,mask_fbo);
+            BlitFramebuffer(left,low,right,top,left,low,right,top,GL_STENCIL_BUFFER_BIT,GL_NEAREST);
+        }
+        // The last pass only feeds receiver pixels inside the caster scissor.
+        // Populate its entire input footprint, including bilinear neighbours,
+        // so a larger shadow from the preceding caster cannot bleed into it.
+        const int pad=config.shadow_softness+1;
+        const int x0=std::max(0,left-pad),x1=std::min(w,right+pad);
+        const int y0=std::max(0,low-pad),y1=std::min(h,top+pad);
+        BindFramebuffer(GL_FRAMEBUFFER,mask_fbo);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        glScissor(x0,y0,x1-x0,y1-y0);glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);
+        glStencilMask(0);glStencilFunc(GL_EQUAL,0x80,0x80);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);glDisable(GL_DEPTH_TEST);
+        glScissor(left,low,right-left,top-low);UseProgram(fold);glDrawArrays(GL_TRIANGLES,0,3);
+        if(ns){
+            BindFramebuffer(GL_READ_FRAMEBUFFER,mask_fbo);BindFramebuffer(GL_DRAW_FRAMEBUFFER,filter_fbo[0]);
+            glScissor(x0,y0,x1-x0,y1-y0);
+            BlitFramebuffer(x0,y0,x1,y1,x0,y0,x1,y1,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        }
+        glDisable(GL_STENCIL_TEST);UseProgram(blur);glViewport(0,0,w,h);
+        for(int i=0;i<2;++i){
+            glScissor(left,i?low:y0,right-left,i?top-low:y1-y0);
+            BindFramebuffer(GL_FRAMEBUFFER,filter_fbo[1-i]);glBindTexture(GL_TEXTURE_2D,filter_texture[i]);
+            Uniform2f(blur_axis,i?0.f:1.f,i?1.f:0.f);glDrawArrays(GL_TRIANGLES,0,3);
+        }
+        glBindTexture(GL_TEXTURE_2D,filter_texture[0]);BindFramebuffer(GL_FRAMEBUFFER,scene);
+        glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);glEnable(GL_STENCIL_TEST);stats.draws+=3;
+    }
+    struct Receiver {const Part* part;std::vector<unsigned> indices;};
+
+    static Vec3 world_vertex(const Part& p,unsigned i) {
+        const auto& v=p.mesh->vertices[i];
+        return p.world_space?Vec3{v.x,v.y,v.z}:transform(p.model,{v.x,v.y,v.z});
+    }
+    void cpu_mask(const Caster& c,const std::vector<Receiver>& receivers,double ceiling,
+                  const Bounds& receiving,GLuint bit) {
+        using namespace projected_shadow;
+        glLoadMatrixd(view.data());
+        projected_vertices.clear();
+        for(auto i:c.parts) {
+            const auto& p=parts[i];
+            for(unsigned j=p.first;j<p.first+p.count;++j)projected_vertices.push_back(world_vertex(p,j));
+        }
+        auto project=[&](const std::array<double,3>& h,bool masked) {
+            glDisable(GL_DEPTH_TEST);glStencilMask(bit);
+            glStencilFunc(masked?GL_EQUAL:GL_ALWAYS,bit|1,1);
+            glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);
+            for(auto& v:projected_vertices)v.y=h[0]*v.x+h[1]*v.z+h[2];
+            glVertexPointer(3,GL_DOUBLE,sizeof(Vec3),projected_vertices.data());
+            glDrawArrays(GL_TRIANGLES,0,projected_vertices.size());++stats.draws;
+        };
+        if(receiving.lo.y==receiving.hi.y){project({0,0,receiving.lo.y},false);return;}
+        std::vector<Surface> surfaces;
+        for(const auto& r:receivers)
+            for(std::size_t i=0;i<r.indices.size();i+=3)
+                surfaces.emplace_back(Triangle{world_vertex(*r.part,r.indices[i]),
+                    world_vertex(*r.part,r.indices[i+1]),world_vertex(*r.part,r.indices[i+2])},ceiling);
+        std::map<std::array<double,3>,std::vector<std::size_t>> planes;
+        for(std::size_t i=0;i<surfaces.size();++i)planes[surfaces[i].height].push_back(i);
+        for(const auto& [height,group]:planes) {
+            // Bit zero marks only the visible first receiver below the aircraft.
+            // Project its actual silhouette once per plane, regardless of overlaps.
+            glStencilMask(1);glClear(GL_STENCIL_BUFFER_BIT);
+            glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);
+            glStencilFunc(GL_ALWAYS,1,1);glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);
+            glBegin(GL_TRIANGLES);
+            for(auto i:group)for(const auto& f:first_hit(surfaces[i],surfaces,ceiling))
+                for(std::size_t j=1;j+1<f.size();++j)for(auto v:{f[0],f[j],f[j+1]})glVertex3d(v.x,v.y,v.z);
+            glEnd();++stats.draws;glDisable(GL_POLYGON_OFFSET_FILL);
+            project(height,true);
+        }
+    }
+    // A receiver inside this box must survive the same near plane as the
+    // original scene. Include all near-plane/box-edge intersections. Their
+    // projected extrema bound the clipped convex box even in cockpit view.
+    bool screen_rect(const Bounds& box,int margin,int& left,int& low,int& right,int& top) const {
+        struct Clip {double x,y,z,w;};
+        Clip corners[8];
+        double x0=std::numeric_limits<double>::max(),y0=x0,x1=-x0,y1=-x0;
+        bool visible=false,unbounded=false,clipped=false;
+        auto include=[&](Clip p) {
+            visible=true;
+            if(p.w<=1.e-8){unbounded=true;return;}
+            x0=std::min(x0,p.x/p.w);x1=std::max(x1,p.x/p.w);
+            y0=std::min(y0,p.y/p.w);y1=std::max(y1,p.y/p.w);
+        };
+        for(unsigned i=0;i<8;++i) {
+            const auto p=box.corner(i),v=transform(view_projection,p);
+            const double w=view_projection[3]*p.x+view_projection[7]*p.y+view_projection[11]*p.z+view_projection[15];
+            corners[i]={v.x,v.y,v.z,w};
+            if(v.z+w>=0)include(corners[i]);else clipped=true;
+        }
+        if(!visible)return false;
+        if(clipped)for(unsigned i=0;i<8;++i)for(unsigned edge:{1u,2u,4u}) {
+            if(i&edge)continue;
+            const auto a=corners[i],b=corners[i|edge];
+            const double da=a.z+a.w,db=b.z+b.w;
+            if((da<0)==(db<0))continue;
+            const double t=da/(da-db);
+            include({a.x+t*(b.x-a.x),a.y+t*(b.y-a.y),0,a.w+t*(b.w-a.w)});
+        }
+        left=viewport[0];low=viewport[1];right=left+viewport[2];top=low+viewport[3];
+        if(!unbounded) {
+            // Clamp before integer conversion even for corners close to the eye.
+            auto px=[&](double x){return viewport[0]+(std::clamp(x,-2.,2.)+1)*viewport[2]/2;};
+            auto py=[&](double y){return viewport[1]+(std::clamp(y,-2.,2.)+1)*viewport[3]/2;};
+            left=std::max(left,int(std::floor(px(x0)))-margin);right=std::min(right,int(std::ceil(px(x1)))+margin);
+            low=std::max(low,int(std::floor(py(y0)))-margin);top=std::min(top,int(std::ceil(py(y1)))+margin);
+        }
+        return left<right && low<top;
+    }
+    void finish(){
+        collecting=false;if(casters.empty())return;
+        State state(*this);GLint stencil=0;glGetIntegerv(GL_STENCIL_BITS,&stencil);
+        if(stencil<(cpu?2:8))throw std::runtime_error("scene stencil unavailable");
+        const GLuint coverage=stencil>=8?0x80:2;
+        glMatrixMode(GL_MODELVIEW);glActiveTexture(GL_TEXTURE0);glDisable(GL_TEXTURE_2D);glDisable(GL_FOG);glDisable(GL_ALPHA_TEST);
+        glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_POLYGON_OFFSET_FILL);glFrontFace(GL_CCW);
+        glDepthMask(GL_FALSE);glEnable(GL_STENCIL_TEST);glEnableClientState(GL_VERTEX_ARRAY);
+        glDisableClientState(GL_COLOR_ARRAY);glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        if(buffer_context){BindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);if(cpu)BindBuffer(GL_ARRAY_BUFFER,0);}
+        // Preserve the emission attachment: shadows must not manufacture or
+        // erase light in the selective-bloom mask.
+        GLint buffers_count=1;if(fbo_context)glGetIntegerv(GL_MAX_DRAW_BUFFERS,&buffers_count);
+        std::vector<GLenum> draw_buffers(std::min(8,buffers_count));for(unsigned i=0;i<draw_buffers.size();++i){GLint b;glGetIntegerv(fbo_context?GL_DRAW_BUFFER0+i:GL_DRAW_BUFFER,&b);draw_buffers[i]=b;}
+        while(draw_buffers.size()>1 && draw_buffers.back()==GL_NONE)draw_buffers.pop_back();
+        struct RestoreBuffers{Impl& s;const std::vector<GLenum>& buffers;GLuint fbo;~RestoreBuffers(){
+            if(s.fbo_context)s.BindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
+            if(fbo)s.DrawBuffers(buffers.size(),buffers.data());else glDrawBuffer(buffers[0]);
+        }} restore{*this,draw_buffers,GLuint(state.draw)};
+        // GL_BACK is accepted by glDrawBuffer, but older glDrawBuffers needs
+        // the explicit left buffer when targeting a non-stereo window.
+        const GLenum colour=state.draw?GL_COLOR_ATTACHMENT0:GL_BACK_LEFT;if(state.draw)DrawBuffers(1,&colour);
+        if(!cpu){
+        for(GLuint p:{volume,flat}){UseProgram(p);matrix(p==volume?volume_vp:flat_vp,view_projection);}
+        UseProgram(volume);Uniform3f(volume_eye,eye.x,eye.y,eye.z);
+        }
+        // This bottom is below every selected receiver; depth clamp closes both
+        // camera clipping planes as in GP1, including a camera inside a volume.
+        double bottom=-16777216.;for(const auto& p:parts)bottom=std::min(bottom,p.bounds.lo.y-65536);
+        if(!cpu)Uniform1f(volume_bottom,float(bottom));
+        GLint ns=0;glGetIntegerv(GL_SAMPLES,&ns);
+        mask_attached=false;scene_depth=0;
+        if(state.draw && post && config.shadow_softness){
+            GLint type=0;
+            GetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_STENCIL_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&type);
+            if(type==GL_RENDERBUFFER){
+                GLint depth_type=0;
+                GetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&depth_type);
+                if(depth_type==GL_RENDERBUFFER){
+                    GLint depth=0,stencil_name=0;
+                    GetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&depth);
+                    GetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_STENCIL_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&stencil_name);
+                    if(depth==stencil_name)scene_depth=GLuint(depth);
+                }
+            }
+        }
+        for(const auto& [owner,c]:casters){
+            const double ceiling=c.category==5?c.bounds.lo.y-2:std::max(c.origin.y,c.bounds.lo.y)+32;
+            Bounds footprint=c.bounds;footprint.lo.y=bottom;footprint.hi.y=ceiling;
+            if(view_culling) {
+                // Every pixel this caster can darken lies in its footprint
+                // between the lowest overlapping receiver and its ceiling. If
+                // that column is off screen, skip receiver selection; the box
+                // tested below lies inside it (docs/VIEW-CULLING.md#shadows).
+                double lowest=ceiling;bool any=false;
+                for(const auto& p:parts)if(p.receiver && p.owner!=owner && p.bounds.overlaps(footprint)){any=true;lowest=std::min(lowest,p.bounds.lo.y);}
+                if(!any)continue;
+                Bounds column=footprint;column.lo.y=std::max(bottom,lowest);
+                int l,b,r,t;if(!screen_rect(column,config.shadow_softness+4,l,b,r,t)){++stats.culled;continue;}
+            }
+            std::vector<Receiver> receivers;
+            Bounds receiving;
+            for(const auto& p:parts){if(!p.receiver||p.owner==owner||!p.bounds.overlaps(footprint))continue;
+                auto indices=select(p,footprint,receiving);if(indices.empty())continue;
+                stats.receivers+=indices.size()/3;receivers.push_back({&p,std::move(indices)});
+            }
+            if(receivers.empty())continue;
+            double alpha=((config.shadow_opacity*255+50)/100)/255.;
+            if(config.shadow_distance<100){const auto d=c.origin;const double distance=std::sqrt((d.x-eye.x)*(d.x-eye.x)+(d.y-eye.y)*(d.y-eye.y)+(d.z-eye.z)*(d.z-eye.z));
+                const double t=std::clamp((distance/range-.85)/.15,0.,1.);alpha*=1-t*t*(3-2*t);}
+            if(alpha<=0)continue;
+            Bounds box=footprint;box.lo.y=receiving.lo.y;box.hi.y=std::min(ceiling,receiving.hi.y);
+            int left,low,right,top;
+            if(!screen_rect(box,config.shadow_softness+4,left,low,right,top))continue;
+            glEnable(GL_SCISSOR_TEST);glScissor(left,low,right-left,top-low);
+            glStencilMask(0xff);glClearStencil(0);glClear(GL_STENCIL_BUFFER_BIT);
+            glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);glDisable(GL_BLEND);
+            const bool horizontal=receiving.lo.y==receiving.hi.y;
+            if(cpu){
+                if(shader_context)UseProgram(0);
+                cpu_mask(c,receivers,ceiling,receiving,coverage);
+            }else if(horizontal){
+                UseProgram(flat);Uniform1f(flat_ceiling,float(receiving.lo.y));glDisable(GL_DEPTH_TEST);
+                glStencilMask(0x80);glStencilFunc(GL_ALWAYS,0x80,0x80);glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);
+                for(auto index:c.parts){const auto& p=parts[index];bind(p,flat);glDrawArrays(GL_TRIANGLES,p.first,p.count);++stats.draws;}
+            }else{
+                UseProgram(volume);Uniform1f(volume_ceiling,float(ceiling));
+                for(auto index:c.parts)volumes(parts[index],nullptr,false);
+                if(receiving.hi.y-receiving.lo.y>1)for(const auto& r:receivers)volumes(*r.part,&r.indices,true);
+            }
+            if(config.shadow_softness && post)feather(state.draw,viewport[0]+viewport[2],viewport[1]+viewport[3],ns,left,low,right,top);
+            glEnable(GL_SCISSOR_TEST);glScissor(left,low,right-left,top-low);
+            if(!cpu || post){UseProgram(composite);Uniform1f(opacity,float(alpha));}
+            else glColor4f(0,0,0,float(alpha));
+            glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_EQUAL);
+            glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glStencilMask(coverage);glStencilFunc(GL_EQUAL,coverage,coverage);glStencilOp(GL_KEEP,GL_KEEP,GL_ZERO);
+            for(const auto& r:receivers){
+                if(cpu){
+                    glLoadMatrixd(r.part->modelview.data());
+                    glVertexPointer(3,GL_FLOAT,sizeof(WorldVertex),&r.part->mesh->vertices.front().x);
+                }else bind(*r.part,composite);
+                glDrawElements(GL_TRIANGLES,r.indices.size(),GL_UNSIGNED_INT,r.indices.data());++stats.draws;}
+            ++stats.casters;for(auto i:c.parts)stats.triangles+=parts[i].count/3;
+        }
+        if(const auto error=glGetError();error!=GL_NO_ERROR)throw std::runtime_error("OpenGL shadow error "+std::to_string(error));
+    }
+};
+
+StencilShadows::StencilShadows(const display::Settings& c):impl_(std::make_unique<Impl>(c)){}
+StencilShadows::~StencilShadows()=default;
+bool StencilShadows::available()const{return impl_->available;}
+const std::string& StencilShadows::diagnostic()const{return impl_->note;}
+bool StencilShadows::on()const{return impl_->available&&impl_->enabled;}
+bool StencilShadows::toggle(){
+    if(impl_->deferred){
+        auto settings=impl_->config;settings.shadows=5;impl_=std::make_unique<Impl>(settings);
+    }else impl_->enabled=!impl_->enabled;
+    return on();
+}
+bool StencilShadows::begin(Vec3 eye,int distance){
+    auto& s=*impl_;s.parts.clear();s.casters.clear();s.stats={};s.collecting=false;
+    if(!on()||!s.config.shadow_distance||!s.config.shadow_opacity)return false;
+    s.eye=eye;s.range=int(std::int64_t(distance)*s.config.shadow_distance/100);
+    glGetDoublev(GL_MODELVIEW_MATRIX,s.view.data());glGetDoublev(GL_PROJECTION_MATRIX,s.projection.data());
+    glGetIntegerv(GL_VIEWPORT,s.viewport);s.view_inverse=inverse(s.view);s.view_projection=multiply(s.projection,s.view);s.collecting=true;return true;
+}
+StencilShadows::Pose StencilShadows::pose() const{return impl_->pose();}
+void StencilShadows::capture(const WorldMesh& m,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,bool receiver,const Pose* pose){impl_->capture(m,first,count,owner,category,origin,receiver,pose);}
+void StencilShadows::finish(){try{impl_->finish();}catch(const std::exception& e){impl_->collecting=false;impl_->available=false;impl_->note=e.what();std::fprintf(stderr,"[shadows] %s; disabled for this session\n",e.what());}}
+const StencilShadows::Stats& StencilShadows::stats()const{return impl_->stats;}
+}

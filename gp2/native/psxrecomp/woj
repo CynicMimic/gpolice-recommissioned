@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Build, play or verify the static PAL boot executable with PSXRecomp."""
+
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+from build_core import read_members, write_if_changed
+from pal_disc import DEFAULT_CUE, LIBRARY, validate_media
+
+OUT = ROOT / "native/build/psxrecomp"
+CUE = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
+BIOS = Path(os.environ.get("WOJ_BIOS_DIR", LIBRARY / "BIOS")).resolve()
+STUDY = Path(os.environ.get("WOJ_PSX_STUDY", ROOT.parent / ".local/research/ps1-recomp-study"))
+PIN = "bca3aa8bcf9159971b418b85569701958b4f636b"
+TOOLS = {
+    "psxrecomp-game": "9218f901603ea903952a3c5f7f082069758f6555d2941445899cd6360f2e9770",
+    "psxrecomp-bios": "d4d466d58bd17953a81347d7e2169824854b26d6a496be518f225e8b8cf6fa6e",
+}
+
+
+def build():
+    OUT.mkdir(parents=True, exist_ok=True)
+    with (OUT / "build.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with (OUT / "build.log").open("w") as log:
+            def command(args, cwd=OUT):
+                subprocess.run(args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, check=True)
+            framework = STUDY / "g-police-recomp/psxrecomp"
+            revision = subprocess.check_output(["git", "-C", framework, "rev-parse", "HEAD"], text=True).strip()
+            if revision != PIN:
+                raise ValueError(f"Expected framework revision {PIN}, found {revision}")
+            generators = STUDY / "build-make"
+            known_tools = all((generators / name).is_file() and
+                              hashlib.sha256((generators / name).read_bytes()).hexdigest() == digest
+                              for name, digest in TOOLS.items())
+            if not known_tools:
+                generators = OUT / "generator-build"
+                command(["cmake", "-G", "Ninja", "-S", framework / "recompiler", "-B", generators,
+                         "-DBUILD_TESTING=OFF", "-DPSXRECOMP_ENABLE_CHD=OFF", "-DCMAKE_BUILD_TYPE=Release"])
+                command(["cmake", "--build", generators, "--target", *TOOLS, "-j4"])
+            staging = OUT / "framework"
+            if not staging.exists():
+                with tempfile.TemporaryDirectory(dir=OUT) as temp:
+                    tree = Path(temp) / "source"
+                    shutil.copytree(framework, tree, ignore=shutil.ignore_patterns(".git", "generated", "__pycache__"), symlinks=True)
+                    tree.rename(staging)
+            # Patch the staging copy only. The ordinary boot path sees no route.
+            main = (framework / "runtime/src/main.cpp").read_text(encoding="utf-8-sig")
+            if hashlib.sha256((framework / "runtime/src/main.cpp").read_bytes()).hexdigest() != "a65ca8d4718e661ca87299f0842f972ef99e143ffb609683edb84a4bf31c640e":
+                raise ValueError("Runtime source differs from the verified framework")
+            anchor = "static NetplayVblankEpilogue sdl_vblank_present_body(void) {"
+            sample = "    ep.override = override;"
+            if main.count(anchor) != 1 or main.count(sample) != 1:
+                raise ValueError("Vblank/pad integration point missing")
+            main = main.replace(anchor, (HERE / "route.inc").read_text() + "\n" + anchor)
+            write_if_changed(staging / "runtime/src/main.cpp", main.replace(sample, "    override = woj_route_input(override);\n" + sample))
+            (OUT / "disc").mkdir(exist_ok=True)
+            for name, data, *_ in read_members(CUE):
+                if name == "SCES_016.25":
+                    (OUT / "disc" / name).write_bytes(data)
+            (OUT / "seeds.txt").touch()
+            (staging / "generated").mkdir(exist_ok=True)
+            (OUT / "generated").mkdir(exist_ok=True)
+            for filename in ("game.toml", "CMakeLists.txt"):
+                write_if_changed(OUT / filename, (HERE / filename).read_text())
+            bios = BIOS / "scph5502.bin"
+            # This filename is also consumed by the upstream emitter fingerprint.
+            shutil.copyfile(bios, staging / "bios/SCPH5552.BIN")
+            command([generators / "psxrecomp-bios", "--config", "bios/SCPH5552.toml",
+                     "--rom", bios, "--out-dir", "generated"], staging)
+            stamp = subprocess.check_output(["bash", "tools/bios_emitter_fingerprint.sh", "bios/SCPH5552.toml"], cwd=staging, text=True)
+            write_if_changed(staging / "generated/SCPH5552.emitter.sha", stamp)
+            command([generators / "psxrecomp-game", "--config", "game.toml"])
+            command(["cmake", "-G", "Ninja", "-S", ".", "-B", "obj", "-DCMAKE_BUILD_TYPE=Release",
+                     "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG", "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG"])
+            command(["cmake", "--build", "obj", "--target", "woj-psx", "-j4"])
+    print(OUT / "obj/woj-psx")
+
+
+def make_route(destination, check):
+    # Convert the project's libretro pad mask into active-high PS1 button bits.
+    # The game's SIO word is active-low. route.inc inverts these once per field.
+    buttons = (14, 15, 0, 3, 4, 6, 7, 5, 13, 12, 10, 11, 8, 9, 1, 2)
+    rows = []
+    for line in (ROOT / "verification/first-mission.pad").read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        op, count, original = line.split()
+        if op != "run":
+            raise ValueError(f"Unknown replay operation {op}")
+        mask = int(original, 16)
+        translated = sum(1 << bit for i, bit in enumerate(buttons) if mask & (1 << i))
+        rows.append(f"{count} {translated:x}")
+    if check:
+        rows.extend(("60 200", "60 100", "40 0"))
+    destination.write_text("\n".join(rows) + "\n")
+
+
+def play(action, first):
+    exe = OUT / "obj/woj-psx"
+    if not exe.is_file():
+        raise ValueError("Build this title with native/psxrecomp/woj build first.")
+    checking = action == "check"
+    env = dict(os.environ)
+    env.pop("WOJ_PSX_ROUTE", None)
+    env.pop("WOJ_PSX_CHECK", None)
+    if checking:
+        state = Path(tempfile.mkdtemp(prefix="check-", dir=OUT))
+    else:
+        data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+        base = Path(os.environ.get("WOJ_PSX_SAVE_DIR") or data / "gpolice-woj-psxrecomp").resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        state = Path(tempfile.mkdtemp(prefix="first-mission-", dir=base)) if first else base
+    if first or checking:
+        route = state / "first-mission.route"
+        make_route(route, checking)
+        env["WOJ_PSX_ROUTE"] = str(route)
+    command = [exe, "--no-launcher", "--game", OUT / "game.toml", "--disc", CUE,
+               "--bios", BIOS / "scph5502.bin", "--renderer", "software", "--memcard-dir", state / "cards"]
+    if not checking:
+        # A conventional session owns a single pair of card files for its entire lifetime.
+        with (state / "session.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError(f"A running game already owns {state}")
+            print(f"PSXRecomp game files for this session: {state}", flush=True)
+            return subprocess.run(command, cwd=state, env=env, pass_fds=(lock.fileno(),)).returncode
+    env.update(WOJ_PSX_CHECK="1", SDL_AUDIODRIVER="dummy", SDL_VIDEODRIVER="dummy")
+    print(f"Verifying the native boot path. The game log and captured frames are in {state}", flush=True)
+    start = time.monotonic()
+    with (state / "flight.log").open("w") as log:
+        subprocess.run([*command, "--headless"], cwd=state, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=600, check=True)
+    rows = [line.split() for line in (state / "flight.log").read_text().splitlines() if line.startswith("WOJ flight ")]
+    samples = {int(r[2]): tuple(int(v) for v in r[4:]) for r in rows}
+    if len(samples) < 31:
+        raise ValueError("Incomplete flight trace")
+    # Columns after actor pointer: x, z, signed strafe command, bank, world vz.
+    right, left = samples[7855], samples[7915]
+    if right[2:4] != (-400, -3078) or left[2:4] != (400, 3078) or right[:2] == left[:2]:
+        raise ValueError(f"Opposite strafe inputs did not produce the expected flight response: {right}, {left}")
+    print(f"Verified both strafe directions in Back on Patrol in {time.monotonic() - start:.1f} seconds.")
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("build", "play", "check"))
+    parser.add_argument("--first-mission", action="store_true", help="start a fresh original campaign and hand off in flight")
+    args = parser.parse_args()
+    try:
+        validate_media(CUE, BIOS)
+        if args.action == "build":
+            build()
+        else:
+            sys.exit(play(args.action, args.first_mission))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Weapons of Justice (PSXRecomp): {error}. Build log: {OUT / 'build.log'}")

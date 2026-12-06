@@ -1,0 +1,710 @@
+{
+  "gp_audio_remaster_load": {
+    "abi": "guest-call",
+    "source": "src/audio_remaster.c",
+    "via": [
+      "gp_audio_remaster_load",
+      "sub_004A7E6C"
+    ]
+  },
+  "gp_audio_remaster_rate": {
+    "abi": "arguments",
+    "source": "src/audio_remaster.c"
+  },
+  "gp_briefing_spin_next": {
+    "abi": "arguments",
+    "source": "src/loadout_spin.c"
+  },
+  "gp_camera_tools_end": {
+    "abi": "publish",
+    "source": "src/camera_tools.c",
+    "via": [
+      "hle_call_guest"
+    ]
+  },
+  "gp_camera_tools_hide_cockpit": {
+    "abi": "arguments",
+    "source": "src/camera_tools.c"
+  },
+  "gp_camera_tools_hide_hud": {
+    "abi": "arguments",
+    "source": "src/camera_tools.c"
+  },
+  "gp_camera_tools_timestopped": {
+    "abi": "arguments",
+    "source": "src/camera_tools.c"
+  },
+  "gp_camera_tools_view": {
+    "abi": "publish",
+    "source": "src/camera_tools.c",
+    "via": [
+      "hle_call_guest"
+    ]
+  },
+  "gp_cockpit_extension_draw": {
+    "abi": "arguments",
+    "source": "src/cockpit_extension.c"
+  },
+  "gp_cockpit_extension_enabled": {
+    "abi": "arguments",
+    "source": "src/cockpit_extension.c"
+  },
+  "gp_cockpit_extension_finish": {
+    "abi": "arguments",
+    "source": "src/cockpit_extension.c"
+  },
+  "gp_control_menu_active": {
+    "abi": "arguments",
+    "source": "src/control_menu.c"
+  },
+  "gp_control_menu_tick": {
+    "abi": "arguments",
+    "source": "src/control_menu.c"
+  },
+  "gp_controls_apply": {
+    "abi": "publish",
+    "source": "src/controls.c",
+    "via": [
+      "gp_camera_tools_input",
+      "hle_call_guest",
+      "select_view"
+    ]
+  },
+  "gp_controls_decode_none": {
+    "abi": "arguments",
+    "source": "src/controls.c"
+  },
+  "gp_controls_encode_none": {
+    "abi": "arguments",
+    "source": "src/controls.c"
+  },
+  "gp_controls_menu": {
+    "abi": "arguments",
+    "source": "src/controls.c"
+  },
+  "gp_controls_pause_key": {
+    "abi": "arguments",
+    "source": "src/controls.c"
+  },
+  "gp_controls_poll": {
+    "abi": "arguments",
+    "source": "src/controls.c"
+  },
+  "gp_controls_strafe_flight": {
+    "abi": "arguments",
+    "source": "src/controls_strafe.c"
+  },
+  "gp_controls_strafe_roll": {
+    "abi": "arguments",
+    "source": "src/controls_strafe.c"
+  },
+  "gp_debug_tools_frontend": {
+    "abi": "publish",
+    "source": "src/debug_tools.c",
+    "via": [
+      "hle_call_guest"
+    ]
+  },
+  "gp_debug_tools_frontend_action": {
+    "abi": "arguments",
+    "source": "src/debug_tools.c"
+  },
+  "gp_debug_tools_mission_start": {
+    "abi": "arguments",
+    "source": "src/debug_tools.c"
+  },
+  "gp_debug_tools_pause": {
+    "abi": "publish",
+    "source": "src/debug_tools.c",
+    "via": [
+      "hle_call_guest"
+    ]
+  },
+  "gp_debug_tools_prepare_mission": {
+    "abi": "arguments",
+    "source": "src/debug_tools.c"
+  },
+  "gp_debug_tools_preview": {
+    "abi": "arguments",
+    "source": "src/debug_tools.c"
+  },
+  "gp_demo_tools_after_step": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_animation_begin": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_animation_end": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_animation_visibility": {
+    "abi": "publish",
+    "source": "src/demo_tools.c",
+    "via": [
+      "gp_native_shadow_caster_needs_animation"
+    ]
+  },
+  "gp_demo_tools_capture": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_clock": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_effect_begin": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_effect_end": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_frame": {
+    "abi": "publish",
+    "source": "src/demo_tools.c",
+    "via": [
+      "guest_call",
+      "guest_call2",
+      "replay_world_effect",
+      "resource_lookup",
+      "hle_call_guest"
+    ]
+  },
+  "gp_demo_tools_input": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_linked_effect_begin": {
+    "abi": "publish",
+    "source": "src/demo_tools.c",
+    "via": [
+      "resource_lookup",
+      "hle_call_guest"
+    ]
+  },
+  "gp_demo_tools_mission_end": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_mode": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_next": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_play_buffer": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_play_end": {
+    "abi": "publish",
+    "source": "src/demo_tools.c",
+    "via": [
+      "hle_call_guest"
+    ]
+  },
+  "gp_demo_tools_record_close": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_record_open": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_record_write": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_replay_step": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_restart": {
+    "abi": "publish",
+    "source": "src/demo_tools.c",
+    "via": [
+      "hle_call_guest"
+    ]
+  },
+  "gp_demo_tools_scan_begin": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_scan_end": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_simulation_begin": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_stop": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_version": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_demo_tools_visibility": {
+    "abi": "arguments",
+    "source": "src/demo_tools.c"
+  },
+  "gp_frontend_image_entry": {
+    "abi": "publish",
+    "source": "src/render/frontend_background.c",
+    "via": [
+      "gp_frontend_image_entry"
+    ]
+  },
+  "gp_frontend_loading_scope": {
+    "abi": "arguments",
+    "source": "src/render/frontend_background.c"
+  },
+  "gp_gameplay_menu_activate": {
+    "abi": "arguments",
+    "source": "src/gameplay_menu.c"
+  },
+  "gp_graphics_menu_active": {
+    "abi": "arguments",
+    "source": "src/graphics_menu.c"
+  },
+  "gp_graphics_menu_config_loaded": {
+    "abi": "arguments",
+    "source": "src/graphics_menu.c"
+  },
+  "gp_graphics_menu_tick": {
+    "abi": "arguments",
+    "source": "src/graphics_menu.c"
+  },
+  "gp_hud_text_entry": {
+    "abi": "arguments",
+    "source": "src/render/hud_text.c"
+  },
+  "gp_keyboard_config_loaded": {
+    "abi": "arguments",
+    "source": "src/keyboard_config.c"
+  },
+  "gp_loadout_spin_next": {
+    "abi": "arguments",
+    "source": "src/loadout_spin.c"
+  },
+  "gp_map_scale_word": {
+    "abi": "arguments",
+    "source": "src/render/map_text.c"
+  },
+  "gp_map_text_entry": {
+    "abi": "publish",
+    "source": "src/render/map_text.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_map_text_width": {
+    "abi": "arguments",
+    "source": "src/render/map_text.c"
+  },
+  "gp_menu_uses_gamepad": {
+    "abi": "arguments",
+    "source": "src/dinput.c"
+  },
+  "gp_mouse_menu_available": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_commit": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_controller_after": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_controller_before": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_defaults": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_pointer_activity": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_save": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_settings_after": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_mouse_menu_settings_before": {
+    "abi": "arguments",
+    "source": "src/mouse_menu.c"
+  },
+  "gp_movie_bind": {
+    "abi": "arguments",
+    "source": "src/movie_kernel.c"
+  },
+  "gp_movie_unbind": {
+    "abi": "arguments",
+    "source": "src/movie_kernel.c"
+  },
+  "gp_music_toc_begin": {
+    "abi": "arguments",
+    "source": "src/music.c"
+  },
+  "gp_music_toc_end": {
+    "abi": "arguments",
+    "source": "src/music.c"
+  },
+  "gp_native_aux_primitive_entry": {
+    "abi": "arguments",
+    "source": "src/render/engine_aux_primitives.c"
+  },
+  "gp_native_aux_triangle_entry": {
+    "abi": "publish",
+    "source": "src/render/engine_aux_triangle.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_direct_quad_entry": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_distance_active": {
+    "abi": "arguments",
+    "source": "src/render/native_haze.c"
+  },
+  "gp_native_engine_flagged_sprite": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_engine_flat_alpha": {
+    "abi": "arguments",
+    "source": "src/render/engine_bridge.c"
+  },
+  "gp_native_engine_flat_face": {
+    "abi": "arguments",
+    "source": "src/render/engine_bridge.c"
+  },
+  "gp_native_engine_register_texture": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_registration_owner_register",
+      "gp_engine_texture_stage"
+    ]
+  },
+  "gp_native_engine_sprite": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_engine_textured_alpha": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_engine_textured_face": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_general_polygon_entry": {
+    "abi": "publish",
+    "source": "src/render/engine_general_polygon_entry.c",
+    "via": [
+      "gp_engine_texture_register",
+      "gp_native_general_polygon_entry"
+    ]
+  },
+  "gp_native_haze_keep_polygon": {
+    "abi": "arguments",
+    "source": "src/render/native_haze.c"
+  },
+  "gp_native_haze_prepare": {
+    "abi": "arguments",
+    "source": "src/render/native_haze.c"
+  },
+  "gp_native_line_entry": {
+    "abi": "arguments",
+    "source": "src/render/engine_lines.c"
+  },
+  "gp_native_line_variant_entry": {
+    "abi": "arguments",
+    "source": "src/render/engine_line_variants.c"
+  },
+  "gp_native_movie_active": {
+    "abi": "arguments",
+    "source": "src/render/movie_frame.c"
+  },
+  "gp_native_movie_entry": {
+    "abi": "arguments",
+    "source": "src/render/movie_frame.c"
+  },
+  "gp_native_polygon_variant_entry": {
+    "abi": "arguments",
+    "source": "src/render/engine_polygon_variants.c"
+  },
+  "gp_native_rectangle_entry": {
+    "abi": "arguments",
+    "source": "src/render/engine_rect.c"
+  },
+  "gp_native_scaled_entry": {
+    "abi": "publish",
+    "source": "src/render/engine_scaled_entry.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_session_dimensions": {
+    "abi": "local-address",
+    "source": "src/render/native_session.c"
+  },
+  "gp_native_session_entry": {
+    "abi": "publish",
+    "source": "src/render/native_session.c",
+    "via": [
+      "gp_native_session_entry"
+    ]
+  },
+  "gp_native_session_mode_event": {
+    "abi": "arguments",
+    "source": "src/render/native_session.c"
+  },
+  "gp_native_session_require_frame": {
+    "abi": "arguments",
+    "source": "src/render/native_session.c"
+  },
+  "gp_native_shadow_caster_created": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_casters.c"
+  },
+  "gp_native_shadow_caster_destroyed": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_casters.c"
+  },
+  "gp_native_shadow_live_draw_begin": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_live.c"
+  },
+  "gp_native_shadow_live_draw_end": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_live.c"
+  },
+  "gp_native_shadow_live_queue_begin": {
+    "abi": "publish",
+    "source": "src/render/shadows/native_shadow_live.c",
+    "via": [
+      "probe"
+    ]
+  },
+  "gp_native_shadow_live_queue_end": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_live.c"
+  },
+  "gp_native_shadow_live_update": {
+    "abi": "publish",
+    "source": "src/render/shadows/native_shadow_live.c",
+    "via": [
+      "hle_call_guest",
+      "refresh"
+    ]
+  },
+  "gp_native_shadow_live_world_complete": {
+    "abi": "publish",
+    "source": "src/render/shadows/native_shadow_live.c",
+    "via": [
+      "gp_native_shadow_casters_collect"
+    ]
+  },
+  "gp_native_textured_variant_entry": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_native_tinted_sprite_entry": {
+    "abi": "publish",
+    "source": "src/render/engine_bridge.c",
+    "via": [
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_projection_adjust_focal": {
+    "abi": "arguments",
+    "source": "src/projection.c"
+  },
+  "gp_render_haze_legacy_overlay": {
+    "abi": "arguments",
+    "source": "src/render/native_render.c"
+  },
+  "gp_render_hud_layout_begin": {
+    "abi": "arguments",
+    "source": "src/render/native_render.c"
+  },
+  "gp_render_hud_layout_end": {
+    "abi": "arguments",
+    "source": "src/render/native_render.c"
+  },
+  "gp_render_hud_number_scope": {
+    "abi": "arguments",
+    "source": "src/render/native_render.c"
+  },
+  "gp_render_hud_scope": {
+    "abi": "arguments",
+    "source": "src/render/native_render.c"
+  },
+  "gp_render_startup": {
+    "abi": "arguments",
+    "source": "src/render/native_render.c"
+  },
+  "gp_resource_overrides_loaded": {
+    "abi": "arguments",
+    "source": "src/resource_overrides_runtime.c"
+  },
+  "gp_ship_collision_attract": {
+    "abi": "arguments",
+    "source": "src/ship_collisions.c"
+  },
+  "gp_ship_collision_civilian_damage": {
+    "abi": "publish",
+    "source": "src/ship_collisions.c",
+    "via": [
+      "gp_ship_collision_civilian_damage",
+      "hle_call_guest"
+    ]
+  },
+  "gp_ship_collision_mission_begin": {
+    "abi": "arguments",
+    "source": "src/ship_collisions.c"
+  },
+  "gp_ship_collision_player_mask": {
+    "abi": "arguments",
+    "source": "src/ship_collisions.c"
+  },
+  "gp_sound_menu_accept": {
+    "abi": "arguments",
+    "source": "src/sound_menu.c"
+  },
+  "gp_sound_menu_draw": {
+    "abi": "publish-reload",
+    "source": "src/sound_menu.c",
+    "via": [
+      "draw_text",
+      "gp_sound_menu_draw",
+      "sub_00425F48"
+    ]
+  },
+  "gp_sound_menu_hit": {
+    "abi": "arguments",
+    "source": "src/sound_menu.c"
+  },
+  "gp_sound_menu_open": {
+    "abi": "arguments",
+    "source": "src/sound_menu.c"
+  },
+  "gp_sound_menu_panel": {
+    "abi": "arguments",
+    "source": "src/sound_menu.c"
+  },
+  "gp_sound_menu_toggle": {
+    "abi": "arguments",
+    "source": "src/sound_menu.c"
+  },
+  "gp_world_camera": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_divide": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_dome_begin": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_dome_end": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_dome_list": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_extended": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_fade": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_full_detail": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_grid_frame": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_ground_near": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_object_frame": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_projection": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_ratio": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_tile_pass": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_tiles_frame": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_traffic_cap": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_traffic_far": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
+  "gp_world_traffic_table": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  }
+}

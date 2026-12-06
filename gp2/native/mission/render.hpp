@@ -1,0 +1,441 @@
+#pragma once
+#include <string_view>
+#include <unordered_map>
+#include "world.hpp"
+#include "city_visibility.hpp"
+#include "asteroid.hpp"
+#include "scenario.hpp"
+#include "effects.hpp"
+#include "player_view.hpp"
+#include "cockpit_lighting.hpp"
+#include "field_of_view.hpp"
+#include "transient_light.hpp"
+#include "target_scan.hpp"
+#include "radar.hpp"
+#include "fragments.hpp"
+#include "destruction_feedback.hpp"
+#include "display_layout.hpp"
+#include "frontend_blur.hpp"
+#include "flight_motion.hpp"
+#include "graphics.hpp"
+#include "hud_phosphor.hpp"
+#include "fonts.hpp"
+#include "hud_letters.hpp"
+#include "hud_emblems.hpp"
+#include "view_depth.hpp"
+#include "shadows.hpp"
+#include "palette_gamma.hpp"
+#include <functional>
+#include <SDL.h>
+#include <SDL_opengl.h>
+#include <array>
+#include <optional>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+
+namespace woj::mission {
+enum class Screen { briefing, flight, training, pause, result };
+struct Explosion { Vec3 origin; double radius; unsigned start; unsigned duration_ms=640, delay_ms=0; };
+struct Panel {
+    static constexpr float menu_opacity=.25f;
+    Screen screen = Screen::flight;
+    std::string title, briefing, radio, tutorial;
+    // Panel instructions. Replays keep the PAL pad wording; live play shows
+    // the configured keys or controller buttons (docs/CONTROLS.md).
+    struct Hints {
+        std::string briefing="X / Enter   Start mission", training="X   Continue",
+                    pause="Enter   Resume     R   Restart",
+                    result="R   Fly again     Esc   Exit", movie_result="R   Play again     Esc   Exit";
+    } hints;
+    // What the disc's @01..@08 tutorial tokens print (Cross, Triangle, Square,
+    // Circle, R1, L1, R2, L2). The defaults are the keys before 27 November 2026.
+    std::array<std::string,9> button_names{"","X","S","Z","C","D","A","E","Q"};
+    // Live play: the panel instructions as clickable items ("Enter  Start
+    // mission"), drawn in place of `hints` when not empty. `action` is the
+    // host's (controls::Action); `hover` is the item under the pointer.
+    struct Item { std::string key, text; int action=0; };
+    std::vector<Item> items;
+    int hover=-1;
+    // Debug tools (docs/DEBUG-TOOLS.md); presentation only, set by the host.
+    // `camera` replaces the player's view (free camera, demo spectator); the
+    // player's craft is then drawn and the cockpit is not.
+    std::optional<SceneView> camera;
+    bool hud_hidden=false, cockpit_hidden=false;
+    struct DebugList {
+        std::string title, footer;
+        std::vector<std::string> rows;
+        std::vector<bool> dim;      // rows shown greyed (not selectable)
+        int selected=-1, first=0;   // `first` is the top visible row
+    };
+    std::optional<DebugList> debug_list;
+    // Original front-end presentation over native PC saves (docs/SAVES.md).
+    struct Campaign {
+        enum class Phase { slots, overwrite, success, error };
+        Phase phase=Phase::slots;
+        bool saving=false;
+        int selected=0, choice=0;
+        std::array<std::string,4> slots;
+        std::vector<std::string> details;
+        std::string message, back_key, select_key;
+    };
+    std::optional<Campaign> campaign;
+    struct Frontend {
+        struct Text {std::string text;float x=0,y=0;bool large=false;unsigned colour=0xffffff;bool credits=false;float clip_top=0,clip_bottom=256;fonts::Auxiliary auxiliary=fonts::Auxiliary::count;float tracking=0;};
+        struct Box {float x=0,y=0,w=0,h=0;bool selected=false;};
+        struct Fill {float x,y,w,h;unsigned colour;float alpha;};
+        std::vector<Fill> fills;
+        struct Hit {int action=0;float x=0,y=0,w=0,h=0;};
+        std::filesystem::path assets;
+        int image=272;
+        int preview_model=0;
+        int preview_group=0;
+        int preview_depth=14000;
+        float preview_angle=0;
+        bool prompts=true,root=false,settings_page=false;
+        std::string back_key,select_key;
+        std::vector<Text> text;
+        std::vector<Box> boxes;
+        std::vector<Hit> hits;
+    };
+    std::optional<Frontend> frontend;
+    struct DemoBar { double position=0, total=0; bool paused=false; int hover=-1; std::string label; };
+    std::optional<DemoBar> demo_bar;
+    std::vector<std::string> debug_status;   // short lines at the top left ("REC 0:12", "TIME STOPPED")
+    std::vector<std::string> weapon_names;
+    int radio_speaker = 0;
+    unsigned elapsed_fields = 0;
+    std::size_t world_region = 0;
+    const std::vector<DebrisSlot>* debris = nullptr;
+    const CollisionData* collision = nullptr;
+    const std::vector<Asteroid>* asteroids = nullptr;
+    SpaceDust space_dust;
+    CityLampClock city_lamps;
+    std::vector<Explosion> explosions;
+    std::vector<TransientLight> lights;
+    std::vector<MeshEffect> effects;
+    std::vector<Fragment> fragments;
+    std::map<int,std::array<int,4>> craft_glow_scales;
+    unsigned effect_random=0;
+    CameraShake camera_shake;
+    DestructionFlash destruction_flash;
+    int dock_flash_start=-1;
+    // Widescreen (Hor+) side-area presentation. Effects the original 4:3
+    // classification would not create are kept here with their own random
+    // sequence and budget, so the original lists, effect_random, camera shake
+    // and the AI view built from it are unchanged. Empty at 4:3.
+    std::vector<MeshEffect> wide_effects;
+    std::vector<Fragment> wide_fragments;
+    std::vector<TransientLight> wide_lights;
+    unsigned wide_random=0;
+    unsigned wide_spawned=0;  // diagnostic: side-area effects and fragments created so far
+    CameraShake wide_shake;   // renderer only; never feeds the simulation view
+    bool external = false;
+    int tracked = -1;
+    double scan = 0;
+    UrbanRadar radar;
+    TargetScan target_scan;
+    TargetHitFeedback target_hit;
+};
+SceneView scene_view(const Flight&,bool external,const std::optional<CameraView>& scripted,int shake_yaw=0,int shake_pitch=0);
+// Display presentation chosen by GPoliceWOJ.ini. The default reproduces
+// source99 exactly: a centred 4:3 frame and one-pixel HUD lines.
+struct Presentation {
+    bool widescreen=false;     // AspectRatio=auto
+    bool scaled_lines=false;   // HUD.LineWidth=scaled
+    bool completed_cockpit=false; // Display.Cockpit=completed; source99 draws the PAL cockpit alone
+    int fov_degrees=0;            // Camera.FOVDegrees, 70..90; 0 is the PAL projection
+    bool full_detail=false;       // Graphics.FullDetail: orbital scenery keeps its nearest model (docs/FULL-DETAIL.md)
+    bool hd_instruments=false;    // direct renderer fixtures use source99 until a launch profile is applied
+    int phosphor_intensity=75;
+};
+class Monitor;
+struct CockpitPose {
+    PlayerVehicle vehicle;
+    int bank,height;
+    steering::Matrix body;
+};
+class Renderer {
+    Monitor* monitor_=nullptr;
+    bool window_msaa_=false;
+    struct Sprite { GLuint name; int width, height; };
+    const WorldData& world_;
+    PaletteGamma gamma_;
+    SDL_Window* window_;
+    std::map<int, Sprite> textures_;          // nearest, as uploaded; the HUD always uses these
+    // [Graphics] TextureFilteringMode copies of the world textures, swapped in
+    // for the 3D scene only. Empty with Nearest. See docs/GRAPHICS.md.
+    std::map<int, Sprite> scene_textures_;
+    display::TextureFiltering filtering_=display::TextureFiltering::nearest;
+    std::unique_ptr<SceneTarget> target_;     // [Graphics] AntiAliasing; null = off
+    // Crisp anisotropic sampling and/or radial view distance; null when the
+    // scene needs neither and stays fixed function (graphics.hpp).
+    std::unique_ptr<SceneShader> scene_shader_;
+    FlightMotion motion_;
+    bool using_motion_=false;
+    mutable FlightMotion::Matrix object_motion_{};
+    void motion_world() const;
+    void motion_object(const void*,const MotionPose&) const;
+    MotionPose actor_motion(const MissionActor&,const Flight*) const;
+    ViewRange view_range_{};                  // [Camera] ViewDepth; the default is the PAL range
+    display::Haze haze_=display::Haze::original; // [Graphics] Haze in effect (docs/HAZE.md)
+    mutable SceneShader::Haze haze_frame_{};
+    int haze_strength_=display::default_haze_strength;
+    std::vector<std::string> graphics_notes_;
+    std::unique_ptr<StencilShadows> shadows_;
+    mutable bool shadow_collect_=false, shadow_only_=false, transparent_replay_=false;
+    // View culling of models and of the city during shadow collection
+    // (docs/VIEW-CULLING.md). capture_only_ hands a mesh's opaque ranges to
+    // the shadow collector without lighting or drawing it.
+    bool view_culling_=true;
+    mutable bool capture_only_=false, skip_capture_=false;
+    mutable std::unordered_map<const WorldMesh*,float> mesh_radius_;
+    bool outside_view(const WorldMesh&) const;
+    mutable std::uint64_t shadow_owner_=0;
+    mutable int shadow_category_=0;
+    mutable Vec3 shadow_origin_{};
+    mutable std::vector<std::function<void()>> shadow_effects_;
+    void release_scene_textures();
+    // [Bloom] (docs/BLOOM.md): R8 texel masks for catalogued textures, the
+    // strength and the session switch (debug Toggle bloom).
+    std::vector<GLuint> emission_masks_;
+    int bloom_strength_=0;
+    bool bloom_switch_=true;
+    struct BloomCatalogue { int matched=0, different=0, masked=0; } bloom_catalogue_{};
+    void release_emission();
+    void register_emission(const Sampling&);
+    int viewport_[4]{};
+    Presentation presentation_{};
+    DisplayLayout layout_{};
+    int screen_offset_x_=0,screen_offset_y_=0;
+    double fov_=1; // [Camera] FOVDegrees scale for this frame; 1 is the PAL projection (field_of_view.hpp)
+    // Moves a point projected with the PAL distance to where the wider FOV shows it.
+    // HUD markers stay in whole canvas units, as the original draws them.
+    std::array<int,2> fov_point(int x,int y,bool space) const {
+        if(fov_==1)return {x,y};
+        const double cx=space?256:160;
+        return {int(std::lround(cx+(x-cx)/fov_)),int(std::lround(128+(y-128)/fov_))};
+    }
+    float hud_line_width_=1, tracer_line_width_=2;
+    bool asteroid_extended_visible(const Asteroid&) const;
+    unsigned animation_ms_=0;
+    mutable bool scene_lighting_=false;
+    mutable const CityLampClock* lamp_clock_=nullptr;
+    mutable ScriptLighting::Colour ambient_{},sun_{};
+    mutable std::array<double,16> light_view_{};
+    mutable std::array<int,3> model_fill_{};
+    mutable std::uint16_t asteroid_tint_=0;
+    mutable LocalLight model_local_{},model_local_extra_{};
+    mutable std::vector<std::pair<steering::Vector,CraftLight>> scene_points_;
+    struct LitMesh {
+        struct LightOrigin {
+            steering::Vector position;
+            bool horizontal,pavement;
+            std::array<LocalLight,2> lights{};
+        };
+        std::vector<LightOrigin> origins;
+        std::vector<std::size_t> group_origin;
+        std::vector<std::pair<steering::Vector,CraftLight>> points;
+        decltype(CityLampClock::gain) lamp_gains{};
+        ScriptLighting::Colour ambient{},sun{};
+        bool scripted=false,dirty=true;
+        GLuint colour_buffer=0;
+        // Recomputed vertex runs [first,end) since the last upload. Once the
+        // buffer holds every colour, only these runs are sent again.
+        std::vector<std::pair<std::size_t,std::size_t>> dirty_runs;
+        std::size_t uploaded=0;
+        std::vector<std::array<LocalLight,2>> group_lights;
+        // Visible-only lighting: 1 when a group's colours match the last light
+        // state this cache saw. Off-view groups may fall behind and are relit
+        // before they are drawn again.
+        std::vector<unsigned char> group_current;
+        std::size_t stale_groups=0;
+        std::vector<std::array<float,3>> colours;
+    };
+    mutable std::map<const WorldMesh*,LitMesh> lit_city_;
+    void light_origin(LitMesh::LightOrigin&) const;
+    void light_colours(const WorldMesh&,std::vector<std::array<float,3>>&,LitMesh* cache=nullptr,
+                       const std::vector<CityVertexRange>* needed=nullptr) const;
+    CityPath city_path_=CityPath::from_environment();
+    SteeringTables space_math_;
+    std::map<const WorldMesh*,CityVisibility> city_visibility_;
+    mutable bool city_visibility_reported_=false;
+    mutable CityFrameStats city_stats_{};
+    struct FaceRun { unsigned first,end;bool translucent; };
+    std::map<const WorldMesh*,std::vector<FaceRun>> region_faces_;
+    std::map<const WorldMesh*,GLuint> region_buffers_;
+    std::vector<GLushort> legacy_indices_;
+    PFNGLDRAWRANGEELEMENTSPROC draw_range_=nullptr;
+    PFNGLGENBUFFERSPROC gen_buffers_=nullptr;
+    PFNGLBUFFERDATAPROC buffer_data_=nullptr;
+    PFNGLBUFFERSUBDATAPROC buffer_sub_data_=nullptr;
+    PFNGLBINDBUFFERPROC bind_buffer_=nullptr;
+    PFNGLBLENDEQUATIONPROC blend_equation_=nullptr;
+    PFNGLBLENDCOLORPROC blend_colour_=nullptr;
+    PFNGLDELETEBUFFERSPROC delete_buffers_=nullptr;
+    void mesh(const WorldMesh&,const std::vector<std::array<float,3>>* colours=nullptr,
+              const WorldRegion* region=nullptr,const std::set<CollisionData::PlacementKey>* removed=nullptr,
+              const CockpitLight* cockpit=nullptr,const std::vector<CityVertexRange>* visible=nullptr) const;
+    void gate_field(const WorldRegion&,int region,const CollisionData&,Vec3 eye) const;
+    void urban_instruments(const Scenario&,const Flight&,const Panel&) const;
+    void urban_radar(const UrbanRadar&) const;
+    void orbital_hud(const Scenario&,const Flight&,const Panel&) const;
+    void flight_instruments(const Scenario&, const Flight&, const Panel&) const;
+    void hud(const Scenario&, const Flight&, const Panel&,bool colour_pass=true) const;
+    mutable HudPhosphor phosphor_;
+    void scene(const Scenario&,const Flight&,const Panel&,const CockpitPose* cockpit_pose) const;
+    void cockpit(const CockpitPose&) const;
+    void actor_mesh(const MissionActor&,const Flight* player,int clock) const;
+    void craft_glows(const MissionActor&,const std::array<int,4>&) const;
+    void sprite(int id,float x,float y,float w,float h,bool mirror=false) const;
+    void region(int id,float x,float y,float w,float h,float u,float v,float du,float dv) const;
+    void region(const Sprite& tex,float x,float y,float w,float h,float u,float v,float du,float dv) const;
+    mutable HudLetters hud_letters_;
+    mutable HudEmblems hud_emblems_;
+    void hud_letter(unsigned char, int page, float x,float y,float w,float h,int u,int v,int sw,int sh) const;
+    void instrument_text(std::string_view text,int x,int y,bool right=false) const;
+
+    std::array<float,256> panel_advances_{};
+    float label_advance(unsigned char) const;
+    float label_width(std::string_view) const;
+    void label(const std::string&,float x,float y) const;
+    float paragraph(const std::string&, float x,float y,float width) const;
+    mutable std::array<std::string,9> button_names_{"","X","S","Z","C","D","A","E","Q"}; // from Panel, for paragraph()
+    // text_gain: the interface bloom gain of the text that follows (graphics.hpp).
+    void panel(float x,float y,float w,float h,float text_gain=SceneShader::menu_gain) const;
+    std::vector<std::array<float,4>> panel_item_boxes(const Panel&) const; // x, y, w, h in HUD units
+    void panel_items(const Panel&) const;
+    void debug_overlays(const Panel&) const;
+    bool frontend_ready_=false,remastered_fonts_=false,remastered_menu_fonts_=false;
+    bool menu_fonts_available_=false;
+    std::map<int,Sprite> alternate_menu_fonts_;
+    void load_fonts(const std::filesystem::path&,bool hd_hud_fonts);
+    void picture_caption(int id) const;
+    void auxiliary_text(fonts::Auxiliary,std::string_view,float x,float y,float step,float height,bool right=false,bool hud=false) const;
+    int menu_image_id_=-1,menu_image_width_=0,menu_image_height_=0;
+    std::filesystem::path menu_image_path_;
+    struct PreviewMesh {WorldMesh mesh;unsigned scale=256;};
+    std::filesystem::path preview_path_;
+    std::map<int,PreviewMesh> preview_models_;
+    std::map<int,Sprite> preview_textures_;
+    std::map<int,unsigned> preview_blends_;
+    void frontend_model(const std::filesystem::path&,int group,int model,bool briefing,float angle,int depth=14000,bool clip_to_panel=false);
+    void frontend_page(const Panel::Frontend&);
+    void load_frontend(const std::filesystem::path&);
+    void campaign_page(const Panel::Campaign&);
+    bool menu_backdrop(const std::filesystem::path&,int picture);
+    bool hd_menu_art_=true;
+    std::filesystem::path frontend_assets_,menu_art_source_,menu_art_pack_;
+    int menu_art_id_=-1,menu_art_level_=-1,menu_art_width_=0,menu_art_height_=0;
+    bool settings_font_ready();
+    void settings_text(std::string_view,float x,float y,float size) const;
+    void frontend_text(std::string_view,float x,float y,bool heading=false,float clip_top=0,float clip_bottom=256,float tracking=0) const;
+    float frontend_paragraph(std::string_view,float x,float y,float width,int lines=5) const;
+    std::array<double,2> hud_point(int window_x,int window_y) const;
+public:
+    Renderer(SDL_Window*, const WorldData&, const std::filesystem::path& hud,int gamma=0,bool hd_hud_fonts=true,
+             bool frontend_only=false,const std::function<void()>& service={});
+    void set_menu_fonts(bool enhanced);
+    bool has_font_pack() const {return menu_fonts_available_;}
+    ~Renderer();
+    void space_environment(Vec3 eye, double yaw, double pitch, double roll,
+                           const std::vector<DebrisSlot>* debris=nullptr,
+                           const std::vector<Asteroid>* asteroids=nullptr,const steering::Matrix* basis=nullptr,
+                           const SpaceDust* dust=nullptr) const;
+    void use_monitor(Monitor& monitor) {monitor_=&monitor;}
+    void menu_frame(const Panel&,const SDL_Point* cursor=nullptr);
+    CockpitPose cockpit_pose(const Flight&) const;
+    bool prepare_motion();
+    void reset_shutter_history() {if(target_)target_->reset_history();}
+    bool plan_shutter_history(const Flight&,const Panel&,double now_ms,double middle_ms,double early_ms);
+    void record_shutter_open(const Scenario&,const Flight&,const Panel&);
+    void motion_frame(const Scenario&,const Flight&,const Panel&,float middle,const SDL_Point* cursor);
+    struct ExposurePass {
+        woj::frontend::FlightExposure& shutter;
+        woj::frontend::FlightExposure::Sample sample;
+        const CockpitPose& cockpit_pose;
+    };
+    void frame(const Scenario&,const Flight&,const Panel&,const SDL_Point* cursor=nullptr,const ExposurePass* exposure=nullptr);
+    std::array<double,2> frontend_point(int window_x,int window_y) const;
+    int frontend_hit(const Panel::Frontend&,int window_x,int window_y) const;
+    float frontend_width(std::string_view,bool heading=false,float tracking=0) const;
+    // [Overlay] ShowFPS: the first game's counter, drawn after frame() over the
+    // top right of the game picture as white pixels (fps_counter.hpp).
+    // The live loop draws it during flight only; replays never do.
+    void fps_counter(std::string_view label) const;
+    // Mouse menus (docs/CONTROLS.md). The panel item under a window-coordinate
+    // point, or -1; and the GP1 target cursor drawn at that point over the
+    // whole picture, sized with the 4:3 frame.
+    int panel_item_at(const Panel&, int window_x, int window_y) const;
+    // Debug overlays: what a window point is over. kind: 0 none, 1 list row
+    // (index), 4 campaign row/choice, 5 campaign Back, 6 campaign Select; 2 demo-bar button (0 start, 1 back, 2 play/pause, 3 forward,
+    // 4 end, 5 close), 3 the demo timeline (fraction 0..1).
+    struct DebugHit { int kind=0, index=-1; double fraction=0; };
+    DebugHit debug_hit(const Panel&, int window_x, int window_y) const;
+    static constexpr int debug_list_rows=15;
+    void pointer(int window_x, int window_y) const;
+    void capture(const std::filesystem::path&) const;
+    void set_presentation(const Presentation& p) {presentation_=p;}
+    // Live preview for original Screen Adjust, in 512x256 source raster units.
+    // Scene, HUD and menu viewports move together; pointer positions remain
+    // physical window coordinates and hit testing uses the shifted frame.
+    void set_screen_offset(int x,int y) {
+        screen_offset_x_=std::clamp(x,-10,10);screen_offset_y_=std::clamp(y,-10,10);
+    }
+    // [Graphics] AntiAliasing and TextureFilteringMode, with the first game's
+    // meaning (docs/GRAPHICS.md). Needs the window's context to be current.
+    // Without this call the renderer keeps source99's nearest sampling and no
+    // anti-aliasing. A mode the driver cannot provide falls back with a note.
+    // The view range ([Camera] ViewDepth, docs/VIEW-DEPTH.md) is set here too,
+    // because a radial range needs the scene shader. Without a shader (no
+    // GLSL 1.10) a radial range keeps its distances but fades by eye depth.
+    // Atmospheric haze also needs the scene shader; without it the PAL
+    // gradient (original) is used and a note says so.
+    // [Bloom] Enabled and Strength (docs/BLOOM.md) are set here too: bloom
+    // needs the scene shader and an offscreen target. Unavailable bloom adds a
+    // note and the game runs without it.
+    void set_graphics(display::AntiAliasing,display::TextureFiltering,ViewRange={},display::Haze=display::Haze::original,
+                      bool bloom=false,int bloom_strength=0,const std::function<void()>& service={});
+    // True when bloom was requested and is available.
+    bool bloom() const {return target_ && target_->bloom() && scene_shader_ && scene_shader_->features().bloom;}
+    int bloom_strength() const {return bloom_strength_;}
+    // Session switch, as the first game's Toggle bloom; the strength is kept.
+    void set_shadows(const display::Settings&);
+    bool shadows_on() const {return shadows_ && shadows_->on();}
+    std::optional<bool> toggle_shadows() {
+        if(!shadows_)return {};
+        const bool enabled=shadows_->toggle();
+        if(!shadows_->available())return {};
+        return enabled;
+    }
+    StencilShadows::Stats shadow_stats() const {return shadows_?shadows_->stats():StencilShadows::Stats{};}
+    void set_bloom_on(bool on) {bloom_switch_=on;}
+    bool bloom_on() const {return bloom() && bloom_switch_;}
+    // Catalogue rows that matched this mission's textures, rows whose TEX id is
+    // present with another image (refused), and how many use a texel mask.
+    const BloomCatalogue& bloom_catalogue() const {return bloom_catalogue_;}
+    display::Haze haze() const {return haze_;}
+    // [Graphics] HazeStrength: atmospheric colour, percent of the stored dome colour.
+    void set_haze_strength(int percent) {haze_strength_=percent;}
+    display::AntiAliasing antialiasing() const {return target_?target_->effective():display::AntiAliasing::off;}
+    int antialiasing_samples() const {return target_?target_->samples():0;}
+    display::TextureFiltering filtering() const {return filtering_;}
+    // True when the anisotropic modes use the crisp per-fragment rule.
+    bool crisp_sampling() const {return scene_shader_ && scene_shader_->features().crisp;}
+    const ViewRange& view_range() const {return view_range_;}
+    // True when the fade is measured from the player (needs the scene shader).
+    bool radial_distance() const {return scene_shader_ && scene_shader_->features().radial;}
+    const std::vector<std::string>& graphics_notes() const {return graphics_notes_;}
+    // Static city work since the previous call: the frame log takes it once
+    // per presented frame, so motion-blur exposures count together.
+    CityFrameStats take_city_stats() const {const auto taken=city_stats_;city_stats_={};return taken;}
+    const CityPath& city_path() const {return city_path_;}
+    // The first game's completed Havoc cockpit is drawn (docs/COCKPIT.md).
+    bool cockpit_completed() const {return presentation_.completed_cockpit && !world_.cockpit_completion.empty();}
+    const Presentation& presentation() const {return presentation_;}
+    // Layout for the current drawable; frame() stores the one it used.
+    DisplayLayout layout_for(bool cinematic) const;
+    const DisplayLayout& layout() const {return layout_;}
+};
+} // namespace woj::mission

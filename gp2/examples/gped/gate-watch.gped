@@ -1,0 +1,333 @@
+{
+  "format": "GPed",
+  "version": 1,
+  "title": "Gate Watch",
+  "game": "gp2",
+  "mission": 1,
+  "category": "story",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "A maintenance launch is bringing the east receiver online. Watch the inspection camera, then fly straight through the gate. Register in the receiving dome within 12 seconds of clearance or the transfer will be cancelled.",
+  "objects": {
+    "player": {
+      "name": "Inspection pilot",
+      "x": 7019120,
+      "y": 22288,
+      "z": 2424832,
+      "yaw": 16384
+    },
+    "launch": {
+      "name": "Maintenance launch",
+      "x": 7199120,
+      "y": 20788,
+      "z": 2455832,
+      "yaw": 16384,
+      "kind": "actor",
+      "template": 7
+    },
+    "camera": {
+      "name": "Gate inspection camera",
+      "x": 7206120,
+      "y": 34288,
+      "z": 2448832,
+      "yaw": 0,
+      "kind": "actor",
+      "template": 66
+    },
+    "dollyend": {
+      "name": "End of inspection pan",
+      "kind": "point",
+      "x": 7211120,
+      "y": 34288,
+      "z": 2448832,
+      "yaw": 0
+    },
+    "berth": {
+      "name": "Launch berth",
+      "kind": "point",
+      "x": 7277120,
+      "y": 20788,
+      "z": 2455832,
+      "yaw": 0
+    },
+    "receiver": {
+      "name": "Receiver entry",
+      "kind": "point",
+      "x": 7392120,
+      "y": 23088,
+      "z": 2424832,
+      "yaw": 0
+    }
+  },
+  "props": {
+    "relay": {
+      "asset": "gp1/story/1/7936",
+      "name": "Receiver mast",
+      "x": 7377120,
+      "y": 0,
+      "z": 2448832,
+      "yaw": 16384
+    }
+  },
+  "cells": {
+    "0/0": [
+      1,
+      0,
+      0
+    ],
+    "0/1": [
+      2,
+      1,
+      0
+    ],
+    "0/2": [
+      4,
+      2,
+      0
+    ],
+    "0/3": [
+      6,
+      3,
+      0
+    ],
+    "0/4": [
+      1,
+      0,
+      0
+    ],
+    "0/5": [
+      2,
+      1,
+      1
+    ],
+    "0/6": [
+      2,
+      1,
+      0
+    ],
+    "0/7": [
+      4,
+      2,
+      0
+    ],
+    "0/10": [
+      2,
+      1,
+      0
+    ],
+    "0/11": [
+      4,
+      2,
+      1
+    ],
+    "0/12": [
+      4,
+      2,
+      0
+    ],
+    "0/13": [
+      6,
+      3,
+      0
+    ],
+    "0/16": [
+      4,
+      2,
+      0
+    ],
+    "0/17": [
+      6,
+      3,
+      1
+    ],
+    "0/18": [
+      6,
+      3,
+      0
+    ],
+    "0/19": [
+      1,
+      0,
+      0
+    ],
+    "0/22": [
+      0,
+      0,
+      0
+    ],
+    "0/23": [
+      0,
+      0,
+      0
+    ],
+    "0/24": [
+      1,
+      0,
+      0
+    ],
+    "0/25": [
+      2,
+      1,
+      0
+    ],
+    "0/28": [
+      1,
+      0,
+      0
+    ],
+    "0/29": [
+      2,
+      1,
+      1
+    ],
+    "0/30": [
+      2,
+      1,
+      0
+    ],
+    "0/31": [
+      4,
+      2,
+      0
+    ],
+    "0/32": [
+      6,
+      3,
+      0
+    ],
+    "0/33": [
+      1,
+      0,
+      0
+    ],
+    "0/34": [
+      2,
+      1,
+      0
+    ],
+    "0/35": [
+      4,
+      2,
+      1
+    ],
+    "1/10": [
+      0,
+      0,
+      0
+    ],
+    "1/11": [
+      0,
+      0,
+      0
+    ],
+    "1/12": [
+      0,
+      0,
+      0
+    ]
+  },
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "script": "objective 1 \"Wait for the inspection camera to clear the gate.\"\nobjective 2 \"Enter the receiver yard before the 12-second window closes.\"\nmessage transfer \"Receiver online. Fly straight through the gate.\"\nmessage expired \"Window closed. The maintenance launch is returning to berth.\"\nStartup\n  CloseAll\n  ObjectiveAvailable 1\n  Appear camera\n  Appear launch\n  Move launch berth\n  ActivateEvent intro\nwhen intro QuickTimeRelative 80\n  ActivateEvent clearance\n  MissionCamera camera launch 1\n  DollyFromToVel camera dollyend 1800\nwhen clearance DollyArrived camera 0\n  MissionCamera player player 0\n  OpenAll\n  Objective Done 1\n  ObjectiveAvailable 2\n  Communicate transfer\n  Move player receiver\n  ActivateEvent crossed\n  ActivateEvent timeout\nwhen crossed IsInDome player 1 0\n  DeactivateEvent timeout\n  Objective Done 2\n  MissionAcomplished\nwhen timeout TimeRelative 12\n  DeactivateEvent crossed\n  Communicate expired\n  Objective Fail 2\n  CloseAll\n",
+  "districts": [
+    {
+      "name": "Switchyard",
+      "kit": 0,
+      "x": 6422528,
+      "z": 2097152,
+      "columns": 6,
+      "rows": 6,
+      "ceiling": 196608,
+      "block": 0,
+      "sky": [
+        22,
+        31,
+        54
+      ],
+      "portals": [
+        [
+          [
+            7045120,
+            12288,
+            2424832,
+            1,
+            1,
+            16384
+          ],
+          [
+            7372800,
+            12288,
+            2424832,
+            1,
+            1,
+            16384
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "Receiver yard",
+      "x": 7208960,
+      "z": 2097152,
+      "columns": 5,
+      "rows": 5,
+      "ceiling": 163840,
+      "block": 2,
+      "kit": 0,
+      "sky": [
+        45,
+        32,
+        23
+      ],
+      "portals": [
+        [
+          [
+            7372800,
+            12288,
+            2424832,
+            1,
+            0,
+            49152
+          ],
+          [
+            7045120,
+            12288,
+            2424832,
+            1,
+            0,
+            49152
+          ]
+        ]
+      ]
+    }
+  ],
+  "details": {
+    "0/25": {
+      "m/3": [
+        5,
+        1,
+        1
+      ],
+      "f/3/1": [
+        2,
+        1,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "lamps": {
+    "beacon": {
+      "kind": "lamp",
+      "name": "Receiver lamp",
+      "x": 7377120,
+      "y": 13000,
+      "z": 2448832,
+      "yaw": 0,
+      "colour": 17151,
+      "radius": 28416
+    }
+  }
+}

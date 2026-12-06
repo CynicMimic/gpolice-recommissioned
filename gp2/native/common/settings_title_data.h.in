@@ -1,0 +1,2 @@
+/* Generated from the project's approved metallic menu glyphs. */
+static const unsigned char gp_settings_titles[] = { @settings_bytes@ };

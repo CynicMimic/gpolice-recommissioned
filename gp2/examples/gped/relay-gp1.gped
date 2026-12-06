@@ -1,0 +1,44 @@
+{
+  "format": "GPed",
+  "version": 1,
+  "title": "Relay patrol - PC",
+  "game": "gp1",
+  "mission": 1,
+  "category": "story",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "Proceed to the survey marker.",
+  "objects": {
+    "survey": {
+      "kind": "point",
+      "name": "Survey marker",
+      "x": 214016,
+      "y": 27307,
+      "z": 2037891,
+      "yaw": 0
+    }
+  },
+  "props": {
+    "relay": {
+      "name": "Relay tower",
+      "x": 214016,
+      "y": 13000,
+      "z": 2056891,
+      "yaw": 0,
+      "asset": "gp2/story/1/5847"
+    },
+    "signal": {
+      "name": "Animated signal",
+      "x": 279552,
+      "y": 13000,
+      "z": 2065083,
+      "yaw": 0,
+      "asset": "gp2/story/1/5795"
+    }
+  },
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "script": "objective 1 \"Reach the survey marker.\"\ngroup patrol player\nStartup\n  ObjectiveAvailable 1\n  Move player survey\n  ActivateEvent arrival\n\nwhen arrival Proximity patrol survey 9000 12000 9000\n  Objective Done 1\n  MissionAcomplished\n"
+}

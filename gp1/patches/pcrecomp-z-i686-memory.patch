@@ -1,0 +1,129 @@
+--- a/runtime/win32hle/guest_mem.c
++++ b/runtime/win32hle/guest_mem.c
+@@ -37,6 +37,56 @@
+ #ifdef HLE_FLAT
+ /* ================================================================ flat */
+ 
++#ifndef __EMSCRIPTEN__
++/* Flat hosts have no single 4 GiB guest reservation. Track the allocations
++ * we actually own so native engine reads cannot dereference arbitrary VAs.
++ * Sorted intervals make the hot read path logarithmic, with no /proc scan or
++ * syscall per polygon. The lock covers copy, resize and unmap/free. */
++typedef struct { uintptr_t start; size_t size; } flat_range;
++static flat_range *flat_ranges;
++static size_t flat_count,flat_capacity;
++static pthread_mutex_t flat_lock=PTHREAD_MUTEX_INITIALIZER;
++static size_t flat_lower(uintptr_t address) {
++    size_t lo=0,hi=flat_count;
++    while(lo<hi){size_t mid=lo+(hi-lo)/2;if(flat_ranges[mid].start<address)lo=mid+1;else hi=mid;}
++    return lo;
++}
++static void flat_insert(void *p,size_t size) {
++    size_t at=flat_lower((uintptr_t)p);
++    memmove(flat_ranges+at+1,flat_ranges+at,(flat_count-at)*sizeof *flat_ranges);
++    flat_ranges[at]=(flat_range){(uintptr_t)p,size};flat_count++;
++}
++static int flat_add(void *p,size_t size) {
++    int ok=1;pthread_mutex_lock(&flat_lock);
++    if(flat_count==flat_capacity){
++        size_t next=flat_capacity?flat_capacity*2:256;
++        flat_range *r=next>flat_capacity&&next<=SIZE_MAX/sizeof *r?realloc(flat_ranges,next*sizeof *r):NULL;
++        if(!r)ok=0;else {flat_ranges=r;flat_capacity=next;}
++    }
++    if(ok)flat_insert(p,size);
++    pthread_mutex_unlock(&flat_lock);return ok;
++}
++static void flat_remove(size_t at) {
++    memmove(flat_ranges+at,flat_ranges+at+1,(flat_count-at-1)*sizeof *flat_ranges);flat_count--;
++}
++static void flat_free(void *p,size_t size,int vm) {
++    pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);
++    if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
++        if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0)flat_remove(at);}
++        else {flat_remove(at);free(p);}
++    }
++    pthread_mutex_unlock(&flat_lock);
++}
++static void *flat_resize(void *p,size_t size) {
++    pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);void *next=NULL;
++    if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
++        next=realloc(p,size);
++        if(next){flat_remove(at);flat_insert(next,size);}
++    }
++    pthread_mutex_unlock(&flat_lock);return next;
++}
++#endif
++
+ #ifdef __EMSCRIPTEN__
+ /* WebAssembly: one linear memory, and a guest VA is an address in it. There
+  * is no mmap at a fixed address and no protection, so a fixed reservation
+@@ -104,15 +154,20 @@
+                    MAP_PRIVATE | MAP_ANONYMOUS | (va ? MAP_FIXED_NOREPLACE : 0), -1, 0);
+     if (p == MAP_FAILED) return 0;
+     if (va && (uint32_t)(uintptr_t)p != (va & ~0xFFFFu)) { munmap(p, size); return 0; }
++    if(!flat_add(p,size)){munmap(p,size);return 0;}
+     return (uint32_t)(uintptr_t)p;
+ }
+-void hle_vm_release(uint32_t va, uint32_t size) { munmap((void *)(uintptr_t)va, size); }
++void hle_vm_release(uint32_t va, uint32_t size) { flat_free((void *)(uintptr_t)va,size,1); }
+ void hle_vm_zero(uint32_t va, uint32_t size)    { madvise((void *)(uintptr_t)va, size, MADV_DONTNEED); }
+ #endif /* !__EMSCRIPTEN__ */
+ 
+ void *hle_heap_alloc(uint32_t n, int zero) {
++    if(n>SIZE_MAX-HDR)return NULL;
+     uint8_t *p = (uint8_t *)(zero ? calloc(1, (size_t)n + HDR) : malloc((size_t)n + HDR));
+     if (!p) return NULL;
++#ifndef __EMSCRIPTEN__
++    if(!flat_add(p,(size_t)n+HDR)){free(p);return NULL;}
++#endif
+     ((uint32_t *)p)[0] = n, ((uint32_t *)p)[1] = MAGIC;
+     return p + HDR;
+ }
+@@ -120,12 +175,21 @@
+     if (!u) return;
+     if (!hle_heap_ok(u)) { fprintf(stderr, "[win32hle] free of a block this heap did not hand out: %p\n", u); return; }
+     ((uint32_t *)((uint8_t *)u - HDR))[1] = 0;
+-    free((uint8_t *)u - HDR);
++#ifndef __EMSCRIPTEN__
++    flat_free((uint8_t *)u-HDR,0,0);
++#else
++    free((uint8_t *)u-HDR);
++#endif
+ }
+ void *hle_heap_realloc(void *u, uint32_t n, int zero) {
+     if (!u) return hle_heap_alloc(n, zero);
+     uint32_t old = hle_heap_size(u);
++    if(n>SIZE_MAX-HDR)return NULL;
++#ifndef __EMSCRIPTEN__
++    uint8_t *p=flat_resize((uint8_t *)u-HDR,(size_t)n+HDR);
++#else
+     uint8_t *p = (uint8_t *)realloc((uint8_t *)u - HDR, (size_t)n + HDR);
++#endif
+     if (!p) return NULL;
+     ((uint32_t *)p)[0] = n;
+     if (zero && n > old) memset(p + HDR + old, 0, n - old);
+@@ -515,7 +579,20 @@
+ 
+ #ifdef HLE_FLAT
+ int hle_vm_read(uint32_t va, void *out, size_t size) {
+-    (void)va; (void)out;
+-    return size == 0;
+-}
+-#endif
++#ifdef __EMSCRIPTEN__
++    (void)va; (void)out;return size==0;
++#else
++    if(!size)return 1;
++    if(!va||!out||(uint64_t)va+size>UINT64_C(0x100000000))return 0;
++    int ok=0;pthread_mutex_lock(&flat_lock);
++    size_t at=flat_lower(va);
++    if(at==flat_count||flat_ranges[at].start!=va){if(!at)goto done;--at;}
++    size_t offset=(uintptr_t)va-flat_ranges[at].start;
++    if(offset<=flat_ranges[at].size && size<=flat_ranges[at].size-offset){
++        memcpy(out,(const void *)(uintptr_t)va,size);ok=1;
++    }
++done:
++    pthread_mutex_unlock(&flat_lock);return ok;
++#endif
++}
++#endif

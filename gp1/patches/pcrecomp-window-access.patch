@@ -1,0 +1,21 @@
+--- a/runtime/win32hle/screen.c
++++ b/runtime/win32hle/screen.c
+@@ -399,6 +399,7 @@
+ int (*hle_screen_key_hook)(int sdl_scancode, int down);
+ 
+ /* The window's title, for a host that shows what is playing (a mod). */
++void *hle_screen_window(void) { return g_win; }
+ void hle_screen_title(const char *title) { if (g_win) SDL_SetWindowTitle(g_win, title); }
+ 
+ static SDL_Cursor *sdl_cursor_from(const hle_cursor_image_t *img) {
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -324,6 +324,8 @@
+ void hle_screen_pump(void);
+ extern int (*hle_screen_key_hook)(int sdl_scancode, int down);   /* nonzero: the host took the key */
+ void hle_screen_title(const char *title);
++/* Borrowed SDL_Window pointer, or NULL in headless mode. */
++void *hle_screen_window(void);
+ extern int (*hle_screen_cursor_hook)(void);   /* nonzero: show the cursor the guest set (its Win32 menus); unset: the game draws its own */
+ extern void (*hle_screen_frame_hook)(const uint8_t *px, int w, int h, int pitch, int bpp);   /* each shown frame */
+ extern int (*hle_screen_compose_hook)(const uint8_t *px16, int pitch, int w, int h, uint32_t *out);   /* a 2x picture */

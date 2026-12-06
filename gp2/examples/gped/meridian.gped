@@ -1,0 +1,292 @@
+{
+  "format": "GPed",
+  "version": 1,
+  "title": "Meridian relay",
+  "game": "gp2",
+  "mission": 1,
+  "category": "story",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "A new relay has gone online in Meridian. Fly through its survey marker so dispatch can register the installation.",
+  "objects": {
+    "survey": {
+      "kind": "point",
+      "name": "Survey marker",
+      "x": 6815744,
+      "y": 16384,
+      "z": 2515368,
+      "yaw": 0
+    },
+    "player": {
+      "x": 6815744,
+      "y": 16384,
+      "z": 2490368,
+      "yaw": 0
+    },
+    "escort": {
+      "kind": "actor",
+      "template": 7,
+      "name": "Relay transport",
+      "x": 6754304,
+      "y": 24576,
+      "z": 2570368,
+      "yaw": 16384
+    }
+  },
+  "props": {
+    "relay": {
+      "asset": "gp1/story/1/7936",
+      "name": "Survey relay",
+      "x": 6858752,
+      "y": 0,
+      "z": 2555904,
+      "yaw": 16384
+    }
+  },
+  "cells": {
+    "0/0": [
+      1,
+      0,
+      0
+    ],
+    "0/1": [
+      2,
+      1,
+      0
+    ],
+    "0/2": [
+      4,
+      2,
+      0
+    ],
+    "0/3": [
+      6,
+      3,
+      0
+    ],
+    "0/4": [
+      1,
+      0,
+      0
+    ],
+    "0/5": [
+      2,
+      1,
+      1
+    ],
+    "0/6": [
+      2,
+      1,
+      0
+    ],
+    "0/7": [
+      4,
+      2,
+      0
+    ],
+    "0/10": [
+      2,
+      1,
+      0
+    ],
+    "0/11": [
+      4,
+      2,
+      1
+    ],
+    "0/12": [
+      4,
+      2,
+      0
+    ],
+    "0/13": [
+      6,
+      3,
+      0
+    ],
+    "0/16": [
+      4,
+      2,
+      0
+    ],
+    "0/17": [
+      6,
+      3,
+      1
+    ],
+    "0/18": [
+      6,
+      3,
+      0
+    ],
+    "0/19": [
+      1,
+      0,
+      0
+    ],
+    "0/22": [
+      6,
+      3,
+      0
+    ],
+    "0/23": [
+      1,
+      0,
+      1
+    ],
+    "0/24": [
+      1,
+      0,
+      0
+    ],
+    "0/25": [
+      2,
+      1,
+      0
+    ],
+    "0/28": [
+      1,
+      0,
+      0
+    ],
+    "0/29": [
+      2,
+      1,
+      1
+    ],
+    "0/30": [
+      2,
+      1,
+      0
+    ],
+    "0/31": [
+      4,
+      2,
+      0
+    ],
+    "0/32": [
+      6,
+      3,
+      0
+    ],
+    "0/33": [
+      1,
+      0,
+      0
+    ],
+    "0/34": [
+      2,
+      1,
+      0
+    ],
+    "0/35": [
+      4,
+      2,
+      1
+    ]
+  },
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "script": "objective 1 \"Survey the Meridian relay.\"\ngroup transport escort\nStartup\n  OpenAll\n  ObjectiveAvailable 1\n  Appear transport\n  Stop transport\n  Move player survey\n  SetAmbient 75 75 94 2\n  ActivateEvent report\n\nwhen report Proximity player survey 10000 16000 10000\n  Objective Done 1\n  MissionAcomplished\n",
+  "districts": [
+    {
+      "name": "Meridian",
+      "kit": 0,
+      "x": 6422528,
+      "z": 2097152,
+      "columns": 6,
+      "rows": 6,
+      "ceiling": 196608,
+      "block": 0,
+      "sky": [
+        22,
+        31,
+        54
+      ],
+      "portals": [
+        [
+          [
+            7045120,
+            12288,
+            2424832,
+            1,
+            1,
+            16384
+          ],
+          [
+            7372800,
+            12288,
+            2424832,
+            1,
+            1,
+            16384
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "East yard",
+      "x": 7208960,
+      "z": 2097152,
+      "columns": 5,
+      "rows": 5,
+      "ceiling": 163840,
+      "block": 2,
+      "kit": 0,
+      "sky": [
+        22,
+        31,
+        54
+      ],
+      "portals": [
+        [
+          [
+            7372800,
+            12288,
+            2424832,
+            1,
+            0,
+            49152
+          ],
+          [
+            7045120,
+            12288,
+            2424832,
+            1,
+            0,
+            49152
+          ]
+        ]
+      ]
+    }
+  ],
+  "details": {
+    "0/25": {
+      "m/3": [
+        5,
+        1,
+        1
+      ],
+      "f/3/1": [
+        2,
+        1,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "lamps": {
+    "beacon": {
+      "kind": "lamp",
+      "name": "Relay beacon",
+      "x": 6858752,
+      "y": 12288,
+      "z": 2554880,
+      "yaw": 0,
+      "colour": 17151,
+      "radius": 28416
+    }
+  }
+}

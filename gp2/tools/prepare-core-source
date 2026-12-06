@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+deps=.local/deps
+mkdir -p "$deps"
+exec 9>"$deps/source.lock"
+flock 9
+digest=7ebfa14f2700aae424e9b7fc6ee4788bc4b3a53130dc023204047b918f38dd35
+archive="$deps/beetle-source.tar.gz"
+if [[ ! -f "$archive" ]]; then
+    tmp=$(mktemp "$deps/beetle-download.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    curl --fail --location --retry 2 --output "$tmp" 'https://archive.ubuntu.com/ubuntu/pool/universe/libr/libretro-beetle-psx/libretro-beetle-psx_0.9.38.6+git20151019.orig.tar.gz'
+    echo "$digest  $tmp" | sha256sum --check --status
+    mv -- "$tmp" "$archive"
+fi
+echo "$digest  $archive" | sha256sum --check --status || { echo "Wrong Beetle source archive digest" >&2; exit 1; }
+if [[ ! -f "$deps/beetle-pristine/libretro.h" ]]; then
+    staging=$(mktemp -d "$deps/beetle-extract.XXXXXX")
+    tar -xzf "$archive" --no-same-owner -C "$staging"
+    mv -T -- "$staging" "$deps/beetle-pristine"
+fi

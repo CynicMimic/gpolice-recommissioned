@@ -1,0 +1,41 @@
+{
+  "format": "GPed",
+  "version": 1,
+  "title": "Orbital survey",
+  "game": "gp2",
+  "mission": 25,
+  "category": "story",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "Proceed to the survey marker.",
+  "objects": {
+    "survey": {
+      "kind": "point",
+      "name": "Survey marker",
+      "x": -372231,
+      "y": 0,
+      "z": 1163807,
+      "yaw": 0
+    }
+  },
+  "props": {
+    "beacon": {
+      "asset": "gp1/story/1/7936",
+      "name": "Survey relay",
+      "x": -346231,
+      "y": 0,
+      "z": 1254343,
+      "yaw": 0
+    }
+  },
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "script": "objective 1 \"Reach the survey marker.\"\nStartup\n  ObjectiveAvailable 1\n  Move player survey\n  ActivateEvent arrival\n\nwhen arrival Proximity player survey 9000 12000 9000\n  Objective Done 1\n  MissionAcomplished\n",
+  "orbitals": {
+    "sector1_part1": {
+      "yaw": 4000
+    }
+  }
+}

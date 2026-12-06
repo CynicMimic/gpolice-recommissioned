@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""Play a host-native Weapons of Justice mission or run the PAL retail comparison."""
+import argparse
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from pal_disc import DEFAULT_CUE, LIBRARY, validate_media
+
+ROOT = Path(__file__).resolve().parent
+# Replays without an explicit configuration keep the source99 presentation, so
+# recorded captures stay comparable and the player's GPoliceWOJ.ini is untouched.
+REPLAY_PRESENTATION = ["--no-config", "--windowed", "--resolution", "960x720", "--aspect", "4:3", "--hud-lines", "thin",
+                       "--gameplay-view", "4:3", "--cockpit", "original", "--fov", "original",
+                       "--vsync", "off", "--anti-aliasing", "off", "--texture-filtering", "nearest",
+                       "--frame-rate", "original", "--view-depth", "original", "--extend-civilian-range", "false",
+                       "--full-detail", "false", "--traffic-density", "high", "--haze", "original",
+                       "--hd-instruments", "off", "--bloom", "false", "--shadows", "0", "--blur-mode", "false", "--crt", "false"]
+
+# A launch-only preset. Explicit options below override it; controls still
+# come from the selected INI. Never rewrite a player's normal graphics file.
+LEGACY_PRESENTATION = REPLAY_PRESENTATION[4:]  # Keep the chosen window mode and resolution.
+LEGACY_PRESENTATION += ["--frame-queue", "driver", "--unlocked-draw-distance", "false"]
+
+
+def display_arguments(args):
+    """Display options for the native executable, in the order given. See docs/DISPLAY.md."""
+    out = list(LEGACY_PRESENTATION) if args.legacy else []
+    if args.pal_loading or args.legacy:
+        out.append("--pal-loading")
+    if args.no_config:
+        out.append("--no-config")
+    if args.config:
+        out += ["--config", str(args.config.expanduser().resolve())]
+    if args.resolution:
+        out += ["--resolution", args.resolution]
+    if args.window_mode:
+        out.append(args.window_mode)
+    if args.aspect:
+        out += ["--aspect", args.aspect]
+    if args.hd_instruments:
+        out += ["--hd-instruments", args.hd_instruments]
+    if args.phosphor_intensity is not None:
+        out += ["--phosphor-intensity", str(args.phosphor_intensity)]
+    if args.hud_lines:
+        out += ["--hud-lines", args.hud_lines]
+    if args.monitor is not None:
+        out += ["--monitor", str(args.monitor)]
+    if args.gameplay_view:
+        out += ["--gameplay-view", args.gameplay_view]
+    if args.cockpit:
+        out += ["--cockpit", args.cockpit]
+    if args.fov:
+        out += ["--fov", args.fov]
+    if args.vsync:
+        out += ["--vsync", args.vsync]
+    if args.anti_aliasing:
+        out += ["--anti-aliasing", args.anti_aliasing]
+    if args.texture_filtering:
+        out += ["--texture-filtering", args.texture_filtering]
+    if args.frame_rate:
+        out += ["--frame-rate", args.frame_rate]
+    if args.frame_queue:
+        out += ["--frame-queue", args.frame_queue]
+    if args.crt:
+        out += ["--crt", args.crt]
+    if args.show_fps:
+        out += ["--show-fps", args.show_fps]
+    if args.view_depth:
+        out += ["--view-depth", args.view_depth]
+    if args.unlocked_draw_distance:
+        out += ["--unlocked-draw-distance", args.unlocked_draw_distance]
+    if args.unlocked_distance_units is not None:
+        out += ["--unlocked-distance-units", str(args.unlocked_distance_units)]
+    if args.extend_civilian_range:
+        out += ["--extend-civilian-range", args.extend_civilian_range]
+    if args.full_detail:
+        out += ["--full-detail", args.full_detail]
+    if args.traffic_density:
+        out += ["--traffic-density", args.traffic_density]
+    if args.gamma is not None:
+        out += ["--gamma", args.gamma]
+    if args.haze:
+        out += ["--haze", args.haze]
+    if args.haze_strength is not None:
+        out += ["--haze-strength", str(args.haze_strength)]
+    if args.shadows is not None:
+        out += ["--shadows", str(args.shadows)]
+    if args.shadow_distance is not None:
+        out += ["--shadow-distance", str(args.shadow_distance)]
+    if args.shadow_opacity is not None:
+        out += ["--shadow-opacity", str(args.shadow_opacity)]
+    if args.shadow_softness is not None:
+        out += ["--shadow-softness", str(args.shadow_softness)]
+    if args.blur_mode:
+        out += ["--blur-mode", args.blur_mode]
+    if args.bloom:
+        out += ["--bloom", args.bloom]
+    if args.bloom_strength is not None:
+        out += ["--bloom-strength", str(args.bloom_strength)]
+    if args.frame_log:
+        out += ["--frame-log", str(args.frame_log.expanduser().resolve())]
+    if getattr(args, "controls_log", None):
+        out += ["--controls-log", str(args.controls_log.expanduser().resolve())]
+    for option in ("mission_inputs", "mission_captures", "virtual_controller"):
+        if getattr(args, option, None):
+            out += ["--" + option.replace("_", "-"), str(getattr(args, option).expanduser().resolve())]
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    route = parser.add_mutually_exclusive_group()
+    parser.add_argument("--check-save", action="store_true", help="validate --load and its imported assets without starting a game")
+    route.add_argument("--load", metavar="SLOT_OR_FILE", help="load native PC slot 1..4 or a .wojsave file (5 reads a legacy fifth slot)")
+    route.add_argument("--first-mission", action="store_true", help="start Back on Patrol directly")
+    route.add_argument("--mission", type=int, choices=range(1,31), metavar="1..30", help="select a story mission")
+    route.add_argument("--bonus", type=int, choices=range(1,16), metavar="1..15", help="select a Database bonus mission")
+    route.add_argument("--prepare-movie", type=int, choices=(0, 9, 10, 11, 12), help=argparse.SUPPRESS)
+    route.add_argument("--movie", type=int, choices=range(13), metavar="0..12", help="play The Aftermath (0), a scripted movie preview (1..8), the ending video (9), or launch logos (10..12)")
+    parser.add_argument("--replay", type=Path, help="run a pad script and exit")
+    parser.add_argument("--capture-dir", type=Path, help="output directory for replay snapshots")
+    parser.add_argument("--briefing",action="store_true",help="start the selected native mission at its briefing")
+    route.add_argument("--attract", type=int, choices=range(1,5), help=argparse.SUPPRESS)
+    route.add_argument("--menu", action="store_true", help="open the main menu without the startup films")
+    parser.add_argument("--menu-page", help=argparse.SUPPRESS)
+    parser.add_argument("--return-menu", help=argparse.SUPPRESS)
+    parser.add_argument("--campaign-state", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--difficulty", type=int, choices=range(3), default=1, help="0 Easy, 1 Normal, 2 Hard")
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--reference", action="store_true", help="run the retail comparison using the PlayStation core")
+    backend.add_argument("--native", action="store_true", help="play the host-native port")
+    backend.add_argument("--32", dest="bits32", action="store_true", help="use the separate build32 native executable")
+    parser.add_argument("--pal-loading", action="store_true", help="show the PAL moving blue loading field during mission deployment")
+    parser.add_argument("--legacy", action="store_true", help="original presentation, enhancements off; keep your resolution; launch only")
+    route.add_argument("--list-missions", action="store_true", help="list PAL story and Database missions")
+    route.add_argument("--mission-info", nargs=2, metavar=("STORY_OR_BONUS", "NUMBER"),
+                       help="read the selected mission's original briefing and scripted objectives")
+    settings = parser.add_argument_group("display settings (native game; see docs/DISPLAY.md)")
+    settings.add_argument("--no-config", action="store_true", help=argparse.SUPPRESS)
+    settings.add_argument("--config", type=Path, metavar="INI",
+                          help="use this GPoliceWOJ.ini instead of WOJ_CONFIG or ~/.config/gpolice-woj/GPoliceWOJ.ini")
+    route.add_argument("--display-modes", action="store_true", help="list Desktop and this monitor's resolutions")
+    route.add_argument("--set-display", action="store_true",
+                       help="save the display options given with it to GPoliceWOJ.ini and exit")
+    route.add_argument("--check-config", action="store_true", help="validate GPoliceWOJ.ini and exit")
+    settings.add_argument("--resolution", metavar="desktop|WIDTHxHEIGHT", help="resolution for this launch")
+    mode = settings.add_mutually_exclusive_group()
+    mode.add_argument("--fullscreen", dest="window_mode", action="store_const", const="--fullscreen",
+                      help="fullscreen for this launch (F11 also switches in game)")
+    mode.add_argument("--windowed", dest="window_mode", action="store_const", const="--windowed",
+                      help="resizable window for this launch")
+    settings.add_argument("--aspect", choices=("auto", "4:3"), help="auto: widescreen Hor+; 4:3: original frame")
+    settings.add_argument("--hd-instruments", choices=("on", "off"), help="enable or disable the HD gameplay HUD")
+    settings.add_argument("--phosphor-intensity", type=int, choices=range(101), metavar="0..100",
+                          help="local HD instrument glow, from clean (0) to strongest (100); default 75")
+    settings.add_argument("--hud-lines", choices=("scaled", "thin"), help="HUD line width for this launch")
+    settings.add_argument("--monitor", type=int, choices=range(16), metavar="0..15", help="monitor index for this launch")
+    settings.add_argument("--gameplay-view", choices=("auto", "4:3"),
+                          help="auto: AI, targeting, asteroid fragments and civilian spawns follow the widescreen view; "
+                               "4:3: the original PAL view")
+    settings.add_argument("--cockpit", choices=("completed", "original"),
+                          help="completed: the Havoc gets the first game's lower, side and top pieces, the "
+                               "Corsair a full canopy hoop, sills, footwell and hull, the Raptor window "
+                               "pillars, sills, walls and floor, and the Rhino a curved wraparound dashboard, "
+                               "doors and floor, so they reach the screen edges in widescreen and at wide "
+                               "FOVs; original is the PAL cockpits alone (see docs/COCKPIT.md)")
+    settings.add_argument("--fov", metavar="original|70..90",
+                          help="horizontal field of view in degrees across the 4:3 picture, as in the first game "
+                               "(original: the PlayStation view, about 65 degrees in the city)")
+    settings.add_argument("--blur-mode", choices=("off","original","remastered","false","true"), help="flight blur mode for this launch")
+    graphics = parser.add_argument_group("graphics settings (native game; see docs/GRAPHICS.md)")
+    graphics.add_argument("--vsync", choices=("off", "on"), help="synchronise frames with the display refresh")
+    graphics.add_argument("--anti-aliasing", choices=("off", "smaa", "msaa2", "msaa4"),
+                          help="smooth the edges of the 3D picture; the HUD and text stay sharp")
+    graphics.add_argument("--texture-filtering",
+                          choices=("nearest", "bilinear-original", "bilinear-sharp", "trilinear", "anisotropic2", "anisotropic4"),
+                          help="sampling for world and cockpit textures; the HUD stays nearest")
+    graphics.add_argument("--frame-rate", metavar="original|uncapped|vrr|30..1000",
+                          help="uncapped: draw as many frames as the computer and V-Sync allow, blending motion "
+                               "between the game's 50 steps a second; a number also caps it; vrr: cap a few frames "
+                               "below the monitor's refresh for G-Sync/FreeSync; original: one frame per step "
+                               "(see docs/FRAME-RATE.md)")
+    graphics.add_argument("--frame-queue", choices=("driver", "1", "2", "3"),
+                          help="frames the graphics driver may hold before they are finished; 1 (default) gives the "
+                               "lowest delay, driver leaves it to the driver (more frames a second with V-Sync off)")
+    graphics.add_argument("--crt", choices=("true", "false"),
+                          help="dispatch console and movie CRT on OpenGL 3.2+ ([CRT] Enabled)")
+    graphics.add_argument("--show-fps", choices=("false", "true"),
+                          help="the first game's FPS counter at the top right during flight ([Overlay] ShowFPS)")
+    graphics.add_argument("--view-depth", choices=("original", "further"),
+                          help="how far you see in the city: further (default) reaches about 42%% farther than the "
+                               "PlayStation and fades by distance from your craft; original is the PlayStation range "
+                               "(see docs/VIEW-DEPTH.md)")
+    graphics.add_argument("--unlocked-draw-distance", choices=("false", "true"),
+                          help="replace the view depth with --unlocked-distance-units (the first game's "
+                               "'not recommended' option)")
+    graphics.add_argument("--unlocked-distance-units", type=int, choices=range(1048576, 8388609),
+                          metavar="1048576..8388608", help="range in world units while the draw distance is unlocked")
+    graphics.add_argument("--full-detail", choices=("false", "true"),
+                          help="space scenery keeps its most detailed model at every distance (true, the default)")
+    graphics.add_argument("--traffic-density", choices=("low", "medium", "high"),
+                          help="civilian car limits: high (default) is the PlayStation's, medium about half, low "
+                               "about a sixth (the first game's proportions)")
+    graphics.add_argument("--gamma", choices=[str(i) for i in range(-4, 0)] + ["normal"] + [f"+{i}" for i in range(1, 11)],
+                          help="GP1 texture palette gamma; normal preserves original colours (default)")
+    graphics.add_argument("--haze", choices=("off", "original", "atmospheric"),
+                          help="the dome sky: original (default) is the PlayStation's gradient, off a black sky, "
+                               "atmospheric the first game's haze in each dome's colour")
+    graphics.add_argument("--haze-strength", type=int, choices=range(50, 401), metavar="50..400",
+                          help="atmospheric haze colour, percent of the dome's stored colour (213, the default, "
+                               "matches the first game; 100 is the colour as stored)")
+    graphics.add_argument("--shadows", type=int, choices=range(0, 6), metavar="0..5",
+                          help="[Shadows] Setting; see docs/SHADOWS.md")
+    graphics.add_argument("--shadow-distance", type=int, choices=range(0, 101), metavar="0..100",
+                          help="[Shadows] DrawDistancePercent; see docs/SHADOWS.md")
+    graphics.add_argument("--shadow-opacity", type=int, choices=range(0, 101), metavar="0..100",
+                          help="[Shadows] OpacityPercent; see docs/SHADOWS.md")
+    graphics.add_argument("--shadow-softness", type=int, choices=range(0, 513), metavar="0..512",
+                          help="[Shadows] SoftnessPixels; see docs/SHADOWS.md")
+    graphics.add_argument("--bloom", choices=("true", "false"),
+                          help="the first game's selective bloom: a soft halo around lamps, lit windows, signs, "
+                               "fire and effects (true, the default)")
+    graphics.add_argument("--bloom-strength", type=int, choices=range(0, 101), metavar="0..100",
+                          help="bloom halo strength (35, the default, is the first game's; 0 draws none)")
+    graphics.add_argument("--extend-civilian-range", choices=("false", "true"),
+                          help="with a longer view depth, civilian traffic appears and retires farther out "
+                               "(true, the default); changes where traffic appears")
+    graphics.add_argument("--frame-log", type=Path, metavar="FILE.csv",
+                          help="write one line per drawn frame (times, blend fraction, pacing) for this launch; "
+                               "never saved by --set-display")
+    graphics.add_argument("--controls-log", type=Path, metavar="FILE.csv",
+                          help="write one CSV row of mouse, keyboard and controller input per field for this launch "
+                               "(docs/CONTROLS.md)")
+    # Private verification: recorded flights after frontend deployment (docs/EARNED-CAMPAIGN.md).
+    parser.add_argument("--mission-inputs", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--mission-captures", type=Path, help=argparse.SUPPRESS)
+    # Private verification and the T43 benchmark: field-timed SDL virtual pad (docs/CONTROLS.md).
+    parser.add_argument("--virtual-controller", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.prepare_movie is not None:
+        sys.path.insert(0, str(ROOT / "native/mission"))
+        from video_assets import prepare_video
+        cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
+        print(prepare_video(cue, ROOT / ".local/native-video", args.prepare_movie))
+        return
+    if args.legacy and args.set_display:
+        parser.error("--legacy is launch-only; choose individual settings to save a profile")
+    if args.reference and (args.legacy or args.bits32):
+        parser.error("--legacy and --32 apply to the native game")
+    native_exe = Path(os.environ.get("WOJ_NATIVE_BINARY", ROOT / ("build32/woj-native-mission" if args.bits32 else "build/woj-native-mission"))).resolve()
+    os.environ["WOJ_LAUNCHER"] = str(ROOT / "play")
+    os.environ["WOJ_NATIVE_BINARY"] = str(native_exe)
+    if args.check_save and not args.load:
+        parser.error("--check-save requires --load")
+    if args.load and (args.reference or args.replay or args.briefing):
+        parser.error("--load uses native PC saves and cannot be combined with --reference, --replay or --briefing")
+    private_config = ["--config", str(args.config.expanduser().resolve())] if args.config else []
+    load_path = None
+    if args.load:
+        data = os.environ.get("XDG_DATA_HOME", "")
+        data = Path(data) if data and Path(data).is_absolute() else Path.home() / ".local/share"
+        load_path = (data / "gpolice-woj/saves" / f"campaign-{args.load}.wojsave" if args.load in ("1","2","3","4","5")
+                     else Path(args.load).expanduser()).resolve()
+        # Let the native parser validate the version, bounds and checksum.
+        checked = subprocess.run([str(native_exe), *private_config, "--inspect-save", str(load_path)], capture_output=True, text=True)
+        if checked.returncode:
+            raise ValueError(checked.stderr.strip())
+        kind, selection = checked.stdout.split()
+        if kind == "menu": args.menu_page = selection
+        elif kind == "story": args.mission = int(selection)
+        else: args.bonus = int(selection)
+    display = display_arguments(args)
+    if args.display_modes or args.set_display or args.check_config:
+        exe = native_exe
+        if not exe.is_file():
+            raise ValueError("Build the native game with ./build.sh" + (" --32" if args.bits32 else "") + " first")
+        command = "--display-modes" if args.display_modes else "--set-display" if args.set_display else "--check-config"
+        os.execv(exe, [str(exe), *display, command])
+    if args.reference and display:
+        parser.error("display settings apply to the native game; the --reference backend keeps its own window")
+    movie_selected = args.movie is not None
+    if args.briefing and args.reference:
+        parser.error("--briefing selects the native mission briefing")
+    if movie_selected and (args.reference or args.briefing):
+        parser.error("--movie selects a native cinematic preview without a briefing; use the retail Database for comparison")
+    if args.list_missions or args.mission_info:
+        if args.capture_dir or args.reference or args.native:
+            parser.error("mission information is read directly from the disc without a game backend")
+        sys.path.insert(0, str(ROOT / "native/mission"))
+        from catalog import print_catalog
+        print_catalog(Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)), args.mission_info)
+        return
+    if args.capture_dir and not args.replay:
+        parser.error("--capture-dir requires --replay")
+    # Unqualified legacy pad replays keep their original cold-boot timing.
+    if args.native or args.bits32 or args.legacy or (not args.reference and (not args.replay or args.mission or args.bonus or movie_selected)):
+        exe = native_exe
+        if not exe.is_file():
+            raise ValueError("Build the native mission with ./build.sh" + (" --32" if args.bits32 else " --native"))
+        sys.path.insert(0, str(ROOT / "native/mission"))
+        from import_mission import prepare
+        cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
+        frontend = []
+        menu_page = args.menu_page or ("root" if args.menu else "boot" if not (args.first_mission or args.mission or args.bonus or args.attract or movie_selected or args.replay or args.briefing or args.load) else None)
+        deferred = not (movie_selected or args.attract or args.replay or args.check_save)
+        if menu_page or args.return_menu or deferred:
+            from menu_assets import prepare_emblem, prepare_menu
+            cache = Path(os.environ.get("WOJ_MENU_CACHE", ROOT / ".local/native-menu"))
+            if not cache.is_absolute():
+                raise ValueError("WOJ_MENU_CACHE must be absolute")
+            menu_assets = (prepare_emblem if deferred else prepare_menu)(cue, cache)
+            frontend += ["--menu-assets", str(menu_assets)]
+        if menu_page: frontend += ["--menu-page", menu_page]
+        if args.return_menu: frontend += ["--return-menu", args.return_menu]
+        if args.campaign_state: frontend += ["--campaign-state", args.campaign_state]
+        frontend += ["--difficulty", str(args.difficulty)]
+        if movie_selected and args.movie in (0,9,10,11,12):
+            from video_assets import prepare_video
+            assets = prepare_video(cue, ROOT / ".local/native-video", args.movie)
+            if args.capture_dir:
+                args.capture_dir.mkdir(parents=True, exist_ok=True)
+            command = [str(exe), *video_display(args, display), *frontend, "--video", str(assets),
+                       str(args.replay.resolve()) if args.replay else "",
+                       str(args.capture_dir.resolve()) if args.capture_dir else ""]
+            os.execv(exe, command)
+        if deferred:
+            kind, number = ("bonus", args.bonus) if args.bonus else ("story", args.mission or 1)
+            if load_path:
+                frontend += ["--load-save", str(load_path)]
+            mode = "menu" if menu_page else "brief" if args.briefing or load_path else "direct"
+            os.execv(exe, [str(exe), *display, *frontend, "--save-route", f"{kind}:{number}",
+                           str(menu_assets), "prepare-" + mode, "", ""])
+        from mission_loading import mission_cache
+        assets = prepare(cue, mission_cache(),
+                         "attract" if args.attract else "movie" if args.movie else "bonus" if args.bonus else "story", args.attract or args.movie or args.bonus or args.mission or 1)
+        if args.check_save:
+            checked = subprocess.run([str(exe), *private_config, "--validate-save-assets", str(load_path), str(assets)])
+            if checked.returncode: raise ValueError("Saved mission assets are incompatible or unavailable")
+            return
+        from font_assets import prepare_fonts
+        prepare_fonts(cue, assets)
+        if args.capture_dir:
+            args.capture_dir.mkdir(parents=True, exist_ok=True)
+        direct=(args.first_mission or args.mission or args.bonus or args.attract or args.movie or args.replay) and not args.briefing and not load_path
+        save_options = ["--save-route", f"{'attract' if args.attract else 'movie' if args.movie else 'bonus' if args.bonus else 'story'}:{args.attract or args.movie or args.bonus or args.mission or 1}"]
+        if load_path:
+            save_options += ["--load-save", str(load_path)]
+        command = [str(exe), *video_display(args, display), *frontend, *save_options, str(assets), "flight" if direct else "briefing",
+                   str(args.replay.resolve()) if args.replay else "",
+                   str(args.capture_dir.resolve()) if args.capture_dir else ""]
+        os.execv(exe, command)
+    if args.replay and (args.first_mission or args.mission or args.bonus):
+        parser.error("A retail replay supplies the complete cold-boot selection sequence")
+    exe = ROOT / "build/woj-recommissioned"
+    core = Path(os.environ.get("WOJ_CORE", ROOT / "native/build/woj_pal_libretro.so")).resolve()
+    if not exe.is_file() or not core.is_file():
+        raise ValueError("Build the reference host and runtime with ./build.sh --reference before launching")
+    cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
+    bios = Path(os.environ.get("WOJ_BIOS_DIR", LIBRARY / "BIOS")).resolve()
+    validate_media(cue, bios)
+    route_file = ROOT / "verification/first-mission.pad" if args.first_mission else args.replay
+    with contextlib.ExitStack() as resources:
+        data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "gpolice-woj"
+        selection = args.mission or args.bonus
+        if selection:
+            from verification.retail_routes import direct_start
+            kind = "story" if args.mission else "bonus"
+            tmp = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="woj-entry-")))
+            route_file = tmp / "launch.pad"
+            route_file.write_text(direct_start(kind,selection))
+        handoff = bool(selection or args.first_mission)
+        if handoff:
+            # The scripted memory-card prompts assume a blank card. Retain this new campaign after handoff.
+            base = Path(os.environ.get("WOJ_SAVE_DIR", data)) / (f"{kind}-{selection:02}" if selection else "first-mission")
+            base.mkdir(parents=True, exist_ok=True)
+            saves = Path(tempfile.mkdtemp(prefix="campaign-", dir=base))
+        elif os.environ.get("WOJ_SAVE_DIR"):
+            saves = Path(os.environ["WOJ_SAVE_DIR"])
+        elif args.replay:
+            saves = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="woj-replay-")))
+        else:
+            saves = data / "campaign"
+        saves = saves.resolve()
+        saves.mkdir(parents=True, exist_ok=True)
+        lock = resources.enter_context((saves / ".session.lock").open("a"))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f"Another session is using the card directory {saves}") from exc
+        if args.capture_dir:
+            args.capture_dir.mkdir(parents=True, exist_ok=True)
+        print(f"Memory cards: {saves}", flush=True)
+        command = [exe, core, cue, bios, saves, route_file.resolve() if route_file else "",
+                   args.capture_dir.resolve() if args.capture_dir else "", "handoff" if handoff else "exit"]
+        # Pass the lock to the child so it remains effective even if the launcher is closed.
+        return subprocess.run(command, pass_fds=(lock.fileno(),)).returncode
+
+
+def video_display(args, display):
+    """Replays without --config or WOJ_CONFIG use the source99 presentation first."""
+    if args.replay and not args.config and not os.environ.get("WOJ_CONFIG"):
+        return REPLAY_PRESENTATION + display
+    return display
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(f"Weapons of Justice: {error}")

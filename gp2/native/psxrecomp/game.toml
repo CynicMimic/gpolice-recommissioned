@@ -1,0 +1,21 @@
+[game]
+id = "SCES-01625"
+name = "G-Police: Weapons of Justice"
+exe = "disc/SCES_016.25"
+load_address = "0x80010000"
+entry_pc = "0x80034F34"
+text_size = "0x0003F000"
+stack_base = "0x801FFFF0"
+disc_serials = ["SCES-01625"]
+[runtime]
+openbios = false
+window_title = "G-Police: Weapons of Justice"
+[video]
+renderer = "software"
+[controller]
+default_mode = "digital"
+[recompiler]
+bios_config = "framework/bios/SCPH5552.toml"
+out_dir = "generated"
+seeds = "seeds.txt"
+strict = true

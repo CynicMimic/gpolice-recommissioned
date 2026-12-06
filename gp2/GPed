@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+"""Launch the GPed map editor or run a reproducible project check."""
+import argparse
+import os
+from pathlib import Path
+import sys
+
+ROOT=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT/"editor"))
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("map",type=Path,nargs="?")
+    group=ap.add_mutually_exclusive_group()
+    group.add_argument("--check",action="store_true",help="resolve all map dependencies and validate mission events")
+    group.add_argument("--build",type=Path,metavar="EMPTY_DIRECTORY",help="compile a disposable native playtest package")
+    group.add_argument("--session",action="store_true",help=argparse.SUPPRESS)
+    group.add_argument("--libraries",action="store_true",help="configure installed libraries")
+    a=ap.parse_args()
+    from project import load,source,entities
+    from build import compile_project,launch_spec
+    if a.map is None and (a.check or a.build or a.session):ap.error("a map is required")
+    path=a.map.resolve() if a.map else None
+    if path and (a.check or a.build or a.session):p=load(path)
+    if a.check:
+        from build import linked_assets
+        linked_assets(p)
+        print(f'{p["title"]} · {p["game"]} · project and linked resources valid')
+        return
+    if a.build:
+        print(compile_project(p,a.build));return
+    if a.session:
+        stage=path.parent/"run";print("GPed compiling terrain, collision, materials and mission events…",flush=True)
+        compile_project(p,stage);cmd,env=launch_spec(p,stage)
+        message="Playtest is running. Close the game window to return." if p["game"]=="gp2" else f'Choose mission {p["mission"]} in the private first-game menu (L for Level Select), then New Mission.'
+        print("GPed · "+message,flush=True);os.execve(cmd[0],cmd,env)
+    if os.environ.get("WAYLAND_DISPLAY"):os.environ.setdefault("GDK_BACKEND","wayland,x11")
+    import gi
+    gi.require_version("Gtk","3.0")
+    from gi.repository import GLib
+    GLib.set_prgname("gped")
+    GLib.set_application_name("GPed")
+    from gi.repository import Gtk,Gdk
+    icon = ROOT / "assets/icons/gped.png"
+    if icon.is_file():
+        Gtk.Window.set_default_icon_from_file(str(icon))
+    from window import Studio
+    css=Gtk.CssProvider();css.load_from_path(str(ROOT/"editor/style.css"))
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    from libraries import configure
+    if a.libraries:
+        configure()
+        return
+    try:
+        if path is not None:p=load(path)
+        else:
+            try:p=load(ROOT/"examples/gped/relay-gp2.gped")
+            except (FileNotFoundError,ValueError):
+                from project import create
+                try:p=create("gp2")
+                except (FileNotFoundError,ValueError):p=create("gp1")
+    except (FileNotFoundError,PermissionError) as exc:
+        if configure(message=str(exc)):os.execv(sys.executable,[sys.executable,str(ROOT/"GPed"),*sys.argv[1:]])
+        return
+    window=Studio(p,path);window.show_all();Gtk.main()
+
+if __name__=="__main__":
+    try:main()
+    except (OSError,ValueError,KeyError,IndexError,RuntimeError,ImportError) as exc:
+        sys.exit(f"GPed: {exc}")

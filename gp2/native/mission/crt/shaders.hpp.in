@@ -1,0 +1,5 @@
+#pragma once
+namespace woj::mission::crt_shader {
+constexpr char composite[] = R"GLSL(@CRT_COMPOSITE@)GLSL";
+constexpr char glow[] = R"GLSL(@CRT_GLOW@)GLSL";
+}

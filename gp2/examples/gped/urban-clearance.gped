@@ -1,0 +1,53 @@
+{
+  "format": "GPed",
+  "version": 1,
+  "title": "Urban clearance",
+  "game": "gp1",
+  "mission": 1,
+  "category": "story",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "A maintenance tug is waiting beside the amber range mast. Fly straight ahead to the approach marker within twenty seconds. Crossing it opens the corridor and directs the tug to the exit. Stay in the air until the tug's clearance transmission.",
+  "objects": {
+    "approach": {
+      "kind": "point",
+      "name": "Handover approach",
+      "x": 214016,
+      "y": 27307,
+      "z": 2041891,
+      "yaw": 0
+    },
+    "exit": {
+      "kind": "point",
+      "name": "Maintenance climb-out",
+      "x": 260016,
+      "y": 36000,
+      "z": 2122891,
+      "yaw": 0
+    },
+    "tug": {
+      "kind": "actor",
+      "name": "Maintenance tug",
+      "template": 35,
+      "x": 247016,
+      "y": 30307,
+      "z": 2041891,
+      "yaw": 0
+    }
+  },
+  "props": {
+    "mast": {
+      "name": "Amber range mast",
+      "x": 231016,
+      "y": 13000,
+      "z": 2041891,
+      "yaw": 16384,
+      "asset": "gp2/story/1/5847"
+    }
+  },
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "script": "objective 1 \"Reach the approach within twenty seconds.\"\nobjective 2 \"Clear the maintenance tug for departure.\"\nmessage handover \"Control: Approach received. Maintenance tug, climb to the exit.\"\nmessage outbound \"Maintenance: Under way. The corridor is clear.\"\nmessage missed \"Control: Approach window expired. The convoy has been held.\"\nStartup\n  ObjectiveAvailable 1\n  Appear tug\n  Stop tug\n  Move player approach\n  ActivateEvent rendezvous\n  ActivateEvent windowClosed\n\nwhen rendezvous Proximity player approach 9000 12000 9000\n  DeactivateEvent windowClosed\n  Objective Done 1\n  ObjectiveAvailable 2\n  Communicate handover\n  Move tug exit\n  ActivateEvent transmitted\n\nwhen transmitted TimeRelative 3\n  Communicate outbound\n  Objective Done 2\n  MissionAcomplished\n\nwhen windowClosed TimeRelative 20\n  DeactivateEvent rendezvous\n  Communicate missed\n  Objective Fail 1\n"
+}

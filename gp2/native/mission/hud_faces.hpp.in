@@ -1,0 +1,7 @@
+#pragma once
+// Embedded from the project's reviewed TrueType masters at configure time.
+namespace woj::mission::hud_faces {
+inline constexpr unsigned char kim[]={@hud_kim@};
+inline constexpr unsigned char maz[]={@hud_maz@};
+inline constexpr unsigned char segments[]={@hud_segments@};
+}

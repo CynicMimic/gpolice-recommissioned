@@ -1,0 +1,111 @@
+{
+  "format": "GPed",
+  "version": 1,
+  "title": "Parallax exchange",
+  "game": "gp2",
+  "mission": 25,
+  "category": "story",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "A relay buoy is drifting out of the courier lane. Fly the Corsair through its two fixes to calibrate the outgoing packet. Reach the first fix within ten seconds to use the near transmitter. A late fix diverts the packet to the reserve transmitter farther ahead. Both transmitters shut down at thirty seconds.",
+  "objects": {
+    "player": {
+      "x": 800000,
+      "y": 80000,
+      "z": 400000,
+      "yaw": 0
+    },
+    "firstFix": {
+      "kind": "point",
+      "name": "Buoy acquisition",
+      "x": 800000,
+      "y": 80000,
+      "z": 430000,
+      "yaw": 0
+    },
+    "nearTx": {
+      "kind": "point",
+      "name": "Near transmitter",
+      "x": 800000,
+      "y": 80000,
+      "z": 483000,
+      "yaw": 0
+    },
+    "reserveTx": {
+      "kind": "point",
+      "name": "Reserve transmitter",
+      "x": 800000,
+      "y": 80000,
+      "z": 510000,
+      "yaw": 0
+    },
+    "courier": {
+      "kind": "actor",
+      "name": "Exchange courier",
+      "template": 10,
+      "x": 833000,
+      "y": 87000,
+      "z": 429000,
+      "yaw": 0
+    },
+    "courierExit": {
+      "kind": "point",
+      "name": "Courier departure lane",
+      "x": 833000,
+      "y": 87000,
+      "z": 560000,
+      "yaw": 0
+    },
+    "camera": {
+      "kind": "actor",
+      "name": "Courierside camera",
+      "template": 7,
+      "x": 835000,
+      "y": 98000,
+      "z": 455000,
+      "yaw": 32768
+    }
+  },
+  "props": {
+    "buoy": {
+      "name": "Acquisition beacon",
+      "asset": "gp1/story/1/7936",
+      "x": 813000,
+      "y": 74500,
+      "z": 430000,
+      "yaw": 8192
+    },
+    "transmitter": {
+      "name": "Near relay array",
+      "asset": "gp1/story/1/7936",
+      "x": 813000,
+      "y": 74500,
+      "z": 483000,
+      "yaw": 16384
+    },
+    "reserve": {
+      "name": "Reserve relay array",
+      "asset": "gp1/story/1/7936",
+      "x": 813000,
+      "y": 74500,
+      "z": 510000,
+      "yaw": 32768
+    }
+  },
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "script": "objective 1 \"Cross the acquisition buoy and transmit the packet.\"\nobjective 17 \"Use the near transmitter before the reserve opens.\"\nmessage early \"Near transmitter aligned. Follow the courier lane.\"\nmessage late \"Primary window closed. Continue to the reserve transmitter.\"\nmessage abort \"The relay is out of range. No packet received.\"\nStartup\n  ObjectiveAvailable 1\n  ObjectiveAvailable 17\n  Appear courier\n  Appear camera\n  MoveOffset courier courierExit 0 1000 0\n  Move player firstFix\n  ActivateEvent preview\n  ActivateEvent firstContact\n  ActivateEvent reserveWindow\n  ActivateEvent shutdown\n\nwhen preview QuickTimeRelative 250\n  MissionCameraOffset camera courier 3000 4000 -7000\n  ActivateEvent returnView\nwhen returnView QuickTimeRelative 1500\n  MissionCamera player player 0\nwhen reserveWindow TimeRelative 10\n  SetFlag 2\nwhen firstContact Proximity player firstFix 14000 20000 14000\n  ActivateEvent nearBranch\n  ActivateEvent reserveBranch\nwhen nearBranch CheckFlagNotSet 2\n  DeactivateEvent reserveBranch\n  DeactivateEvent reserveWindow\n  Communicate early\n  Move player nearTx\n  ActivateEvent nearArrival\nwhen reserveBranch CheckFlagSet 2\n  DeactivateEvent nearBranch\n  Objective Fail 17\n  Communicate late\n  Move player reserveTx\n  ActivateEvent reserveArrival\nwhen nearArrival Proximity player nearTx 17000 24000 14000\n  Objective Done 17\n  SetFlag 1\n  ActivateEvent received\nwhen reserveArrival Proximity player reserveTx 19000 24000 14000\n  SetFlag 1\n  ActivateEvent received\nwhen received CheckFlagSet 1\n  DeactivateEvent shutdown\n  Objective Done 1\n  MissionAcomplished\nwhen shutdown TimeRelative 30\n  Communicate abort\n  Objective Fail 1\n",
+  "orbitals": {
+    "sector1_part3": {
+      "name": "Distant exchange station",
+      "x": 1100000,
+      "y": -210000,
+      "z": 1100000,
+      "yaw": 49152,
+      "pitch": 512,
+      "roll": 384
+    }
+  }
+}

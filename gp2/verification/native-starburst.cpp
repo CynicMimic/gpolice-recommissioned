@@ -1,0 +1,6 @@
+#include "armament.hpp"
+#include "target_hud.hpp"
+#include "target_scan.hpp"
+#include <iostream>
+using namespace woj::mission;
+int main(){char mode;while(std::cin>>mode){if(mode=='S'){int cls,flags,side;std::cin>>cls>>flags>>side;const bool unknown=target_requires_scan(cls,flags);std::cout<<unknown<<' '<<target_classification(cls,!unknown,side)<<'\n';}else if(mode=='H'){int x,y,age,aspect,index;std::cin>>x>>y>>age>>aspect>>index;for(auto b:{starburst_box(x,y,age,aspect),starburst_dot(index)})std::cout<<b.x<<' '<<b.y<<' '<<b.width<<' '<<b.height<<' '<<b.red<<' ';std::cout<<'\n';}else if(mode=='C'){int steps;std::cin>>steps;PlayerInventory inv;inv.configure(953);inv.slots.fill(50);inv.secondary=2;Armament a;a.clock=39979;for(int n=0;n<steps;++n){int elapsed,held,target,classification;std::cin>>elapsed>>held>>target>>classification;a.update(inv,elapsed,false,held,false,target,classification);std::cout<<a.clock<<' '<<a.lock_count<<' '<<a.lock_last<<' '<<a.burst<<' '<<a.secondary_last<<' '<<a.burst_completed<<' '<<inv.slots[2];for(int i=0;i<8;++i)std::cout<<' '<<a.locked[i]<<' '<<a.locked_at[i];std::cout<<' '<<a.requests.size();for(const auto&r:a.requests)std::cout<<' '<<r.type<<' '<<r.target<<' '<<r.burst_member;std::cout<<'\n';}}else return 2;} }

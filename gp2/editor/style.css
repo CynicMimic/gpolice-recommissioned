@@ -1,0 +1,23 @@
+window, dialog { background: #17242b; color: #d4deda; }
+* { font-family: "DejaVu Sans", sans-serif; font-size: 12px; }
+#command { background: #19282e; }
+.brand { font-size: 24px; font-weight: 800; color: #f4c276; padding: 0 16px 0 6px; }
+.maptitle { color: #d4dfda; font-size: 15px; font-weight: bold; }
+.subheading { font-size: 15px; font-weight: bold; color: #eef0e8; }
+.itemname { font-size: 20px; font-weight: bold; color: #f1eadd; }
+.eyebrow { color: #d8ae75; font-weight: bold; }
+.coords, .status { font-family: monospace; color: #a5bcbf; font-size: 11px; }
+button, combobox button, spinbutton, entry { background-image: none; background-color: #22333b; color: #dfe7e4; text-shadow: none; box-shadow: none; border: 1px solid #405059; border-radius: 4px; }
+button { padding: 4px 8px; }
+button:hover, button:checked { background: #35515a; border-color: #89a4a4; }
+button:disabled { color: #748289; }
+button.primary { background: #e2ad66; color: #142028; border-color: #f0bc76; font-weight: bold; }
+button.tiny { padding: 0 5px; font-size: 10px; min-height: 18px; }
+entry, spinbutton entry { padding: 3px 5px; }
+treeview, textview text, viewport { background: #142127; color: #cbd9d6; }
+textview.monospace, textview.monospace text { font-family: monospace; }
+treeview:selected { background: #38565d; color: #f3e6cd; }
+treeview { -GtkTreeView-vertical-separator: 7; }
+checkbutton, label { color: #cbd6d5; }
+paned > separator, separator { background: #405159; }
+tooltip { background-color: #17272e; color: white; }

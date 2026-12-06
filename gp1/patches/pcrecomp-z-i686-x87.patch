@@ -1,0 +1,13 @@
+--- a/runtime/recomp32/recomp_types.h
++++ b/runtime/recomp32/recomp_types.h
+@@ -57,8 +57,8 @@
+ /* Extended mode is opt-in and deliberately rejects incompatible hosts. */
+ #ifdef RECOMP_X87_EXTENDED
+ #include <float.h>
+-#if !defined(__GNUC__) || !defined(__x86_64__) || LDBL_MANT_DIG != 64 || LDBL_MAX_EXP != 16384
+-#error "RECOMP_X87_EXTENDED requires GCC/Clang x86-64 with 80-bit long double"
++#if !defined(__GNUC__) || (!defined(__x86_64__) && !defined(__i386__)) || LDBL_MANT_DIG != 64 || LDBL_MAX_EXP != 16384
++#error "RECOMP_X87_EXTENDED requires GCC/Clang x86 with 80-bit long double"
+ #endif
+ typedef long double recomp_fp_t;
+ #else
