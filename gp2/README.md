@@ -36,6 +36,16 @@ python3 tools/build-audio-remaster.py --cue "$WOJ_CUE" --model /absolute/path/to
 
 With `WOJ_CUE` set, run `./play --menu` for the main menu or `./play --native --first-mission` for Back on Patrol. The first import builds private caches under `.local/`. Open **Options** to change graphics and controls. The template selects fullscreen at desktop resolution with automatic OpenGL selection. The launcher reads `~/.config/gpolice-woj/GPoliceWOJ.ini` by default. Pass `--config /absolute/path/to/file.ini` for a separate profile. The [configuration template](config/GPoliceWOJ.ini) lists settings and accepted values.
 
+## Beta 2 package artwork
+
+The Linux release packager includes five remastered menu scenes, five vehicle loading portraits, the blue GP loading emblem and the dispatch-room animation. Both player architectures use the same twelve files. When installing the packaged version, extract the entire ZIP, including the hidden `.local/ui/` directory beside `play`. To verify the artwork, run this from the extracted game directory. Each file should report `OK`.
+
+```sh
+sha256sum -c tools/release-ui.sha256
+```
+
+If a file fails verification, re-extract the ZIP. The [maintainer packager](tools/package-native-mod.py) checks the [artwork manifest](tools/release-ui.sha256) before replacing its output. Building a distribution ZIP requires the prepared release workspace, including both player builds, approved artwork and audio, and the release documentation and verification files. For a contributor build from this checkout, use the build steps above.
+
 ## GPed
 
 Install `python3-gi`, `gir1.2-gtk-3.0` and `python3-cairo` for the desktop editor. Run `./GPed` and select your libraries in the editor, or set `WOJ_CUE` and `GPED_GP1_DATA` (for example, the absolute path to `gp1/local/oem-disc`). Open an example from [examples/gped](examples/gped). To validate the included Gate Watch project from the command line, run `./GPed --check examples/gped/gate-watch.gped`. Use **Play map** to launch the selected game's native player.

@@ -1,5 +1,11 @@
 # Weapons of Justice public development record
 
+## 6 December 2026 · Beta 2 package artwork
+
+Development checkpoint `5efccbb` added checksum verification for the [twelve release artwork files](../tools/release-ui.sha256). A private packaging rehearsal verified all 260 ZIP members, the twelve SHA-256 values after extraction and all 77 resolution levels in the eleven still images. Missing and corrupt input tests both preserved the previous ZIP.
+
+The packaged x86-64 player (SHA-256 `43b3a445ad06499a84c0e8f1981e15b2a3e35f028d7b81b2b1fcb47492dcd334`) and i686 player (`8eeab20cac2a859306e93341f9388272d886969213f03d5aa1c064a4aae1de57`) ran Back on Patrol with the European PAL SCES-01625 disc identified below. Both used private home, configuration and saves, a 960 × 720 Xvfb display, software OpenGL and silent audio. The flight command below used `--native` on x86-64 and `--32` on i686. With `run 10 0`, both finished at field 10 with hull 100 on the workstation.
+
 ## 6 December 2026 · Beta 2 source update
 
 The public contributor tree is based on the local development checkpoint `b1d86c7`. It contains the native player, the PAL importers, GPed, and the tools that prepare local data. The contributor font helper uses a supplied TrueType font. CMake builds the monitor pack when the separately supplied illustration is available.
