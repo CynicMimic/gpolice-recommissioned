@@ -2,7 +2,7 @@
 
 This is an unofficial fan port of G-Police (1997). The original executable, game data, artwork and music are supplied by the developer’s own supported disc. The source package grants no rights to the original game or the separately maintained remastered art and fonts.
 
-The project owner has not selected an overall license for the port’s own code and documentation. The third-party terms below apply to their respective components. Contributors should check the repository’s current licensing terms before reusing or redistributing a component.
+The [port license](../LICENSE.md) covers original port source code, installer scripts and documentation offered under its terms. Include that license, the complete [project credits](../CREDITS.md) and applicable copyright notices when distributing covered work. See the [contribution guide](../CONTRIBUTING.md) for how to submit changes and receive credit. The third-party terms below apply to their respective components.
 
 - The pinned recompilation framework supplies its [license](notices/pcrecomp/LICENSE), [third-party notice](notices/pcrecomp/NOTICE) and [component license](notices/pcrecomp/LICENSES/blast-zlib.txt). The bootstrap retrieves that revision and applies the project patches.
 - The SMAA shader and lookup tables are accompanied by the [SMAA license](third_party/smaa/LICENSE.txt).
