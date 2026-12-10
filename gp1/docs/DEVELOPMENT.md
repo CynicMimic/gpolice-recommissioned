@@ -12,6 +12,891 @@ This branch carries the first game's frame-rate work since the Beta 2 source. It
 
 An experimental OpenGL 4 shadow submission was built and measured during this work. It drew the same pictures but was slower, so it is not included.
 
+<a id="optimisation-rule"></a>
+
+**Optimisation rule.** Since 6 December 2026 every optimisation in both games follows this rule. The guides record how each change met it.
+
+1. **Rewrite only when all three hold:**
+   - The pictures stay the same or very close. Show this with a pixel comparison against the previous code: one 8-bit step is the expected bound, anything larger must be explained.
+   - The rewrite applies to every system. No separate reduced-quality path for older hardware.
+   - It can improve performance across the board, not only on the machine being tested.
+2. **When a lower OpenGL version or a driver's limits cannot display an effect, and no rewrite meets point 1,** grey out that effect in the options menu on that system. Fall back at run time to the setting the player would get there, and log why. Never ship a substitute that looks noticeably different, and never let a driver run a program it cannot execute.
+
+The ThinkPad T43 measures where the port is slow. Fixes must be general improvements, not T43-specific tuning.
+
+**Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md). The dated entries below are the development record for this work, newest first.
+
+<a id="shadow-gpu-submission"></a>
+
+## 10 December 2026 · Vehicle shadows: phase-ordered submission and cheaper receiver capture kept; OpenGL 4 submission built, measured and rejected
+
+**Request.** After the [shadow CPU profile](#shadow-cpu-split) the user asked for GPU shadow submission as an OpenGL 4.0 feature, with older systems falling back to the earlier path. They also asked for the profile's other recommendations and for before and after screenshots. Mid-way they called a second screenshot run without the frame-rate counter needless, so it was stopped and its partial output deleted.
+
+**Change** (branch `shadow-gpu` from `c4a762f`, fast-forwarded into `performance-rewrite`; [guide](SHADOW-GPU-20261210.md)):
+
+* **Phase-ordered submission**, on every system that draws GPU stencil shadows. [native_shadow_stencil.inc](../src/render/shadows/native_shadow_stencil.inc) `stencil_group` runs each phase for a whole group of screen-disjoint casters, so programs and state are set once per phase rather than once per caster.
+* **Cheaper receiver capture**, for every renderer with enhanced shadows. [native_shadow_surfaces.c](../src/render/shadows/native_shadow_surfaces.c) unprojects two vertices at a time with SSE2 (`unproject_all`, bit-identical operations) and writes a receiver record only for kept triangles.
+* **Tools.**
+  - The `capture NAME` route step writes the next presented frame to `GP_BENCH_CAPTURE_DIR` ([bench_input.c](../src/bench_input.c), [bench/shadow-capture-mission1.txt](../bench/shadow-capture-mission1.txt)).
+  - `compare_shadow_batches.py --candidate-env`.
+  - A paired-against-scalar unprojection check in `native-shadow-surfaces-test`.
+
+**OpenGL 4 submission: built, measured, rejected.**
+* *Design.* Instanced draws covered up to 16 casters. Per-caster values came from a buffer texture, and `gl_ViewportIndex` selected each caster's scissor rectangle. It needed a 4.0 core context, `GL_ARB_viewport_array`, 16 viewports, its programs to compile, and a start-up scissor probe drawn exactly. [Design](SHADOW-GPU-20261210.md#opengl-4-submission-prototype-rejected)
+* *Prototype.* The prototype made it the default where available and made `OpenGLVersion = auto` ask for a 4.0 context first.
+* *Speed.* In the fixture it was 0.02–0.24 ms slower than phase-ordered submission. In game it was slower in every section: by 0.1–0.7 % on x86-64 and 0.6–1.4 % on i686. That fails point 3 of the [optimisation rule](DEVELOPMENT.md#optimisation-rule), a general gain.
+* *Opt-in build.* The next build made phase-ordered submission the default, put OpenGL 4 behind `GP_SHADOW_SUBMIT=gpu`, and took the 4.0 request out of `auto`.
+* *Rejected.* After seeing those results the user rejected the OpenGL 4 work. Its code, its switches (`GP_SHADOW_SUBMIT`, `GP_SHADOW_CHUNK`, the fixtures' `GP_TEST_GL_VERSION`) and its start-up log line were removed before the commit. The opt-in build is kept in the development checkout as the local tag `archive/shadow-opengl4-20261210` (`9e149d2`), which is on no branch and is not published.
+
+Also during the prototype: on llvmpipe, sending flat coverage and the darkening composite through the geometry shader changed 29 edge pixels of the `many` scene. A bisection showed the composite caused it. Both phases went back to the earlier programs, one caster at a time, and llvmpipe then matched exactly.
+
+**Builds** (bundled offline environment, SDK `c3353a5b…`, private build directories under `.local/shadow-gpu-builds/`):
+
+| Build | Source | x86-64 player | i686 player |
+| --- | --- | --- | --- |
+| Baseline | `c4a762f` | `f238bbb0…` (byte-identical to the committed player) | `f105dc47…` |
+| Screenshot baseline | `c4a762f` plus only the capture step | `69970347…` | – |
+| Prototype | OpenGL 4 default, `auto` asks for 4.0 | `07137edd…` | `a5875ce8…` |
+| Opt-in build | `9e149d2`: phase-ordered default, OpenGL 4 opt-in | `1cb74e6b…` | `989b35ef…` |
+| Committed | this commit, OpenGL 4 removed | `80be201e…` | `5573ac66…` |
+
+**Verification (observed).** Private HOME, XDG directories, saves and INI copies; SDL dummy audio; offscreen video, or a private Xvfb display for llvmpipe. Nothing read or wrote `build/GPoliceNative.ini`. PC OEM v1.19.2 snapshot `26102bf8…`. NVIDIA GeForce GTX 1660 SUPER, driver 580.196.07. Mesa 25.2.8 llvmpipe.
+
+* **Pixels, depth/stencil and post-shadow state** (`compare_shadow_batches.py`, ten scenes per configuration, each also run with `GP_SHADOW_BATCH=0`):
+  - Prototype, OpenGL 4 and phase-ordered each: 27/27 identical on NVIDIA x86-64 and i686, 18/18 on llvmpipe.
+  - Opt-in build, default and OpenGL 4 each: 27/27, 27/27 and 18/18 identical. The start-up lines named the expected path in every run.
+  - Committed players: 27/27 (NVIDIA x86-64), 27/27 (NVIDIA i686) and 18/18 (llvmpipe) identical (`compare-committed-*`).
+  - The first i686 phase-ordered prototype run had one differing `GP_SHADOW_BATCH=0` scene and a failed depth read-back. Its rerun matched in full, and 12 repeats each of the baseline and candidate in that configuration all drew the same image. The cause is unknown; the run is kept as `compare-nvidia32-phase-run1`.
+* **Unit tests** on the committed x86-64 and i686 builds, all passed: `native-shadow-surfaces` (1,229,700 vertices identical, paired against scalar), `vehicle-shadows`, `shadow-receivers`, `shadow-optimization`, `native-shadow-stencil-test` and `native-shadow-live-test`. On the opt-in build the GPU tests had also passed on every submission path, and `gpu` without a 4.0 context had stopped with its reason.
+  - On the prototype, the full x86-64 CTest suite passed the same 126 of 131 tests as the baseline. The other five fail there too: three need a missing `.venv`, and two are stale mouse-menu source checks.
+* **Screenshots.**
+  - Setup: route `bf4a4cce…`, x86-64, 1920 × 1080, fixed 7 ms clock, INIs soft `509808c9…` and hard `8ba92993…`. The captures `city-turn`, `city-ahead` and `ground` were taken with the screenshot baseline and the prototype (OpenGL 4 soft and hard, phase-ordered soft).
+  - Result: in all nine comparisons, every differing pixel (162 to 1,379) lies inside the frame-rate counter at the top right (x 1696–1914, y 7–33), whose figure is each run's real speed. Nothing differs outside it.
+  - The opt-in build `1cb74e6b…` (soft, phase-ordered, 3.2.0 context) gave the same result: 677, 1,678 and 690 differing pixels, all inside the counter. The committed players run the same shadow source and were not captured again.
+  - The logged game clock at each capture differed by up to 2.1 s between runs, while the pictures were identical.
+  - The PNGs are disc-derived and stay private in `.local/shadow-gpu-20261210/shots/png/`.
+* **Frame rates** (route `cc7f777e…`, `--step-ms 7 --cpus 3-5,9-11`, one ABBA block per mode, INIs soft `509808c9…`, hard `8ba92993…`, off `a08a6520…`; tables in the [guide](SHADOW-GPU-20261210.md#in-game-measurements)):
+  - Prototype run phase-ordered, against `c4a762f`: x86-64 city +3.9 to +5.7 % with shadows, i686 +2.0 to +4.5 %; shadows-off control within 1 %. Every phase-ordered city flight beat every baseline city flight.
+  - OpenGL 4 against phase-ordered, same player: −0.1 to −0.7 % on x86-64, −0.6 to −1.4 % on i686.
+  - Opt-in build against `c4a762f`, both in 3.2.0 contexts (`matrix-final`, soft and hard): x86-64 city +3.2 to +3.9 % (soft `city-turn` 131.5 → 136.3 FPS), i686 +2.1 to +3.8 % (100.7 → 104.5). Every opt-in-build city flight beat every baseline city flight. `dive` gained 0.5–2.5 %; `ground`, with one caster, changed by −0.6 to +1.7 %.
+  - Committed players against `c4a762f` (`matrix-committed`, soft only): x86-64 city +4.5 to +4.8 % (`city-turn` 129.6 → 135.8 FPS), i686 +2.9 to +3.9 % (99.2 → 103.1). Every committed-player city flight beat every baseline city flight. These baseline flights were slower than the morning's (129.6 against 131.5 FPS).
+  - The prototype's larger x86-64 figure came mostly from slower baseline flights that morning (128.2 against 131.5 FPS), not from its 4.0 context.
+* **Profile.** One flight each of `f238bbb0…` and the opt-in build `1cb74e6b…` (phase-ordered), hard shadows, x86-64, `--step-ms 7 --cpus 3-5,9-11`, with the stack sampler `stack64.so` (`c8a221b7…`, 2 ms of CPU time a sample). Analysed by `shadow_split.py` over the same 4,573 city frames. The sampler slows the game, so the figures locate time and are not frame rates.
+
+| Shadow stage (main-thread CPU, ms a city frame) | `c4a762f` `f238bbb0…` | Opt-in build `1cb74e6b…` | Change |
+| --- | ---: | ---: | ---: |
+| OpenGL submission, including the driver (`gp_render_shadow_stencil`) | 0.500 | 0.286 | −0.214 |
+| Receiver capture (`gp_native_shadow_surfaces_add_pair`) | 0.591 | 0.515 | −0.076 |
+| Receiver index and per-caster selection | 0.164 | 0.156 | −0.008 |
+| Caster gathering | 0.084 | 0.068 | −0.016 |
+| Other shadow code (live world, caster collection, animation) | 0.482 | 0.461 | −0.021 |
+| Not shadows | 7.256 | 7.195 | −0.061 |
+| Whole frame | 9.080 | 8.682 | −0.398 |
+
+  Submission fell by 0.21 ms a frame, inside the 0.1–0.25 ms [estimated](#shadow-cpu-split) for phase ordering. Receiver capture fell by 0.08 ms. Together, 0.29 ms matches the unprofiled flights: hard `city-turn` 7.36 → 7.09 ms and `city-ahead` 9.47 → 9.18 ms a frame. A first attempt passed the sampler from a path containing spaces, which `bench_shadows.py` refuses; the rerun used a copy without spaces. A baseline profile left half-written when its script was stopped was deleted and flown again.
+
+**How the rule was met.**
+1. *Same pictures:* zero 8-bit steps in every comparison. The llvmpipe edge difference of the prototype was removed, not accepted.
+2. *Every system:* phase-ordered submission and receiver capture run on every system that uses them, including the i686 build. There is no reduced-quality path, and nothing is greyed out, because no effect changed.
+3. *General gain:* fewer state changes and less capture work help every driver and CPU. The OpenGL 4 path did not gain, which is one reason it is gone.
+
+The ThinkPad T43 was not measured: T43 testing is deferred.
+
+**Not done.**
+* AMD and Intel drivers, Windows and the T43 were not checked.
+* The screenshots are x86-64 only.
+* The screenshot rerun without the frame-rate counter was dropped at the user's request.
+* The cause of the one-off i686 fixture difference is unknown.
+
+**Commands.** In the [guide's reproduction section](SHADOW-GPU-20261210.md#reproduction). The flight matrices, from `gp1` with `P=.local/shadow-gpu-builds/players` of the shared root. `GP_SHADOW_SUBMIT` existed only in the prototype and opt-in builds:
+
+```sh
+python3 -B scripts/bench_shadows.py matrix .local/shadow-gpu-20261210/matrix-phase --baseline "$P/before/{bits}/gpolice-native" \
+    --candidate "$P/after/{bits}/gpolice-native" --candidate-env GP_SHADOW_SUBMIT=phase --bits 64 32 --modes soft hard off \
+    --repeats 1 --step-ms 7 --cpus 3-5,9-11
+python3 -B scripts/bench_shadows.py matrix .local/shadow-gpu-20261210/matrix-gl4 --baseline "$P/after/{bits}/gpolice-native" \
+    --candidate "$P/after/{bits}/gpolice-native" --baseline-env GP_SHADOW_SUBMIT=phase --bits 64 32 --modes soft hard \
+    --repeats 1 --step-ms 7 --cpus 3-5,9-11
+python3 -B scripts/bench_shadows.py matrix .local/shadow-gpu-20261210/matrix-final --baseline "$P/before/{bits}/gpolice-native" \
+    --candidate "$P/final/{bits}/gpolice-native" --bits 64 32 --modes soft hard --repeats 1 --step-ms 7 --cpus 3-5,9-11
+python3 -B scripts/bench_shadows.py matrix .local/shadow-gpu-committed/matrix-committed --baseline "$P/before/{bits}/gpolice-native" \
+    --candidate "$P/final/{bits}/gpolice-native" --bits 64 32 --modes soft --repeats 1 --step-ms 7 --cpus 3-5,9-11
+```
+
+`before` links to `base-*`, `after` to `proto-*` and `final` to `final-*`, which held the opt-in build for `matrix-final` and the committed players for `matrix-committed`. The committed checks are in `committed-checks.sh`; their output was moved into the kit afterwards. Each architecture was run as a separate invocation (`--bits 64`, then `--bits 32`) for the first two matrices. Private kit and results: `gp1/.local/shadow-gpu-20261210/` of the main checkout.
+
+<a id="shadow-cpu-split"></a>
+
+## 10 December 2026 · Where the vehicle-shadow CPU time goes, and what the GPU could take
+
+**Question.** After the [resolution measurement](#shadow-resolution-cost) showed that shadows cost CPU time rather than GPU fill, the user asked whether more of the shadow work could be handed to the GPU, and whether that would help. This is an assessment only; no code changed.
+
+**Method.** Two flights of the installed x86-64 player `4d0c0d17…` on `bench/shadow-mission1.txt` (`cc7f777e…`), hard shadows and shadows off, 1920 × 1080. Both used `--step-ms 7 --cpus 3-5,9-11` and the private stack sampler `stack64.so` (`c8a221b7…`, copied from the Rewrite 2 kit to a path without spaces). The sampler records the main thread's stack every 2 ms of CPU time; it slows the game, so its figures locate time and are not frame rates. Flight INIs `8ba92993…` (hard) and `a08a6520…` (off), PC OEM v1.19.2 snapshot `26102bf8…`, private HOME, XDG directories and saves, silent audio. Analysis: `.local/shadow-gpu-20261210/shadow_split.py` assigns each sample in the 4,573 city frames to the innermost shadow function on its stack.
+
+**Results (observed).** City frames took 8.88 ms of CPU with hard shadows and 7.35 ms without: 1.53 ms for shadows, matching the 1.35–1.50 ms of the unprofiled flights.
+
+| Shadow stage | ms a frame | Where |
+| --- | ---: | --- |
+| Receiver capture: unprojecting every opaque world face back to world space as it is drawn | 0.58 | `gp_native_shadow_surfaces_add_pair` |
+| Receiver grid index and per-caster receiver selection | 0.15 | `…_surfaces_index`, `…_surfaces_stencil` |
+| OpenGL submission, including the driver | 0.44 | `gp_render_shadow_stencil` |
+| Caster collection: game-memory reads, poses, off-screen overlap tests | 0.25 | `gp_native_shadow_casters_collect` |
+| Animation and other caster checks | 0.09 | `…_caster_needs_animation`, `…_live_draw_begin` |
+| Elsewhere in the frame (more draws, flushes) | about 0.2 | difference of the remaining samples |
+
+Shadows add 5.0 renderer draws per caster (169 a frame for 33.7 casters in `city-turn`), so most casters run one volume batch, one blocker batch and the final darkening. Counted from [the stencil renderer](../src/render/shadows/native_shadow_stencil.inc), such a caster issues about 50 OpenGL calls, most of them state changes between those passes: about 1,900 calls a frame.
+
+**Static assessment.**
+
+* *Receiver capture on the GPU.* The world's faces are already uploaded for drawing. A shader could unproject them, test which are receivers and select each caster's receivers in a geometry shader. Two obstacles. First, the CPU unprojects in double precision, and OpenGL 3.2 shaders have no doubles. World coordinates reach about 7 million units, where a float resolves only about half a unit. Receiver selection, blocker volumes and the flat-receiver test would therefore change at some shadow edges, by the full shadow strength rather than one 8-bit step. Second, selection would test every receiver against every caster in geometry shaders (up to about 30 casters × 10,000 world triangles a frame), which are slow on the older GPUs that run the OpenGL 3.2 path. It fails the rule's "same pictures" point and risks its "every system" point.
+* *Submission on the GPU.* Counting volumes in a colour target, or drawing a group's casters instanced and clipped by clip distances, would remove most calls. With MSAA, an exact per-sample result needs sample shading or sample masks (OpenGL 4.0). Clipping a triangle is also not guaranteed to rasterise the same pixels as scissoring it. Not exact on OpenGL 3.2.
+* *Caster collection* reads the game's memory and must stay on the CPU.
+
+**Conclusion.** Handing shadow work to the GPU could save up to about 1.2 ms of the 1.53 ms on this workstation, whose GPU has headroom, but not within the [optimisation rule](DEVELOPMENT.md#optimisation-rule). **Leads (untested, exact on every OpenGL 3.2 system):**
+
+* Order each group's work by phase, as stage 3 already does for the mask, filter and darkening passes. Run all clears, then all volumes, all folds, all blockers and all folds, so state is set once per phase rather than per caster. The disjoint-rectangle argument of stage 3 applies unchanged. That should cut about 50 calls per caster to about 20; the estimated saving is 0.1–0.25 ms.
+* Make receiver capture cheaper on the CPU, with the same arithmetic. Each retained triangle writes a 208-byte record. Unprojecting only faces that a caster can reach would need a careful exactness argument, because selection also sets each caster's scissor rectangle and flat test.
+
+*(10 December 2026, later: both leads were built and kept, byte-exact. Submission fell by 0.21 ms a frame and receiver capture by 0.08 ms ([next entry](#shadow-gpu-submission)). The user then asked for GPU submission as an OpenGL 4.0 feature. Drawing a group's casters instanced, with `gl_ViewportIndex` selecting a scissor rectangle per caster, was exact on NVIDIA and llvmpipe after a start-up probe. It was slower than phase-ordered submission, and the user rejected it; it is not in the game. "Not exact on OpenGL 3.2" above still holds for clip distances.)*
+
+<a id="shadow-resolution-cost"></a>
+
+## 10 December 2026 · Stencil shadow cost does not depend on resolution
+
+**Question.** The user asked whether drawing the GPU stencil shadows at a lower resolution would raise the frame rate. Measured before any change; no code changed.
+
+**Method.** The installed x86-64 player `4d0c0d17…` flew `bench/shadow-mission1.txt` (`cc7f777e…`) at 960 × 540, 1920 × 1080 and 3840 × 2160, each with shadows off, hard and soft (`scripts/bench_shadows.py run … --mode MODE --size SIZE --step-ms 7 --cpus 3-5,9-11`), 06:24–06:33 AEST. Disc: PC OEM v1.19.2 snapshot `26102bf8…`. Configuration: template `config/GPoliceNative.ini` (`74afc4db…`) with the benchmark overrides (flight INI `8ba92993…` for 1080p hard), SMAA, NVIDIA EGL offscreen, vsync off, private HOME, XDG directories and saves, silent audio. Every section had the same frame count in all nine flights, and triangles and packets per frame agreed within 0.1 %, so all nine drew the same world. Script and logs: `.local/shadow-resolution-20261210/` (`series.sh`, `analyse.py`).
+
+**Results (observed).** Shadow cost is the mean frame time with shadows minus without, one flight each:
+
+| Size | `city-turn` off | hard cost | soft cost | `city-ahead` off | hard cost | soft cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 960 × 540 | 6.08 ms | +1.14 ms | +1.41 ms | 7.97 ms | +1.36 ms | +1.57 ms |
+| 1920 × 1080 | 6.02 ms | +1.35 ms | +1.47 ms | 7.91 ms | +1.50 ms | +1.68 ms |
+| 3840 × 2160 | 6.63 ms | +1.03 ms | +1.23 ms | 8.09 ms | +1.44 ms | +1.59 ms |
+
+Sixteen times the pixels left the shadow cost unchanged within flight variation: 1.0–1.5 ms a frame for 29–34 casters, about 18 % of the city frame rate at 1080p. Frames were CPU-bound at every size: work time made up almost the whole interval, and the swap waited under 0.02 ms. The cost is the CPU side of shadows: receivers, casters and the dozens of OpenGL calls each caster issues. Filling stencil and mask pixels on the GPU runs alongside and is not what limits the frame. The November 4K measurements put that GPU work at 0.17–0.43 ms ([traffic and shadows at 4K](TRAFFIC-SHADOW-4K-20261108.md#switching-shadow-implementations-within-one-frozen-4k-scene)).
+
+**Conclusion.** A lower shadow resolution would save almost nothing on this workstation, even at 4K. It would also change pictures: stair-stepped hard edges and shadow leaking at depth edges, far beyond the one 8-bit step the [optimisation rule](DEVELOPMENT.md#optimisation-rule) allows. The T43 uses the CPU shadow projector, so GPU shadow resolution does not affect it. Not pursued. **Lead (untested):** cutting the per-caster OpenGL calls and the CPU receiver work could reduce the 1.0–1.5 ms while keeping pictures identical. This is the merge step listed under the [stage 3 limitations](SHADOW-BATCHING-20261208.md#limitations-and-next-steps).
+
+<a id="native-faces-measured"></a>
+
+## 10 December 2026 · Native face processing `489434` written, exact on random input, measured and not kept
+
+**Request.** The session that closed Rewrite 2 asked for step 4 of the [native model path](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md#recommendation) as separate work. The aim was to run the face routine `489434` as exact native C, ideally handing textured faces straight to the native bridge. The brief set a gate: build an oracle, compare in play and on random input, then time the routine in a harness. If the derived saving were under about 0.3 ms of a city frame, the work was to stop and report instead of flying. Frame-rate flights needed the user's permission, which was not asked for, because the gate was not passed.
+
+**Outcome.** No game code changed. The native routine was written and matched the lifted routine on 20,000 random cases on two architectures. It is 1.3–1.6 times faster per textured face in a harness. The city calls it about 4,130 times a frame, so the derived saving is 0.15–0.23 ms of an 8.24 ms x86-64 city frame, under the bar. It was taken out and kept privately; the oracle for it was not built, and nothing was flown. The earlier estimate of 0.5–0.9 ms was wrong for this hand-off, because the bridge still decodes each face from guest memory. The [guide](FRAMERATE-REWRITES.md#rewrite-2--native-face-processing-measured-not-kept) has the design, the tables and the reasons.
+
+**Builds and data.**
+
+* **Worktree.** `.local/worktrees/native-489434`, branch `native-489434`, created from `performance-rewrite` at `08c1455`.
+* **Inputs.** `gp1/generated` and `gp1/third_party/pcrecomp` were copied from the main checkout, and `gp1/local` links to the main checkout's `gp1/local`. All three are untracked.
+* **Private Release trees.** `gp1/.local/n489434/build` (gcc 13.3) and `build32`. `build32` was configured with `-DCMAKE_C_COMPILER=<main checkout>/tools/cc32 -DCMAKE_TOOLCHAIN_FILE=gp2/cmake/linux-i686.cmake -DCMAKE_C_FLAGS="-m32 -march=pentium-m -mtune=generic -mfpmath=sse" -DCMAKE_EXE_LINKER_FLAGS=-m32`. The worktree's own `tools/cc32` finds no sysroot.
+* **Assets.** `gp1/.local/n489434/assets` links to the worktree's `assets`, which the game looks for beside the build directory.
+* **Disc.** English PC OEM v1.19.2 prepared image `local/original-v2.gpn` (`26102bf8…`) with `local/data-view-v2`.
+* **Machine and time.** Ryzen 5 3600 with the NVIDIA GPU, night of 9–10 December 2026 (AEST).
+
+Private material, none of it committed, in `gp1/.local/n489434/`:
+
+* **`candidate/`:**
+  - `native_faces.c` (`39970d59…`)
+  - `native_faces_harness.c` (`4c733860…`)
+  - `check_native_faces.sh` (`e0ecf15f…`)
+  - `tracked.patch` (`19051613…`): the `489434` entry hook in `scripts/integrate_model_oracle.py`, its dispatch in `gp_model_oracle_enter`, the CMake source line and `evidence/model-oracle-integration.json`
+  - `recomp_0087.with-hook.c`, the hooked lift unit
+* **`lifted/`:** private copies of the lifted bodies and an instruction listing.
+* **`profile/incl.py`:** inclusive time under a symbol in city frames, read from the earlier private profile `64-hard-c72c087`.
+* **`flights/count64`, `flights/count64b` and `fly.sh`:** the counting runs and their script.
+* **`NOTES.md`:** working notes.
+
+Players:
+
+* **Counting players.** `68b98902b7a3d3c6…` is the committed source plus the candidate, x86-64. `b608f85269f11845…` is the same plus a temporary per-frame `faces` column in the frame log, reverted afterwards.
+* **i686 candidate.** `f3224cd6d36c1c9b…`, built but not run in the game.
+* **After the candidate was removed.** Both trees rebuilt from this source byte-identical to the committed players: x86-64 `f238bbb06267fdcb…`, i686 `f105dc479ce3da27…`.
+
+**Configuration and inputs.**
+
+* *Random harness:* `CC32="<main checkout>/tools/cc32" scripts/check_native_faces.sh 5000 1 2` (from the candidate). It copies the lifted `489434`, `4C2414`, `482180`, `47F888`, `4707BC` and `471174` from `generated/`. It builds `harness64` with `gcc -O3 -DNDEBUG` and `harness32` with `cc32 -m32 -march=pentium-m -mtune=generic -mfpmath=sse -O3 -DNDEBUG -DRECOMP_FLAT_MEMORY`, and runs `check 5000` for seeds 1 and 2 on each. The 32-bit host skips declined inputs whose lifted path follows pointers the harness does not map.
+* *Harness timing:* `harness64 time` and `harness32 time`. Each takes the best of seven rounds of 200,000 calls per face type.
+* *Counting runs:* `.local/n489434/fly.sh count64 64 t43-city.txt GP_NATIVE_FACES_STATS=1`, then `fly.sh count64b 64 t43-city.txt` with the column player. Both run `scripts/bench_shadows.py run OUT --binary PLAYER --bits 64 --mode hard --step-ms 7 --route .local/n489434/routes/t43-city.txt --cpus 3-5,9-11 --timeout 600`. The route (`73d20133…`) is a private copy of the T43 route ending after `ground`. The runs used a fresh private HOME, XDG tree, saves and INI, SDL dummy audio, an offscreen 1920 × 1080 window and a fixed 7 ms game clock. They were for counting only, and their frame times were not used.
+
+**Results.**
+
+* *Exact on random input.* The x86-64 seeds compared 4,020 and 4,076 cases, 252 of them with a hand-over inside the call. 444 were left with a hand-over due and 1,460 were declined. The i686 seeds compared 4,713 and 4,719 cases (307 with a hand-over), with 450 left and 118 declined. There were 0 differences in memory, registers, flags, back-edges, hand-overs, current function or indirect-call trace. Every declined call left the state untouched. Three harness faults were found and fixed on the way (listed in the guide); none was in the routine.
+* *Speed in the harness.* Lit textured faces with 2–3 lights save 46.5–46.7 ns a call on x86-64 (137.4 → 90.7 ns with two lights) and 55.6–81.6 ns on i686. Faded and plain textured faces save about 23 ns on x86-64. Plain flat faces save 5.7 ns on x86-64 and lose 6.2 ns on i686. The full table is in the guide.
+* *In the city.* The first counting run made 18.2 million calls with no fault, abort, unresolved call or bridge refusal. 98.9 % ran natively, 94 % straight to the bridge. 1.1 % were declined, all for per-vertex gouraud shading, and 2,043 were left with a hand-over due. No descriptor was tagged.
+  - Paths: lit textured 84.7 %, faded textured 10.1 %, lit flat 4.0 %, faded flat 0.9 %, others under 0.3 %.
+  - Lit faces by light count: 0 lights 264,251; 1 light 492,722; 2 lights 1,215,882; 3 lights 14,036,449.
+  - Calls a frame (second run): `city-turn` 3,582.7, `city-ahead` 4,942.7, about 4,130 over the profiled city frames.
+* *Derived saving.* The harness savings weighted by the path mix give about 42 ns a call on x86-64 and 54 ns on i686: 0.15 ms of a `city-turn` frame and 0.21 ms of a `city-ahead` frame on x86-64. The profile gives about a third of the 0.68 ms the routine replaces, 0.20–0.23 ms. Both are under the 0.3 ms bar. *(Derived; not flown.)*
+
+**How the optimisation rule was met.** It was not reached. The routine is exact on random input on every system but was not compared in play. Its derived gain, about 2–3 % of a city frame, is below the bar this step set, so it is not in the game. Players see nothing new, so `README.md` is unchanged.
+
+<a id="i686-owner-copy-kept"></a>
+
+## 9 December 2026 · Inline owner copy kept on i686 only; Rewrite 2 closed
+
+**Requests.** After the [investigation](#owner-copy-investigation), the user asked whether the x86-64 copy could be confirmed as not slower. A direct test was started and the user stopped it ("no more testing. stop"). The user then asked to apply the inline copy only on i686 and commit it, to close Rewrite 2, to commit anything remaining that offered a clear improvement, to work on step 4 in a separate session, and to update the documentation in high detail.
+
+**Outcome.**
+
+* The inline owner copy is in the game on 32-bit hosts (i686) and on by default. The 64-bit host keeps `memcpy`. Every read delivers the same bytes as before. The [guide section](FRAMERATE-REWRITES.md#rewrite-1--inline-owner-copy-on-i686) explains the change, its data flow, why it is exact, why i686 only, how the optimisation rule applies, the measurements and the limits.
+* Rewrite 2 is [closed](FRAMERATE-REWRITES.md#rewrite-2--closed). Its step 4, a native `489434`, moved to separate work, begun the same evening.
+* Nothing else remaining offered a clear improvement. The private candidates were the native projection (exact, slower) and the copy on x86-64 (unresolved). Both stay out of the game. The worktree had no other uncommitted change.
+* The previous entry's conclusion went too far and is corrected with a dated note in the guide: in play, the copy's x86-64 effect is unresolved, not shown to be a placement effect.
+
+**Change.**
+
+* `patches/pcrecomp-owner-reads.patch`: `owned_copy` is now inside `#ifdef HLE_FLAT`, its comment says why, and the 64-bit `hle_vm_read_owned` keeps `memcpy`. The flat `hle_vm_read_owned` uses `owned_copy` for kept-range hits and pinned-image reads, as in the measured candidate. Hunk headers were recounted.
+* `third_party/pcrecomp/runtime/win32hle/guest_mem.c` (ignored by Git; follows the patch): edited to match, then checked against the patch stack.
+* `tests/guest_mem_pinned_reads.c`: `copy_check` checks every size from 0 to 64 at every source and destination alignment. It is compiled only on 32-bit hosts and is a no-op on 64-bit ones. The summary line names the copy check only on i686.
+
+**Builds.** Source: `rewrite-2` at `d9bd8eb` plus this change, in the private build trees of the `rewrite-2` worktree.
+
+* `cmake --build .local/rewrite2/build --target gpolice-native guest-mem-pinned-reads-test --parallel 12` gave x86-64 `f238bbb06267fdcb…`. This is byte-identical to the player built before the change, so x86-64 is unchanged.
+* The same command for `.local/rewrite2/build32` gave i686 `f105dc479ce3da27…`, byte-identical to the inline-copy candidate flown in the [measured matrix](#native-projection-measured). The previous i686 player was `62741248bfeb78d8…`.
+* Nothing was installed. The installed players are still `4d0c0d17…` and `236e5354…`.
+
+**Checks run.**
+
+* `python3 -B scripts/verify_patches.py`: passed, 17 files. The patched pinned upstream equals the working runtime.
+* `--apply` was not used in the worktree. It refuses a `guest_mem.c` that carries the previous owner-read patch, as designed, so the runtime file was edited by hand and then verified. After the fast-forward, the main checkout's runtime was updated with the procedure in the guide, and `verify_patches.py` passed there too.
+* Both players and both test programs were built. The player hashes were compared as above.
+
+**Checks not run, at the user's request.** No game was run and no frame rate was measured for this entry. The copy test was not re-run after the change was narrowed to i686. It passed on both hosts on 9 December 2026 against the candidate, whose 32-bit code is the same, and the i686 player's byte identity with that candidate stands in for a new run. No picture capture was made for the copy (see the guide's rule section).
+
+**Stopped test (earlier the same evening).** To answer whether the x86-64 copy was slower, matched players were built. In each pair, every function except the read function itself and an unused padding function sits at the same address, so a pair differs only by the copy. The pairs moved the runtime code after the read function by 192, 1,216, 2,240, 3,264 and 4,096 bytes from the committed player.
+
+* Builds, with `bench/variant.sh NAME base|cand PAD` and `bench/pairs.sh` in `.local/rewrite2/owner-copy/`. Without the copy: `control` `479d9101…`, `n1216` `2ac9558f…`, `n2240` `bd43d02f…`, `n3264` `052abb04…`, `n4096` `4615c043…`. With it: `cand` `395c36a4…`, `c1216` `dfed68e2…`, `c2240` `ba6da9b3…`, `c3264` `78cdd5b9…`, `c4096` `a39a589e…`.
+* `bench/pairs_check.py` confirmed that no other function differs within a pair. In each pair, 1,105 functions sat S bytes later than in the committed player.
+* The first matrix (`pair-192`, `control` against `cand`, x86-64, hard shadows, the usual method) was stopped by the user before it finished. Its partial flights were not used, and no result exists. The private x86-64 player was then rebuilt from the committed source (`f238bbb0…`).
+* Derived from the earlier `control` and candidate matrices, the copy was 1.2–1.8 % slower than `control` at `city-turn`, `city-ahead`, `climb`, `intro` and `load`, and 0.1–2.7 % faster at `sky`, `dive` and `ground`. Those matrices were flown about 40 minutes apart, so this is not a side-by-side result.
+
+**How the optimisation rule applies.** Same pictures: every read gives the same bytes, checked for every size and alignment; no capture was made. Every system: every 32-bit system runs the same code. The 64-bit build keeps `memcpy`, a per-architecture choice the user made between two paths that give identical bytes. General gain: i686 was 4.6–6.4 % faster in every section on the workstation, from removing a 32-bit library call that any processor running the i686 build pays. The T43 has not been measured.
+
+<a id="owner-copy-investigation"></a>
+
+## 9 December 2026 · Why the inline owner copy helped i686 and hurt x86-64
+
+**Request.** After the [previous entry](#native-projection-measured), the user asked why the inline owner copy made i686 faster but x86-64 slower.
+
+**Outcome.** The copy is faster on both architectures; the x86-64 loss came from where the code after it landed. *(Corrected later on 9 December 2026: the isolated timing shows the copy faster on both, but in play its x86-64 effect is unresolved. `control` and the candidate differ only by the copy, and against each other (derived from two matrices) the copy was slower in the city. See the [next entry](#i686-owner-copy-kept) and the guide's dated correction.)* No game code changed, and both private players were restored to `f238bbb0…` and `62741248…`. The [guide](FRAMERATE-REWRITES.md#why-i686-gained-and-x86-64-lost) explains it. One figure in the previous entry was wrong and is corrected there with a dated note: the candidate's profiled read time was 1.15 ms, not 0.86 ms. Its samples had been named with the symbols of the committed player, which had since been rebuilt in the same place.
+
+**Builds and data.** Private, in `gp1/.local/rewrite2/owner-copy/` of the `rewrite-2` worktree, nothing committed:
+
+* `bench/`: the read benchmark (`main.c` `d7c5d17c…`, `mem.c` `82fac36b…`, `held.c` `6d70d624…`) and the two runtime files it includes (`guest_mem_base.c` `d04bfe4a…`, the committed source; `guest_mem_cand.c` `6f8dcecc…`, with the inline copy). Also `variant.sh` (`5cfeee97…`), which builds an x86-64 player from either file with N bytes of padding after `hle_vm_read_owned`, and `shifts.py` (`5aea91b9…`), which reports how far functions moved.
+* `control/build/gpolice-native` (`479d9101d46bc639…`): `variant.sh control base 180`, the committed source plus 192 bytes of padding.
+* `cand4k/build/gpolice-native` (`5b1d3e50c5231673…`): `variant.sh cand4k cand 3892`, the candidate plus padding to a whole-page shift.
+* `matrix-control/` and `matrix-cand4k/`: the flights. `profile/64-hard-copy-sym/` re-points the candidate's sampled profile at the saved candidate player.
+
+Disc and machine as in the previous entry.
+
+**Commands and inputs.**
+
+* *Benchmark:* `bench64_{base,cand}` built with `gcc -O3 -DNDEBUG -std=gnu11`. `bench32_{base,cand}` built with `tools/cc32 -m32 -march=pentium-m -mtune=generic -mfpmath=sse -O3 -fno-pie` and linked with `-no-pie`. Both use the runtime's include folders. Run as `taskset -c 4 ./benchNN_V pattern|random` twice, alternating base and candidate, with the i686 sysroot on `LD_LIBRARY_PATH`.
+* *Layout:* `nm -S --defined-only` on the base and candidate players of both architectures, and `shifts.py cand control cand4k`.
+* *Matrices:* `bench_shadows.py matrix .local/rewrite2/owner-copy/matrix-NAME --baseline .local/rewrite2/owner-copy/base/{bits}/gpolice-native --candidate .local/rewrite2/owner-copy/NAME/{bits}/gpolice-native --bits 64 --modes hard --repeats 2 --step-ms 7 --cpus 3-5,9-11 --route .local/rewrite2/routes/t43-city.txt`, for `control` (22:13–22:20) and `cand4k` (22:20–22:26), with nothing else running.
+* *Profile:* `CITY_ONLY=1 python3 -B profile/reads.py profile/64-hard-copy-sym city-turn,city-ahead` and the private `leaves.py` on both profiles.
+
+**Results.**
+
+* *Benchmark, ns a read, committed → inline copy:* x86-64 6.94 → 6.26 (face pattern) and 12.76 → 11.98 (random sizes); i686 8.84–9.34 → 6.36–6.50 and 18.61–20.50 → 13.70–13.75. Both players call `memcpy` through the procedure linkage table.
+* *Corrected profile:* guest reads 1.204 → 1.150 ms a frame. The library copy fell 0.267 ms, and `hle_vm_read_owned` rose 0.233 ms.
+* *Layout:* `hle_vm_read_owned` grew 713 → 910 bytes on x86-64 and 866 → 1,273 bytes on i686. No lifted or bridge function moved. 1,105 x86-64 functions after it moved +192 bytes (1,337 on i686, +400). `control` reproduced the candidate's shifts exactly; `cand4k` moved the same functions +4,096 bytes.
+* *Matrices, FPS change against the committed player:* `control` `city-turn` 0.0 %, `city-ahead` −0.7 %, `ground` −1.5 %, `sky` +0.5 %, `dive` −1.0 %, `climb` +0.2 %, `intro` −0.3 %, `load` −0.4 %. `cand4k` +2.0 %, +2.3 %, +1.6 %, +1.9 %, +1.3 %, +1.7 %, +1.9 %, +1.5 % in the same order. All 16 flights passed and drew identical work in every frame of every section from `load` on.
+
+**How the optimisation rule applies.** The copy gives the same bytes on every system and was faster on both architectures, both on its own and in play once placement was held. Padding the binary to the placement that measured well here would be tuning to one processor, so it is not proposed. The copy stays out of the game until a comparison averaged over several placements gives an x86-64 verdict.
+
+<a id="native-projection-measured"></a>
+
+## 9 December 2026 · Rewrite 2: native corner projection measured and not kept; where a city frame's time goes now
+
+**Request.** After the native transform, the user asked to continue Rewrite 2 with the projection in `489158` and the per-face processing `489434` (stage 4 steps 3 and 4 of the [native model path](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md#recommendation)), each checked by an oracle that does not draw twice.
+
+**Outcome.** No game code changed. The native corner projection was written and found exact, but it is slower than the lifted loop, so it was taken out again under the [optimisation rule](DEVELOPMENT.md#optimisation-rule). A fresh profile of the city then showed that the bridge's reads of guest memory cost more than all the lifted face code that step 4 would replace. An inline copy for those reads was tried: about 5 % faster on i686 but 1.4–2.2 % slower in the x86-64 city, so it was not kept either. The players built from this entry's source are byte-identical to the previous entry's: x86-64 `f238bbb06267fdcb…` and i686 `62741248bfeb78d8…`. The [guide](FRAMERATE-REWRITES.md#rewrite-2--native-corner-projection-measured-not-kept) explains the projection, and its [city profile](FRAMERATE-REWRITES.md#city-profile-after-the-transform) the new measurements.
+
+**Builds and data.** Worktree `.local/worktrees/rewrite-2`, branch `rewrite-2` at `c72c087`. Private Release trees `gp1/.local/rewrite2/build` and `build32` as in the [previous entry](#native-transform). Private material, none of it committed, in `gp1/.local/rewrite2/`:
+
+* `projection/`: the candidate as a patch against `c72c087` (`native-projection.patch`, `97b6f930…`: native loop, two-hook oracle, harness and check-script additions, manifest entries), its splice script (`integrate_native_projection.py`, `8e6e0b29…`) and report, and the extracted lifted loop (`lifted_corner_loop.c`, `807dd087…`). The projection player was x86-64 `8208ea7649f2226f…`.
+* `profile/`: two sampled flights (`64-hard-c72c087` with the committed player, `64-hard-copy` with the inline-copy player), the sampler library (`stack64.so`, built with `gcc -O2 -shared -fPIC` from the private `gp1/.local/framerate-gap-20261209/stack.c`, `b4fe6190…`) and three analysis scripts: `reads.py` (`ab0c7472…`, guest-read time by caller), `chain.py` (`34ff87f4…`, caller chains of chosen leaves) and `pcs.py` (`d9e47415…`, samples by instruction).
+* `count/`: the counting player (`e35147911f11cf03…`; the committed source plus counters in `hle_vm_read_owned`, reverted afterwards) and its flight.
+* `owner-copy/`: the inline-copy change as a patch (`inline-owner-copy.patch`, `b4350c0b…`), its players (x86-64 `395c36a4568a236b…`, i686 `f105dc479ce3da27…`) beside copies of the committed ones, and the matrix.
+
+Disc: English PC OEM v1.19.2 prepared image `local/original-v2.gpn` (`26102bf8…`) with `local/data-view-v2`. Ryzen 5 3600 with the NVIDIA GPU, evening of 9 December 2026 (AEST).
+
+**Configuration and inputs.**
+
+* *Projection oracle:* `.local/rewrite2/run.sh proj97 PLAYER 600 GP_MODEL_ORACLE=489283:97 GP_MODEL_ORACLE_CONTINUE=1` with the projection player: attract demo 1 as in the previous entry (private HOME, XDG directories, saves and INI, silent audio, software Mesa on a private Xvfb display, `GP_BENCH_STEP_MS=7`, Escape twice to reach the menu, then no input).
+* *Projection harness:* `scripts/check_native_transform.sh 20000 1` as extended by the candidate patch, which runs `harness64` and `harness32` with `check` and `project 20000 1`, then `time`.
+* *Profile and counting flights:* `scripts/bench_shadows.py run OUT --binary PLAYER --bits 64 --mode hard --step-ms 7 --cpus 3-5,9-11 --route .local/rewrite2/routes/t43-city.txt` (`73d20133…`, the private T43 route ending after `ground`), offscreen at 1920 × 1080 on the NVIDIA GPU with the INI `8ba92993…`, plus `--profiler …/stack64.so` for the sampled flights. Analysis: `CITY_ONLY=1 python3 -B SCRIPT RUN city-turn,city-ahead` with the private `classify_city.py` and `leaves.py` from `gp1/.local/framerate-gap-20261209/` and the scripts above. `CITY_ONLY` keeps the frames that drew at least 100 draws and were not the mission-load frame.
+
+**Results.**
+
+* *Projection, exact.* The two-hook oracle compared 14,000 of 1,358,000 faces with no difference (the last report before the exit; the run's exit does not run the final report). The native loop ran 1,357,907 faces, 4.80 corners and 1.90 projections a face, left 93 to the lifted loop because a hand-over fell due and declined none. Random cases: 17,263 compared on x86-64 and 17,220 on i686, 0 mismatches; 1,560 and 1,595 left to the lifted loop for a hand-over; 1,177 and 1,185 declined for planted overlaps; none declined without a reason.
+* *Projection, slower.* The timing table is in the [guide](FRAMERATE-REWRITES.md#rewrite-2--native-corner-projection-measured-not-kept): 0.85–1.01 × the lifted loop's speed on x86-64 and 0.72–0.90 × on i686. Two harness defects were found and fixed before these numbers: the timing loop did not reset the loop counter (the first table made the lifted loop look six times faster), and one i686 random layout let the lifted loop overwrite its own counter. The candidate was then removed, and both players rebuilt byte-identical to the committed ones.
+* *City profile, committed player.* 2,858 city frames with 2,579 draws, 4,558 packets and 10,808 triangles a frame; 8.24 ms of CPU a frame under the sampler, 6.61 ms of it in the world pass. Guest reads (samples whose leaf is in the read path) 1.20 ms a frame. Lifted `489434` 0.39 ms and `489158` 0.22 ms of self time. The full table is in the guide.
+* *Read count.* The counting player made 616,562,688 owner reads in its flight, 47 a draw over the flight's 13,036,058 draws. All but 54 hit the owned-range cache. By size: 68.6 million of 1–2 bytes, 343.2 million of 3–4, 50.6 million of 5–8, 130.5 million of 9–32 and 23.7 million larger.
+* *Inline owner copy:* `bench_shadows.py matrix .local/rewrite2/owner-copy/matrix --baseline .local/rewrite2/owner-copy/base/{bits}/gpolice-native --candidate .local/rewrite2/owner-copy/cand/{bits}/gpolice-native --bits 64 32 --modes hard --repeats 2 --step-ms 7 --cpus 3-5,9-11 --route .local/rewrite2/routes/t43-city.txt`, 21:42–21:57 with nothing else running. Each `base` and `cand` folder links the worktree's `assets` beside its players; the first attempt without it failed every flight at start-up with exit 64 (no menu pack). Exactness: `copy_check` (every size 0–64 at every alignment) and the random owner-read test in `tests/guest_mem_pinned_reads.c` passed on x86-64 (built with `cc -O2`) and on i686 (the `guest-mem-pinned-reads-test` target of `build32`). Frame rates, committed → candidate: x86-64 `city-turn` 135.4 → 133.5 (−1.4 %), `city-ahead` 105.7 → 103.4 (−2.2 %), `ground` 583.4 → 590.5 (+1.2 %); i686 `city-turn` 98.6 → 103.8 (+5.4 %), `city-ahead` 77.0 → 80.6 (+4.6 %), every other section +4.6–6.4 %. guest-read time was 1.20 → 1.15 ms a frame and total CPU 8.24 → 8.28 ms *(corrected later on 9 December 2026 from 0.86 ms, which came from naming the candidate's samples with the committed player's symbols; see the [investigation](#owner-copy-investigation))* All 16 flights passed the checks. All flights started the city after 1,644 game frames, except one x86-64 candidate flight (1,645). Fifteen drew identical work in every frame after `intro`. `32-hard-r1-2-candidate` drew different traffic from `load` frame 585 to the end; the cause is not known.
+
+**How the optimisation rule was met.** The projection was exact on every system but was not faster, so it fails the rule's third condition and is not in the game. The inline copy gives the same bytes on every system, but it was not faster across the board: the x86-64 city lost 1.4–2.2 % while i686 gained 4.6–6.4 %. It therefore fails the third condition as one change and is not in the game. An i686-only version is left to the user, after the drifted i686 flight is explained.
+
+<a id="native-transform"></a>
+
+## 9 December 2026 · Rewrite 2: the model transform `4875B8` runs natively, exactly
+
+**Request.** The user asked to start Rewrite 2 of the [frame-rate rewrites](FRAMERATE-REWRITES.md): stage 4 step 3 of the [native model path](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md#recommendation), a native `4875B8`, checked by the oracle until it shows no differences. Frame-rate checks had been approved earlier the same day. T43 runs remain deferred.
+
+**Change.**
+
+* *The routine.* `src/native_transform.c` computes the transform natively (formats 0–3) and reproduces everything the lifted routine leaves behind:
+  - the records, the product table and the count;
+  - the five pushed registers and the stack locals;
+  - `eax`, `edx`, `esp` and the lazy flags;
+  - the back-edge count.
+
+  It leaves a call to the lifted routine when a thread hand-over falls due inside it, when its written regions meet its read regions, or when a span would pass 4 GiB.
+* *Dispatch.* `gp_model_oracle_enter` (`src/model_oracle.c`) calls it on every call the oracle does not sample. The oracle's run B is now the native routine, and `GP_NATIVE_TRANSFORM=0` restores the lifted self-replay; `gp_model_oracle_candidate` was removed. `CMakeLists.txt` adds the new file.
+* *Diagnostic.* `GP_GUEST_DUMP_DIR` and `GP_GUEST_DUMP_PASSES` write every guest range at chosen game passes.
+* *Check tool.* `tests/native_transform_harness.c` with `scripts/check_native_transform.sh` compares both versions on random input and times them.
+
+The [guide](FRAMERATE-REWRITES.md#rewrite-2--native-model-transform) explains the routine, its refusals and the checks.
+
+**Builds and data.** Worktree `.local/worktrees/rewrite-2`, branch `rewrite-2` from `performance-rewrite` (`1c1c8f7`, fast-forwarded to `5dfbe5c` before this entry), uncommitted work as committed with this entry. Private Release trees in `gp1/.local/rewrite2/`: `build` (x86-64, `cmake -DCMAKE_BUILD_TYPE=Release -DPCRECOMP=…/gp1/third_party/pcrecomp`) and `build32` (the same with `-DCMAKE_TOOLCHAIN_FILE=gp2/cmake/linux-i686.cmake -DCMAKE_C_COMPILER=tools/cc32`).
+
+* *Final players:* x86-64 `f238bbb06267fdcb2703c2e3d3e013c57807822456f9176d3cd990d6029f4d25` and i686 `62741248bfeb78d8c18fc2947942edd7139db0897735971712d3f8db33a503e5`.
+* *Earlier i686 player:* the flights below that name i686 `53c5f5f941655d7e…` used it. It is the final source without the guest-dump diagnostic; `native_transform.c` is the same.
+* *Trace player:* `build-trace` (`2d241e7c…`), the final source plus a private clock-trace patch (`.local/rewrite2/trace/clock-trace.patch`, `3fa34281…`, not committed).
+* *Installation:* nothing was installed in `build/` or `build32/` of the main checkout.
+
+Disc: English PC OEM v1.19.2 prepared image `local/original-v2.gpn` (`26102bf8…`) with `local/data-view-v2`. Ryzen 5 3600 with the NVIDIA GPU for the flights, evening of 9 December 2026 (AEST).
+
+**Configuration and inputs.**
+
+* *Attract demo 1:* `.local/rewrite2/run.sh NAME PLAYER 600 [GP_NAME=VALUE…]`, which runs this worktree's `scripts/verify_attract.py OUT --demo 1 --seconds 240 --binary PLAYER` with software Mesa on a private Xvfb display. Each run gets a private HOME, XDG directories and saves, silent audio, the template `config/GPoliceNative.ini` (`74afc4db…`) copied into the run, `GP_BENCH_STEP_MS=7`, and bloom capture of world frame 600.
+* *City flights:* `.local/rewrite2/fly.sh NAME BITS ROUTE [GP_NAME=VALUE…]`, which runs `scripts/bench_shadows.py run OUT --binary PLAYER --bits BITS --mode hard --step-ms 7 --cpus 3-5,9-11 --route ROUTE` with `GP_BLOOM_CAPTURE_FRAME=1800`. They ran offscreen at 1920 × 1080 on the NVIDIA GPU, with the INI `8ba92993…`. The routes are private copies of the T43 route that end after `ground`: `t43-city.txt` (`73d20133…`), and `t43-city-oracle.txt` (`fe98a1c1…`), whose wall-clock wait limits are 20 times longer and which ends after `city-ahead`.
+* *Random harness:* `harness64` and `harness32` built from `tests/native_transform_harness.c` (`884e9261…`) with the release flags; `check 40000 SEED` for seeds 2 and 3, and `time`.
+
+**Results.**
+
+* *Oracle in play.*
+  - City route, `GP_MODEL_ORACLE=4875b8:97`: x86-64 (`f238bbb0…`) and i686 (`53c5f5f9…`) each compared 8,000 of 776,000 calls with 0 mismatches. The native routine ran 775,299 and 775,327 calls, left 701 and 673 to the lifted routine because a hand-over fell due, and declined 0.
+  - Attract demo 1 on x86-64, final player (`fin97`, `fin1`). `4875b8:97` compared 4,000 of 388,000 calls; the native routine ran 387,709 and left 291 to the lifted routine for a hand-over. `4875b8:1` compared all 8,000 calls the run reached: every call copies the guest memory, so the run is slow. Both had 0 mismatches, as the same two runs on earlier revisions had.
+  - Every compared call in play was format 2.
+  - Lifted self-replay (`GP_NATIVE_TRANSFORM=0`), attract demo 1: 4,000 compared, 0 mismatches.
+* *Random harness.* Final code, 40,000 cases for each of seeds 2 and 3 on each architecture: 130,775 compared, covering formats 0/1/2/3, with 0 mismatches. 18,063 calls were left to the lifted routine because a hand-over fell due, 11,162 were declined for an overlap, and none was declined without a reason. Earlier revisions passed 160,000 cases. Six deliberately wrong versions of an earlier revision were each caught: wrong record flag byte, missing stack local, wrong carry flag, wrong back-edge count, wrong shift, wrong `edx`.
+* *Routine timing* (`time`, best of five rounds of 200,000 calls): x86-64 2.17–2.46 × faster (format 2 with 80 vertices: 890 → 410 ns), i686 1.53–2.06 × (857 → 561 ns). The first native revision was 1.2 × and 0.78 ×; it was rewritten before the checks above.
+* *City pictures and work.* Flights `c64-on1/2`, `c64-off1/2`, `c32-on1/2` and `c32-off1/2` (off = `GP_NATIVE_TRANSFORM=0`), plus the two oracle flights:
+  - The mission start took 1,644 game frames before `city-turn` in `c64-on1`, `c32-on1`, `c32-on2` and `o32`; every capture of that route frame was `world-after` `93579b8c…`.
+  - It took 1,645 frames in `c64-off1`, `c64-off2`, `c64-on2`, `c32-off1`, `c32-off2` and `o64`; every capture was `8cab9bd8…`.
+  - These are the same two frames, with the same hashes, as in the [rewrites entry](#framerate-rewrites-start).
+  - Draws, triangles, packets, shadow casters and groups matched in every frame of `city-turn` (1,715), `city-ahead` (1,143) and the common length of `ground`, against `c64-on1` and `c32-on1`.
+  - These flights shared the machine with other runs, so their frame rates are not used.
+* *Attract picture.*
+  - Player `f238bbb0…`, frame 600: native on drew `72bc1956…` (twice); `GP_NATIVE_TRANSFORM=0` drew `0530f043…` (twice). That is 3,483 bytes in the engine-glow sprite, largest step 133.
+  - *Guest dumps* at passes 1, 2, 3, 5, 10, 20, 50, 150, 300, 450 and 600 (runs `dumpon`, `dumpoff`, `dumpoff2`, `eon`, `eoff`). With the native routine, the game clock `0x52511C` and the target time `0x50AFE0` were 7 ms ahead from pass 1, and the simulation clock `0x509E90` was 16 ms ahead at pass 1 (19 against 3). The two off runs agreed on every clock.
+  - *Clock trace.* The trace player (`2d241e7c…`) drew `72bc1956…` with the native routine (`tron`). Off, it drew `0530f043…` in `troff` and `72bc1956…` in `troff2`. An earlier trace build without the thread column drew `72bc1956…` both on and off. The traces show the game's clock reset falling before the last loading-screen present (first game frame reads 7 ms) or after it (reads 0). Every present came from one thread, and no `GetTickCount` read happened before the game.
+  - The difference therefore varies from run to run during the mission load and is not caused by the transform ([explanation](FRAMERATE-REWRITES.md#the-picture-check)).
+* *Frame rate.* `bench_shadows.py matrix .local/rewrite2/matrix --baseline PLAYER --candidate PLAYER --bits 64 32 --modes hard --repeats 2 --baseline-env GP_NATIVE_TRANSFORM=0 --step-ms 7 --cpus 3-5,9-11 --route .local/rewrite2/routes/t43-city.txt` with `PLAYER` = `.local/rewrite2/{bits}/gpolice-native` (final players), 20:43–20:58 with nothing else running. All 16 flights passed. Every frame of every timed section drew the same work on both sides. The mission start took 1,644 or 1,645 frames on both sides.
+  - x86-64 lifted → native: `city-turn` 130.6 → 130.7 FPS (+0.1 %), `city-ahead` 102.3 → 102.0 (−0.3 %), `ground` 569.3 → 574.7 (+1.0 %), `dive` 394.3 → 400.1 (+1.5 %), `sky` 510.4 → 509.7.
+  - i686: `city-turn` 96.4 → 97.0 (+0.6 %), `city-ahead` 75.6 → 75.2 (−0.5 %), `ground` 427.5 → 430.3 (+0.7 %).
+  - The flights of one side spread over 1–2 %, so no change is resolved. An earlier set of 8 capture flights ran while other work shared the machine, and its frame rates are not used.
+* *Check script.* `scripts/check_native_transform.sh 20000 1 2` passed on both architectures: 65,273 compared, 0 mismatches, 0 declined without a reason. Its timings agree with the harness's (x86-64 2.24–2.65 ×, i686 1.53–2.12 ×).
+* *Unit tests.* Every target was rebuilt in `.local/rewrite2/build` and `build32`, and the players reproduced the hashes above. Each tree ran `ctest -j6 -E '^legacy-render-pixels$'` with a private HOME and XDG directories and dummy audio; the i686 tree also used the sysroot `LD_LIBRARY_PATH`. Each passed 125 of 130, as before this change: the two known mouse failures (`native-mouse-menu-integration`, `native-mouse-original-hit-testing`), and three tests not run because they need private data. A first i686 run without the sysroot path failed tests at start-up and was discarded. `scripts/verify_patches.py` passed.
+
+**How the optimisation rule is met.**
+
+* *Pictures:* identical wherever two runs' game clocks agree. The one larger difference is explained above and is not caused by the change.
+* *Every system:* one C implementation for both architectures and every renderer, with no reduced path.
+* *General gain:* the runtime's per-access and flag emulation is removed for every call, on any CPU. The routine is 1.5–2.5 times faster, but the frame rate on the workstation did not change measurably; the routine is about 1 % of a city frame. The change is kept on because it is exact and faster, and the rest of the model path builds on it.
+
+[Guide table](FRAMERATE-REWRITES.md#how-the-optimisation-rule-is-met).
+
+<a id="video-export-assessment"></a>
+
+## 9 December 2026 · Video export from demo playback assessed; nothing changed
+
+**Request.** The user asked for an assessment of a demo playback mode that slows the game when the frame rate falls below a target and exports a video that plays at normal speed, then for the findings as a report in docs. The joint report is in the Weapons of Justice docs. [Report (reference)](HISTORICAL-REFERENCES.md#ref-8d3c940fd99a) · [WOJ record (reference)](HISTORICAL-REFERENCES.md#ref-573dbec0ebcb)
+
+**Method.** Static reading only, of the source at `1c1c8f7` (`performance-rewrite`, clean tree):
+
+* `src/bench_input.c`, `demo_tools.c`, `music.c`, `loadout_spin.c`, `render/native_render.c` and `render/engine_bridge.c`;
+* the runtime layer's `dsound.c` and `winmm.c`;
+* `scripts/verify_attract.py`;
+* [DEMO-TOOLS.md](DEMO-TOOLS.md), [ATTRACT-PLAYBACK-20261208.md](ATTRACT-PLAYBACK-20261208.md), [BENCH-DETERMINISM-20261209.md](BENCH-DETERMINISM-20261209.md), [NATIVE-FPS.md](NATIVE-FPS.md) and [AUDIO-SETTINGS.md](AUDIO-SETTINGS.md).
+
+No build, disc, game run, settings file, save or recording was used.
+
+**Findings for this game (static).**
+
+* **What can be reused.** `GP_BENCH_STEP_MS` already gives a game clock that advances once per presented frame. It accepts whole milliseconds only. Version 2 recordings already replay exactly, whatever the drawing speed.
+* **Smoothness.** The game has no blending between steps. Recorded steps follow the frame rate the clip was recorded at, so an export can't move more smoothly than that recording.
+* **Display size.** `demo_tools.c` lines 439–440 refuse playback at a display size other than the recorded one.
+* **Real-time sources** that must follow an export clock:
+  * the DirectSound mixer and play cursors;
+  * CD music;
+  * the 10 ms timer thread, which counts down timed missions and ends them with exit code 6;
+  * the spectator camera.
+
+  Two `GetTickCount` reads, two `timeSetEvent` calls and three threads are still untraced.
+* **Risks:**
+  * a hang if the game waits for sound notifications that only the main thread would produce;
+  * the OpenGL errors that the runtime layer's capture left on the 3.2 renderer.
+* **Estimate:** 8–12 days, plus 1–2 days to test lifting the display-size check.
+
+**Next.** The user decides whether to implement export. The report recommends Weapons of Justice first.
+
+<a id="traffic-performance"></a>
+
+## 9 December 2026 · Traffic density: cost measured, shadow lookups made faster with identical pictures
+
+**Request.** "work in performance rewrite. test traffic density setting framerates at different states, resolutions, and shadow settings, compare and optimise performance of this setting", then "in gp1". During the picture check the user wrote "dont do the reflights". [Guide](TRAFFIC-PERFORMANCE-20261209.md)
+
+**Change.** On `performance-rewrite`, on top of `bf8d246`. Four changes, each giving exactly the same result faster ([details](TRAFFIC-PERFORMANCE-20261209.md#the-changes)):
+
+* *Model registry index* (`native_shadow_casters.c`). A hash table from model address to registry position replaces the linear searches. The array and its creation order are kept. If the table cannot be allocated, the linear search is used.
+* *Medium-tier early rejection* (`gp_native_shadow_caster_excluded`, used by `native_shadow_live.c`). Civilian traffic is rejected before its source and transform are read, applying the same owner test that `gp_native_shadow_caster_allowed` applies last.
+* *Caster index and pose cache* (`vehicle_shadows.c`):
+  - an identity index for the per-frame caster table;
+  - 512 cached poses instead of 128;
+  - a 4,096-slot pose table, verified against the whole key before it is used.
+* *Cockpit test first* (`cockpit_extension.c`). `getenv("GP_COCKPIT_EXTENSION")` now runs only for the two cockpit models.
+
+The first three are switched off together by `GP_CASTER_INDEX=0`, for comparisons only. Tools and tests:
+* `tests/shadow_indexes.c`, with the ctest entries `shadow-indexes` and `shadow-indexes-linear`;
+* `scripts/bench_traffic.py` (new);
+* the `bench_shadows.py` modes `medium` and `high`, and `run --ini`;
+* the route [bench/traffic-mission1.txt](../bench/traffic-mission1.txt).
+
+[Testing](TESTING.md#traffic-density-flights--9-december-2026) · [Shadows](SHADOWS.md)
+
+**Builds and data.**
+* *Baseline:* the installed players before this work, x86-64 `1cdfc3b0…` and i686 `06d8f7a2…` (`bf8d246`).
+* *Candidate:* x86-64 `4d0c0d17…` and i686 `236e5354…`. They were built at 16:08 AEST by the checkpoint compiler's offline environment (`c3353a5b…`), after the last source change.
+* *Replaced first candidate:* `8989cfe5…` and `d7f55c9f…`. Its registry index reallocated its table on every removal and aborted if that failed. It was replaced before any flight was kept.
+* *Disc:* English PC OEM v1.19.2 prepared image `26102bf8…`, OEM `GPOLICE.EXE` `7bfd6236…`.
+* *Route:* `bench/traffic-mission1.txt` (`ea1f9391…`) is `bench/t43-mission1.txt` (`ac122d48…`) up to `ground`, then `quit`.
+
+**Configuration and inputs.** Common to every flight:
+* *Runner and isolation:* one `bench_shadows.py` flight per configuration, with a private HOME, XDG directories, saves and INI copy for each, and dummy audio.
+* *Display:* SDL offscreen on NVIDIA EGL, V-Sync off.
+* *Clock and CPUs:* `--step-ms 7` (fixed game clock) and `--cpus 3-5,9-11`.
+* *Shadow modes:* `off`, `medium` (setting 3), `high` (4) and `soft` (5 with 6 px edges).
+* *Machine:* Ryzen 5 3600, GTX 1660 SUPER, NVIDIA 580.196.07.
+* *Other work:* none ran during timed flights.
+
+The series:
+* *Baseline sweep*, 14:29–15:32: `bench_traffic.py sweep OUT --player baseline=…/{bits}/gpolice-native`. That is 640 × 480, 1920 × 1080 and 3840 × 2160 × four shadow modes × three densities: 72 flights an architecture.
+* *Baseline parts, profiles and traces*, 15:32–15:52:
+  - `--parts` flights at 1080p;
+  - stack-sampler flights of the x86-64 player with Medium and High shadows, at Low and High traffic;
+  - `--trace` flights at High shadows for the registry sizes.
+* *Pictures*, 16:08–16:42: 36 untimed flights at 1080p with High traffic, `GP_BLOOM_CAPTURE_FRAME` 1800 or 4000.
+  - Sides: baseline, candidate, and candidate with `GP_CASTER_INDEX=0`.
+  - Modes: both architectures, Medium, High and soft.
+  - After 18:48: one re-flight. The next was stopped at the user's request and set aside unused.
+* *Comparison*, 16:42–18:48:
+  - two players at 1080p, every mode and density, `--repeats 2`: 96 flights an architecture;
+  - 640 × 480 and 3840 × 2160, Medium and High shadows, High traffic, `--repeats 2`;
+  - `--parts` at 1080p, High traffic;
+  - two candidate stack-sampler flights.
+
+**Results.** Fixed-clock figures: compare them only with each other.
+
+* *Cost of High traffic over Low, baseline, 1080p:*
+  - in the city: 0.90–1.98 ms on x86-64 and 1.30–2.61 ms on i686, rising with the shadow tier;
+  - outside the city: 0.02–0.44 ms.
+* *What the cost is made of.* In the city, High traffic draws about 480 more models a frame (1,673 → 2,149 in `city-turn` with shadows off). The time goes to bridge, draw and the original engine.
+* *What the changes target.* The profiles found shadow work that grew with the number of registered vehicles:
+  - linear registry and caster searches;
+  - a 128-pose cache that was refilled every frame;
+  - Medium shadows reading and transforming civilian vehicles they never cast;
+  - a `getenv` for every drawn model.
+* *Pictures.* 30 of 36 pairs shared a mission start count. All 30 were byte-identical in `world-before`, `emission` (8-bit and float) and `world-after`, with identical work columns. No pair differed. The six not compared are in three 1,800-frame groups where one side started a frame later. The one re-flight started late again.
+* *1080p, candidate against baseline* (two passes each):
+  - faster in 94 of 96 configurations, with the passes apart in 86;
+  - the two slower were within their own spread (+0.039 and +0.001 ms);
+  - with High traffic, frames were up to 0.20 ms shorter (0.04–0.20 ms with shadows on). Examples:
+    - x86-64 Medium `city-turn` 144.9 → 147.4 FPS and `sky` 539.5 → 571.3;
+    - i686 Medium `ground` 502.1 → 537.5.
+  - The Medium tier's extra cost from High traffic outside the city halved: x86-64 `sky` +0.18 → +0.10 ms, i686 +0.20 → +0.10.
+* *Other sizes:* faster in 28 of 32 configurations, by up to 8.5 % (x86-64 640 × 480 Medium `ground`).
+* *4K `ground`, where the graphics card limits the frame:* three configurations are equal within their spread. The fourth, i686 with High shadows, was 2.9 % slower (242.7 → 235.7 FPS, passes apart). The difference is confined to the first quarter of the section, where the baseline was faster than every other flight, and the work is identical frame by frame. Unexplained; a `--parts` pair is listed as next work.
+* *Frame parts:* `shadows` is 0.05–0.07 ms shorter with Medium shadows and 0.01–0.04 ms with High and soft. Most of the rest is in `engine`.
+* *Profiles (x86-64, city):* sampled CPU fell 0.22 ms a frame with Medium and 0.10 ms with High, the targeted shadow functions fell to 0.001–0.004 ms, and `getenv` halved.
+* *T43:* not measured; T43 testing is deferred.
+
+**Tests.** Private suite trees built from the working tree, 18:50–19:02 AEST. Each ran with a private HOME and XDG directories, dummy audio, and `ctest -j6 -E '^legacy-render-pixels$'`; the i686 tree used the sysroot `LD_LIBRARY_PATH`.
+* *Both architectures:* 125 of 130.
+* *Failures:* the same two as before, `native-mouse-menu-integration` and `native-mouse-original-hit-testing`.
+* *Not run:* the same three as before.
+* *New tests:* `shadow-indexes` and `shadow-indexes-linear` pass on both.
+* *Earlier result:* 123 of 128 before these two tests were added.
+* *Two first aborts on x86-64:* `menu-fonts-pack` and `hud-phosphor-art` aborted on the first x86-64 run. They read `../assets` relative to the build tree, and the new suite tree had no `assets` link beside it. With the link added, both passed.
+* *Checked earlier:* the unit test's no-memory fallback, and identical output on both architectures.
+
+**Installed.** 19:02–19:03 AEST: `scripts/verify_patches.py` passed (17 files, none updated). Then `tools/build-offline gp1` and `--32` installed x86-64 `4d0c0d17…` and i686 `236e5354…`, identical to the tested candidates. The build was incremental in the trees that produced them; no clean rebuild was made for this entry. The previous players are kept in `.local/traffic-density-20261209/baseline/`.
+
+**Rule.** All four changes are in shared code, with no system-specific path and nothing greyed out ([rule table](TRAFFIC-PERFORMANCE-20261209.md#how-the-optimisation-rule-is-met)):
+* *Pictures:* the changes find the same entries and footprints, the unit tests compare them with the scans, and the pictures are byte-identical against the previous players.
+* *Gain:* measured on both architectures, at three sizes, with every shadow mode and density. It is larger outside the city with Medium shadows. The one exception is a GPU-bound 4K result, recorded above.
+* *Evidence:* [traffic-performance-20261209.json (reference)](HISTORICAL-REFERENCES.md#ref-d8a532ab9c01).
+
+<a id="framerate-rewrites-measured"></a>
+
+## 9 December 2026 · Frame-rate rewrites measured: the city runs 6–13 % faster
+
+**Request.** After the picture checks of the [frame-rate rewrites](#framerate-rewrites-start), the user wrote: "you are now approved for fps checks". [Guide](FRAMERATE-REWRITES.md#measurements)
+
+**Change.** Measurement only; the installed players are unchanged.
+
+* *Benchmark switches.* `scripts/bench_shadows.py` removes the calling shell's `GP_` variables, so a developer switch never reached a flight. `run --env GP_NAME=VALUE` and `matrix --baseline-env`/`--candidate-env` now pass one explicitly; a variable the script sets for the flight cannot be overridden. [Testing guide](TESTING.md#developer-switches-in-benchmark-flights--9-december-2026)
+* A private copy of `bench/t43-mission1.txt` that ends after `ground` (below), because the full route's `forward` section has a 10.5-second loading frame on these players and `bench_shadows.py` rejects a timed section with one.
+
+**Builds and data.** Candidates: the installed players x86-64 `1cdfc3b0…` and i686 `06d8f7a2…` from the [rewrites entry](#framerate-rewrites-start). Baselines: the stage 3 players x86-64 `3f0396ed…` and i686 `a0a174be…`, built with the fixed clock in `.local/bench-determinism-20261209/proto/build` and `build32`. English PC OEM v1.19.2 prepared image `26102bf8…` (OEM `GPOLICE.EXE` `7bfd6236…`). Route `.local/framerate-rewrites-20261209/t43-city.txt` (`73d20133…`): `bench/t43-mission1.txt` (`ac122d48…`) up to `section level`, then `section end` and `quit`.
+
+**Configuration and inputs.**
+
+* `scripts/bench_shadows.py matrix`, `--mode hard` (the shipped INI with five hard-edged shadows; flight INI `8ba92993…`) and `--mode off`, 1920 × 1080, SDL offscreen on NVIDIA EGL with vsync off, `--step-ms 7` (fixed game clock), `--cpus 3-5,9-11`, baseline–candidate–candidate–baseline order. Private HOME, XDG directories and saves for every flight, dummy audio. Ryzen 5 3600, GTX 1660 SUPER, NVIDIA 580.196.07. No other game, build or GPU work ran during the timed flights.
+* Same player, 11:27–11:43 AEST: `matrix OUT --baseline '{bits}/gpolice-native' --candidate '{bits}/gpolice-native' --baseline-env GP_OWNED_READS=0 --baseline-env GP_TEXTURE_MEMO=0 --bits 64 32 --modes hard --repeats 2 --route ROUTE --step-ms 7 --cpus 3-5,9-11`.
+* Old against new, 11:43–11:58 and 12:05–12:20: `--baseline '.local/bench-determinism-20261209/proto/{bits}/gpolice-native' --candidate '{bits}/gpolice-native' --modes hard off --repeats 2`, otherwise the same.
+* Frame parts, 12:20–12:29: as the same-player series with `--repeats 1 --parts` (`GP_FRAME_PARTS=cpu`).
+
+**Results.** These are fixed-clock figures: compare them only with each other, not with real-time flights such as the [gap assessment](#framerate-gap)'s.
+
+* *Same work.* Within each architecture and shadow mode, every flight drew the same draws, triangles, packets, shadow casters and groups in every frame of `load`, `city-turn`, `city-ahead`, `climb`, `sky` and `dive`, rewrites on or off, old player or new. Only the mission-start wait and the length of the last section, `ground`, vary by a few frames. Every flight's frame rate per section is in the [evidence file (reference)](HISTORICAL-REFERENCES.md#ref-2ea21013b164).
+* *Same player, rewrites off against on* (four flights each):
+
+  | Section | x86-64 off | x86-64 on | Change | i686 off | i686 on | Change |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `city-turn` | 123.7 | 133.0 | +7.5 % | 86.9 | 95.6 | +10.0 % |
+  | `city-ahead` | 95.8 | 103.6 | +8.1 % | 67.6 | 74.5 | +10.3 % |
+  | `sky` | 454.9 | 500.0 | +9.9 % | 322.9 | 363.6 | +12.6 % |
+  | `ground` | 518.5 | 567.6 | +9.5 % | 378.1 | 424.4 | +12.3 % |
+
+  In `city-turn` the four flights of each side lie within 2.5 % of each other and the sides do not overlap (x86-64 122–125 against 132–134). City frames are 0.57 ms (`city-turn`) and 0.79 ms (`city-ahead`) shorter on x86-64, 1.05 and 1.38 ms on i686: 0.25 µs and 0.45–0.47 µs a draw. The 95th-percentile frame falls by a similar proportion (6.6–9.7 %).
+* *Old players against new* (four flights each):
+
+  | Section | x86-64 hard, old | new | Change | x86-64 off, old | new | Change | i686 hard, old | new | Change | i686 off, old | new | Change |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `city-turn` | 124.6 | 131.8 | +5.8 % | 153.3 | 162.1 | +5.7 % | 86.6 | 95.5 | +10.2 % | 103.4 | 115.5 | +11.7 % |
+  | `city-ahead` | 97.1 | 103.4 | +6.5 % | 116.8 | 123.7 | +5.9 % | 67.4 | 74.2 | +10.1 % | 78.2 | 88.4 | +13.1 % |
+
+  City frames are 0.35–0.63 ms shorter on x86-64 (0.16–0.21 µs a draw) and 1.01–1.48 ms on i686 (0.46–0.52 µs a draw). The old players run within 1 % of the new ones with the rewrites switched off (x86-64 `city-turn` 124.6 against 123.7, i686 86.6 against 86.9). On x86-64 the new player with the switches off is about 0.06 ms a frame slower than the old player (its switch checks, the dormant oracle hook and the rest of the new code; not separated), so the same-player series slightly overstates the gain there; this series is the gain a player sees. One x86-64 new-player flight was slow (128.4 in `city-turn`, against 132.7–133.3 for the other three).
+* *Against the assessment's prediction.* It predicted about 0.31 µs a face on x86-64 and 0.45 µs on i686; those estimates were made before the in-order draw merging it listed was found to exist already. Measured: 0.16–0.21 µs a draw on x86-64 (0.25 µs in the same-player series) and 0.45–0.52 µs on i686. Its gate, a bridge saving of at least 0.3 ms on x86-64, is met by the whole city frame (0.35–0.79 ms across both series) and by the bridge part alone (0.46–0.48 ms, below).
+* *Frame parts* (`--parts`, two flights a side; the part timers lengthen every frame, so these frame rates are lower than above). The bridge part, which does the engine reads and texture lookups, falls by 0.46 ms in `city-turn` (3.48 → 3.02 ms) and 0.48 ms in `city-ahead` (4.64 → 4.16) on x86-64, and by 0.87 ms (4.87 → 4.00) and 1.12 ms (6.53 → 5.42) on i686. Shadows fall by up to 0.08 ms (their live reads use owner reads too), the engine part by up to 0.17 ms and draw by up to 0.06 ms. One x86-64 rewrites-on flight was slow in `city-ahead` (92.6 against 97.8 FPS).
+* *T43.* Not measured. The laptop's flights run from the USB kit (`sh play.sh bench-gp1`), which still carries older players.
+* *Branch check, later on 9 December 2026.* At the user's request the work was split: `performance-rewrite` holds the batched shadows (`44706a0`), the repeatable benchmarks (`4160ff5`) and this work (`f5222bd`) on top of `main` ([branches (reference)](HISTORICAL-REFERENCES.md#ref-3e9464396ca4)). On that branch, 14:02–14:09 AEST: `scripts/verify_patches.py` passed with `pcrecomp-owner-reads.patch` last. `tools/build-offline gp1` and `--32`, from empty build directories (the earlier ones kept as `gp1-64.before-branch-check` and `gp1-32.before-branch-check`), rebuilt both players bit for bit (`1cdfc3b0…`, `06d8f7a2…`), so every check and flight above applies to the branch unchanged. Both private suite trees, rebuilt from the branch: 123 of 128 on each architecture, the same two failures and three not run as before. `scripts/compare_shadow_batches.py` with the branch build as baseline and candidate, on the NVIDIA GPU (i686 with `--lib-path` for the sysroot and its `pulseaudio` directory): 27 fixture configurations on each architecture, 0 differing comparisons, so batched shadows still match the unbatched path (`GP_SHADOW_BATCH=0`) exactly with the rewrites in place.
+
+**Rule.** The gain applies to every system and renderer, with no reduced path. It was measured on both workstation architectures, with and without vehicle shadows, and is larger on i686, the build that older 32-bit machines run. The pictures are the same: identical frames for one player with the rewrites on and off, and identical work frame for frame in every flight above. The T43 measurement is still to be made.
+
+<a id="framerate-rewrites-start"></a>
+
+## 9 December 2026 · Frame-rate rewrites started: exact Rewrite 1 pieces, the Rewrite 2 oracle and the Rewrite 3 survey
+
+**Request.** After the [frame-rate gap assessment](#framerate-gap) the user asked: "start all proposed rewrites. dont perform framerate testing until i givr permission". [Guide](FRAMERATE-REWRITES.md)
+
+**Change.** Built and installed in both players; no setting added, and players see no difference. *(Later the same day: apart from a higher frame rate, [measured](#framerate-rewrites-measured).)*
+
+* *Rewrite 1, owner reads.* `hle_vm_read_owned` in the runtime's `guest_mem.c` serves every engine read of the original game's memory on the thread that holds the machine. It keeps the last four ranges it validated, tagged with a release generation that every release bumps under the range lock, and copies from them without the lock. `hle_machine_held` (new in `host_lite.c`: the thread is inside lifted code, depth > 0) gates it; the reference is weak so range-table unit tests that do not link the host keep the locked path. Used by `oem_runtime.c` `read_memory`, the material mirror's pre-write check and the vehicle-shadow `read_bytes`. `GP_READ_ORACLE=1` checks every read against `hle_vm_read`; `GP_OWNED_READS=0` turns the owner path off.
+* *Rewrite 1, texture identity memo.* `engine_bridge.c` `indexed_identity` keeps 256 entries of each indexed textured face's GPU texture and slot link, keyed by handle, registration index and device binding and valid for one `gp_engine_resource_generation`. Every mutating entry point of the texture cache, the registration owner and the native session bumps the generation first. Fixtures that link the bridge or the owner without `engine_texture.c` get weak fallbacks: a generation that changes on every call, and a no-op bump. `GP_MATERIAL_ORACLE=1` checks every hit against the full lookup; `GP_TEXTURE_MEMO=0` turns the memo off.
+* *Rewrite 1, colour scan.* `engine_live_material.c` no longer compares every vertex colour before resolving a material; `gp_engine_material_resolve` ignored the result.
+* *Rewrite 1, in-order legacy merging.* No change. `draw_packet` already merges adjacent identical-state packets on every renderer, including OpenGL 1.4–2.1. The assessment carries a dated correction.
+* *Rewrite 2, oracle.* `src/model_oracle.c` and `scripts/integrate_model_oracle.py` (now in `scripts/lift.sh`, before the register-handoff audit). `GP_MODEL_ORACLE=4875b8[:every]` replays one call in `every` of the transform `4875B8` from a saved copy of every guest range and the register file and requires identical writes and registers. `gp_model_oracle_enter` is a `publish` handoff in `evidence/lifted-native-handoffs.json`; the hook sits after `RECOMP_REGS_LOCALS` and returns through `RECOMP_REGS_IN(); RECOMP_RETURN();` so the audit's no-bare-return rule holds. The runtime gained `hle_vm_ranges` for it. During its two runs the oracle clears the lifted loops' yield hook (`recomp_yield_hook`) and puts it back afterwards, so the runtime's hand-over code (`hle_yield`, `hle_block_begin`, `hle_block_end`) is unchanged.
+* *Rewrite 3, survey.* `GP_WORLD_SURVEY=1` reports, every 1,000 game passes, the shapes `4875B8` transforms per game pass and over the run, read only. (The game leaves through `ExitProcess`, which skips `atexit`, so an exit-only report never printed.) `engine_bridge.c` gained `gp_native_engine_game_pass_observer` to count passes.
+* *Tests.* `tests/guest_mem_pinned_reads.c` also compares owner reads, with and without the machine, against the reference scan. `tests/native_shadow_live.c` stubs the owner read beside its existing `hle_vm_read` stub.
+
+**Optimisation rule.** Each piece reads the same bytes and draws the same faces in the same order with the same state, on both architectures and every renderer, with no reduced path; the oracles and the pixel comparison below check it. The gain is general (a lock and table search per read, two hash lookups and a slot resolution per face, a per-vertex loop) but has **not been measured**: the user asked for no frame-rate testing until they permit it. *(Later the same day the user permitted it: [measured](#framerate-rewrites-measured).)* [How each piece meets the rule](FRAMERATE-REWRITES.md#how-the-optimisation-rule-is-met)
+
+**Builds and data.** Installed players x86-64 `1cdfc3b0bbb74261e4419ed999f91edf003b3e42870243b9727ce95be50086ec` and i686 `06d8f7a27fda32337d80f4020e61e3823b87e69a2e0e977f9173babbe099b115`, built from uncommitted work on commit `13f5eea` with `tools/build-offline gp1` and `tools/build-offline gp1 --32`. *(Committed later the same day with this record, unchanged, on the branch `performance-rewrite`; the runtime changes are `patches/pcrecomp-owner-reads.patch`, which `scripts/verify_patches.py` reproduces byte for byte.)* A first installation at 10:21 (`e2797ab2…`, `f3fc5817…`) changed the runtime's hand-over code; it was replaced at about 11:05, after the picture check below. Baselines `3f0396ed…` (x86-64) and `a0a174be…` (i686), commit `13f5eea`. English PC OEM v1.19.2 prepared image `26102bf8…` (OEM `GPOLICE.EXE` `7bfd6236…`). Private comparison builds, all in `.local/framerate-rewrites-20261209/variants`: T `61c2bbd5…` (switches added), Tnh `d7f770f8…` (T without the oracle hook), V1 `bf995770…` (colour scan back), V2 `434d987d…` (old hand-over bodies), R `1cdfc3b0…` (the final source; byte-identical to the installed player), R-pattern `bc9a0960…` and R-zero `9f618717…` (`-ftrivial-auto-var-init` on the runtime and renderer libraries).
+
+**Configuration and inputs.** `scripts/verify_attract.py OUT --demo 1 --seconds 240 --binary PLAYER`: x11 driver (software Mesa on a private Xvfb display), template `config/GPoliceNative.ini` (`74afc4db…`) copied into each run directory, private HOME, XDG directories and saves, silent audio, 640 × 480. `GP_BENCH_STEP_MS=7` (fixed game clock) and `GP_BLOOM_CAPTURE_DIR=…`, `GP_BLOOM_CAPTURE_FRAME=600`. Wrapper `.local/framerate-rewrites-20261209/run.sh NAME PLAYER 600 [oracle]`, with `STEP=7` and optional `CPUS` (pinning, scheduling checks only) and `RUN_SECONDS`; `compare.py A B` compares the four capture files byte by byte. Oracle runs set `GP_READ_ORACLE=1 GP_MATERIAL_ORACLE=1 GP_MODEL_ORACLE=4875b8:97 GP_WORLD_SURVEY=1`. Ryzen 5 3600, 9 December 2026, 10:25–11:30 AEST. No frame time was read or reported.
+
+**Results.**
+
+* *Repeatability.* Two runs of the baseline gave byte-identical captures (`world-after` `0530f043…`), and so did two runs of each new build.
+* *Same player, rewrites on against off.* Byte-identical `world-before`, `emission` (8-bit and float) and `world-after` captures for Tnh with defaults against `GP_OWNED_READS=0 GP_TEXTURE_MEMO=0`, and for R with defaults against the same switches (`world-after` `72bc1956…` in all four).
+* *Oracles.* On R: the read and material oracles compared every engine read and every memo hit through the capture and beyond without a difference; the model oracle compared 4,000 calls of `4875B8` (one in 97 of 388,000) with 0 mismatches, 353.8 bytes in 65.4 runs written per call. The capture with every oracle on was byte-identical to the plain run. The same held on the first installation (2,000 calls compared, 0 mismatches).
+* *Across builds.* Every new build drew frame 600 like the baseline except one purple engine-glow sprite at the left edge, drawn in a different animation phase: 1,251 pixels (3,483 bytes of `world-after`) in (0,148)–(40,194), largest step 133. The cause is not the rewrites. Tnh with the switches off, R with the switches off, R-pattern and R-zero all drew the moved sprite; V2 with the switches off drew the baseline's. V2 and R differ only in code that does not run in these checks. Per-function machine code of the baseline and Tnh is identical for every lifted routine; every function that differs is in a file this change edited. Pinned to one CPU (`CPUS=4` and `8`, `RUN_SECONDS=600`), the scene shifted against the unpinned runs for both players (275,540 bytes differ), but the two players again differed only in that sprite (1,771 bytes). So thread timing is not the cause, and neither are uninitialised locals in the runtime or renderer. The source of the dependence is not identified ([guide](FRAMERATE-REWRITES.md#the-picture-check)). Until it is, pictures of one change are compared with the same player and its off switch.
+* *Hand-over code.* The first installation added two thread-local accesses to `hle_yield`, `hle_block_begin` and `hle_block_end` for the oracle. They are gone: `hle_machine_held` is `depth > 0` (the runtime already forbids touching guest-shared state between block begin and end), and the oracle clears the yield hook instead of a yield hold. Per-function comparison confirms `hle_yield`, `hle_block_begin`, `hle_block_end`, `shim_entry`, `yield_hook`, `mach_enter` and `mach_leave` are the baseline's machine code.
+* *Survey.* Attract demos on R, 6,000 game passes: 488,626 transforms of `4875B8` (81.4 a pass, at most 257), 20.9 distinct shapes a pass (at most 62), 205 distinct shapes in the run, 204 of them in more than one pass, 12 whose record or data pointer changed while in use; formats 0/1/2/3 = 0/2,147/486,479/0 calls.
+* *Unit tests.* Private suite trees `.local/framerate-rewrites-20261209/build` and `build32` (the i686 one with `tools/cc32` and `cmake/linux-i686.cmake`), every target rebuilt from the final source, `ctest -j6 -E '^legacy-render-pixels$'` with private HOME and XDG directories and dummy audio: 123 of 128 passed on each architecture, including `guest-mem-pinned-reads` (owner reads against the reference table scan, with and without the machine), `flat-memory-bounds` and `lifted-native-register-handoffs`. Not run: `optional-resource-overrides`, `verified-oem-callback-integration` and `native-graphics-capabilities-original` (they need private data or the project `.venv`). Failed as before this work: `native-mouse-menu-integration` and `native-mouse-original-hit-testing` (75 lifted copies against 73). An earlier run on the first installation had the same results, plus one `input-events` abort on i686 under `-j6` that did not recur alone (3 of 3), with `--repeat until-fail:20` (20 of 20) or under parallel load (20 of 20).
+* *i686.* `verify_attract.py` reads the game's memory through an observer that supports only the 64-bit host, so the i686 player was checked in flights instead: a private copy of the T43 route ending after `ground` (`.local/framerate-rewrites-20261209/t43-city.txt`, `73d20133…`), `bench_shadows.py run --bits 32 --mode hard --step-ms 7`, 1920 × 1080 on the NVIDIA GPU, `GP_BLOOM_CAPTURE_FRAME=1800` passed with `--env`. The mission start took 1,644 or 1,645 game frames before `city-turn`, so each capture fell on one of two route frames, and every capture of the same route frame was byte-identical. Route frame 1,644 (`world-after` `93579b8c…`): x86-64 with the rewrites on, i686 with them on (one flight) and i686 with them off (three flights). Route frame 1,645 (`8cab9bd8…`): x86-64 with them off, i686 with them on (two flights) and the i686 oracle flight. The two route frames differ in 18,954 pixels of moving traffic and effects. The oracle flight (`GP_READ_ORACLE=1 GP_MATERIAL_ORACLE=1 GP_MODEL_ORACLE=4875b8 GP_WORLD_SURVEY=1`, on a copy of the route with wall-clock wait limits 20 times longer that ends after `city-ahead`, `t43-city-oracle.txt`) finished without a difference: the model oracle compared 8,000 of 776,000 calls with 0 mismatches (408.4 bytes in 68.3 runs written a compared call), neither other oracle stopped the game, and its draws, triangles, packets and shadow casters matched the plain flights frame for frame. Its survey over 8,000 game passes in the city: 795,090 transforms (99.4 a pass, at most 865), 23.3 distinct shapes a pass (at most 74), 101 shapes in the run, 99 of them in more than one pass, none whose record or data pointer changed; every call was format 2. A first oracle flight on the unmodified route copy was stopped by the mission start's 60-second wall-clock wait.
+
+**Rule.** The pixel comparison the rule asks for is the same-player one, and it is exact. The cross-build sprite difference is larger than one 8-bit step and is explained above as a pre-existing dependence of the demo's state on the build, present with the rewrites switched off. Frame rates have not been measured: the user has not yet permitted it. *(Measured later the same day: [frame rates](#framerate-rewrites-measured).)*
+
+<a id="framerate-gap"></a>
+
+## 9 December 2026 · Research tools updated; the frame-rate gap with Weapons of Justice assessed
+
+**Request.** The user asked: "update ghidra and rea, then deep dive into the code and assess what would need to be rewritten to bring the framerate of gpolice more in line with the framerate of weapons of justice". [Report](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Evidence (reference)](HISTORICAL-REFERENCES.md#ref-2e7dfc411aef)
+
+**Change.** Research tools and documentation only. Neither game's source, build or installed player changed.
+
+* `tools/research-env.sh` now selects REA 7.0.0 by default, with Ghidra 12.2, Temurin JDK 25.0.5.1+2 and Node 24.22.3. `rea-6.10.1` selects the previous set and `historical` the nexus-env set. REA 7.0.0 is installed in `.local/research/tools/rea-7.0.0` (`package.json` pins `rea-agents` 7.0.0; `package-lock.json` SHA-256 `a4511854…`). Ghidra 12.2 was already installed and is still the newest release.
+* Checked: `rea --version` and `rea doctor` in all three sets. `rea decompile GPOLICE.EXE 0x4875b8 --detail complete` returned `ev_fafa5812…`. `rea inspect-native-instruction GPOLICE.EXE 0x4a1cb4` returned `not-in-listing` (`ev_e35ebd40…`), because Ghidra never reaches that routine. Its callers were taken from the lifted listing instead; the [report](FRAMERATE-GAP-ASSESSMENT-20261209.md#research-tools-updated) records this adaptation.
+
+**Builds and data.** GP1 x86-64 `3f0396eda06330ec14900419aeeea792efcd67195b317a37aa636702ebc9aeec` and i686 `a0a174be2f43005bd62a2ac48abdf17fe790c4e28bfb672c16c98eceefcb3aab` (commit `13f5eea`, as installed). WOJ x86-64 `4570fbc2c92c8de2262f99c504b9ed1c10b35442bd5e891899db9a9a403c22cd` and i686 `abc887c934b22976d5a34b92afa956069aae095c8dc786d84fcea42aa7b6e63c`. English PC OEM v1.19.2 prepared image `26102bf8…` (OEM `GPOLICE.EXE` `7bfd6236…`); PAL SCES-01625 for WOJ.
+
+**Configuration and inputs.**
+
+* GP1: route `bench/t43-mission1.txt` (`ac122d48…`), `bench_shadows.py run --mode hard` (shipped INI with five shadows and hard edges), 1920 × 1080, `--cpus 3-5,9-11`.
+* WOJ: shipped `config/GPoliceWOJ.ini` (`ea0e0883…`) copied into a private directory and passed with `--config`. Back on Patrol with `verification/t43/bench-patrol.pad` (`e3eb1cb2…`), 1920 × 1080, vsync off, uncapped, frame queue 1 and driver, pinned to the same cores.
+* Private HOME, XDG directories and saves for every run, SDL offscreen with NVIDIA EGL, silent audio. Ryzen 5 3600, GTX 1660 SUPER, NVIDIA 580.196.07. 9 December 2026, 09:00–09:15 AEST.
+* Commands are in the report's [reproduction section](FRAMERATE-GAP-ASSESSMENT-20261209.md#reproduction-and-limits).
+
+**Results.**
+
+* **Measured gap, observed.** The gap is confined to the city.
+
+  | City section | GP1 x86-64 | WOJ x86-64, FrameQueue 1 | WOJ x86-64, FrameQueue driver | GP1 i686 | WOJ i686 |
+  | --- | --- | --- | --- | --- | --- |
+  | `city-turn` | 142.4 FPS | 434.0 | 710.1 | 97.5 | 342.3 |
+  | `city-ahead` | 90.2 FPS | 450.6 | 735.6 | 62.4 | 380.2 |
+
+  In `sky` and `ground` the games are within 1.0–1.4 times of each other at shipped settings. GP1 is faster in `forward`. A repeat pair agreed within 4 %.
+* **Cost per face, measured.**
+  * GP1 costs 0.55 ms + 1.85 µs per face on x86-64, and 0.75 ms + 2.69 µs per face on i686.
+  * WOJ's drawing costs 1.13–1.35 ms + 0.008–0.013 µs per city triangle, plus about 1 µs per city draw.
+  * On the T43 (field runs of 6 December), GP1 costs about 19.5 µs per face (untimed city turn 25.74 FPS). WOJ holds 49–60 FPS there, drawing in 8.2–8.4 ms.
+* **City-frame profile.** The stage 3 x86-64 city frames, reanalysed with the load frame and the frames that drew no city excluded, take 6.86 ms. The bridge takes 2.70 ms, the recompiled world geometry 1.41 ms and vehicle shadows 1.81 ms. Texture upload takes 0.02–0.03 ms and the simulation 0.05 ms.
+* **Texture trace, observed.** In the city, the port uploads 63 and 83 new textures over 1,641 and 724 frames. No handle is uploaded twice.
+* **Assessment.** All figures are derived; see the [report](FRAMERATE-GAP-ASSESSMENT-20261209.md#what-would-have-to-be-rewritten).
+  * Rewrite 1, exact bridge fast paths and in-order legacy merging: about 1.1 ms of a 6.86 ms city frame. 16–25 days.
+  * Rewrite 2, an exact native world pipeline: about 3.0 ms, roughly halving the city frame. 55–85 days.
+  * Rewrite 3, GPU-resident world geometry, is the only path in line with WOJ. It is not exact, so it needs the user's decision under the optimisation rule.
+  * Recommendation: Rewrite 1 first, measured on the T43, then the user's decision.
+
+**Corrections to earlier entries.** The [stage 4 entry](#native-model-assessment) and its report used sampled flights whose `city-turn` contained the 3.6 s mission-load frame.
+
+* Its "0.73 ms of texture upload" is 0.02 ms in city frames.
+* Its complete-path saving becomes 2.05 ms (1.42–2.64) of 6.86 ms on x86-64 and 1.99 ms (1.34–2.60) of 7.86 ms on i686.
+
+Both passages are labelled with this date, not rewritten.
+
+**Optimisation rule.** Nothing was implemented. The report states how each proposed rewrite would meet the rule, or why it would not.
+
+**Limits.**
+
+* One flight per architecture and game, plus one x86-64 repeat pair.
+* WOJ i686 was flown only with the shipped frame queue.
+* The i686 profile has program-counter samples only.
+* T43 savings are derived from the 6 December field runs.
+* Effort figures are estimates.
+* An untested WOJ lead: 1–10 % of WOJ frames report the whole city (413,020 triangles) ([WOJ record (reference)](HISTORICAL-REFERENCES.md#ref-eee8ea0b4521)).
+
+<a id="bench-determinism"></a>
+
+## 9 December 2026 · Repeatable benchmark flights and the stage 3 frame-rate correction
+
+**Request.** After the [stage 3 report](#shadow-batching), the user pointed out that frame rates varied a great deal between flights of the same player, and asked how to find the cause and reduce it. Of the options offered, they asked for the route and summary script to be fixed and for option 2, a deterministic fixed time step, to be investigated, without rerunning the benchmark yet. They also asked whether the original game's `GetTickCount` counter does anything better than the port's FPS counter. [Report](BENCH-DETERMINISM-20261209.md)
+
+**Change.** Benchmark tools only. Nothing changes unless their variables or route commands are used.
+
+* `src/bench_input.c` adds the route commands `until-no-world DRAWS [TIMEOUT_MS]` and `until-world DRAWS [HOLD_MS [TIMEOUT_MS]]`, which read the renderer's draw counters. It also adds the experimental `GP_BENCH_STEP_MS`:
+  * a `GPBench.timeGetTime` shim returns a virtual time that advances by the step at every presented frame;
+  * route steps after the first `until-game` run frame by frame in the presentation hook;
+  * the virtual time advances 1 ms after 4,096 reads without a frame;
+  * `gp_bench_import` exposes the shim.
+* `src/snapshot.c` asks `gp_bench_import` first when binding each import. Without `GP_BENCH_STEP_MS` it returns 0 and every import binds as before.
+* `bench/shadow-mission1.txt` and `bench/t43-mission1.txt` replace the 9-second `sleep` with an `intro` section (`until-no-world 100 60000`) and a `load` section (`until-world 100 1000 120000`). The shadow route's header no longer claims that traffic repeats.
+* `scripts/bench_shadows.py` records frames without the city and the longest frame in each section, and fails flights that time the load. It adds `--step-ms`, `--cpus` (runs the game under `taskset -c`), `summary --after-load` and per-flight FPS columns.
+
+**Builds.** Base `a56159b` plus this working-tree change. Built from the shared root with `BUILD_JOBS=10 tools/build-offline gp1` and `tools/build-offline gp1 --32` (SDK `c3353a5b…`) and installed. The object files of the changed sources are newer than the final edits, and the private copies used for the flights have the same hashes.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `build/gpolice-native` (installed) | `3f0396eda06330ec14900419aeeea792efcd67195b317a37aa636702ebc9aeec` |
+| `build32/gpolice-native` (installed) | `a0a174be2f43005bd62a2ac48abdf17fe790c4e28bfb672c16c98eceefcb3aab` |
+| Earlier x86-64 prototype without frame-exact input, used only for the `hover.txt` pairs (private) | `4a99baad6154b91cef84cd77bbf115b80e60419903dbe17e0550b4de3946110b` |
+| `bench/shadow-mission1.txt`, final | `cc7f777e9b3836b350527e58aee1ce8f9016d0f5884e6d27df70539d3d074c8a` |
+| `bench/shadow-mission1.txt`, as flown (differs only in the header comment) | `01114924882aea3924ccbc15a642a723ad32e30970840604fb2949d1d93657c9` |
+| `bench/t43-mission1.txt` | `ac122d48e933fdb68709904ebd95c66f10485206d9628b8b07392b53d63249c1` |
+
+**Disc and configuration.** PC OEM v1.19.2 snapshot `local/original-v2.gpn` (`26102bf8…`) with `local/data-view-v2`. Each flight copied the template `config/GPoliceNative.ini` (`74afc4db…`) with the stage 3 overrides: 1920 × 1080 fixed windowed, VSync off, `[Shadows] DrawDistancePercent=100`, `OpacityPercent=70` and `AttractLog=false`. Shadows were soft (`Setting=5`, `SoftnessPixels=6`), except for the T43 route check, which had them off. Each flight had a private HOME, XDG directories and saves, `SDL_AUDIODRIVER=dummy`, and the offscreen SDL driver on NVIDIA EGL. The player's `build/GPoliceNative.ini` was neither read nor changed.
+
+**Input sequences.**
+
+* `hover.txt` (private): films skipped, Return until Mission 1 starts, the two new waits, then 20 s with no input (`hover`), quit.
+* `shadow-mission1.txt`: as in stage 3, with the two waits in place of the 9 s sleep.
+* `t43-mission1.txt`: as in USB v7.1, with the two waits.
+
+**Commands.** From `gp1`, on 9 December. Re-analysis (no game run):
+
+```sh
+python3 scripts/bench_shadows.py summary .local/shadow-batch-20261208/matrix --after-load
+python3 scripts/bench_shadows.py summary .local/shadow-batch-20261208/parts --after-load
+```
+
+Flights, 08:18–08:38, with `D=.local/bench-determinism-20261209`. `PLAYER` is `$D/proto/build/gpolice-native` for x86-64 and `$D/proto/build32/gpolice-native` with `--bits 32` for i686.
+
+```sh
+python3 scripts/bench_shadows.py run $D/fixed-1 --binary $D/proto/build/gpolice-native --bits 64 --mode soft --route $D/hover.txt --step-ms 7 --label fixed    # also fixed-2 (build 4a99baad…)
+python3 scripts/bench_shadows.py run $D/real-1 --binary … --bits 64 --mode soft --route $D/hover.txt --label real                # also real-2
+python3 scripts/bench_shadows.py run $D/route-fixed-1 --binary PLAYER --bits 64 --mode soft --step-ms 7 --label fixed          # also -2; route32-fixed-1/-2
+python3 scripts/bench_shadows.py run $D/route-pinned-1 --binary PLAYER --bits 64 --mode soft --step-ms 7 --cpus 3-5,9-11 --label pinned  # also -2; route32-pinned-1/-2
+python3 scripts/bench_shadows.py run $D/t43-route-smoke --binary PLAYER --bits 64 --mode off --route bench/t43-mission1.txt --label smoke
+```
+
+Pairs were compared with a one-off script over the per-frame `draws`, `triangles`, `packets`, `shadow_casters` and `shadow_groups` columns. After installation, the installed x86-64 player was started four times with private HOME, XDG and INI and `GP_BENCH_STEP_MS` set to `0`, `101`, `7x` and `abc`. Each run printed the range message and exited with status 2.
+
+**Results.**
+
+* **Mission start (observed).** In all 48 matrix flights `city-turn` began with roughly 900–1,900 frames that drew no city (22–30 draws), then one frame of 3.5–4.9 s while the city loaded. The length of that frame decided most of the spread. In the 6 December T43 field runs, `city-turn` began with 66–70 such frames: run 01 is 25.74 FPS without them, not 29.01.
+* **Corrected stage 3 frame rates (observed, re-analysed).** x86-64 soft `city-turn` 123.5 → 134.1 FPS (+8.6 %), with every stage 3 flight faster than every stage 2 flight. Shadow work in `city-turn` fell by 0.54 ms (x86-64 soft), 0.18 ms (x86-64 hard), 0.63 ms (i686 soft) and 0.23 ms (i686 hard), with 28–30 casters a frame. The other changes, −3.5 % to +8.8 %, are within the spread. [Tables](SHADOW-BATCHING-20261208.md#correction-9-december-2026)
+* **Time sources (static).** `timeGetTime` drives the game clock `0x482540`. The scheduler `0x4684A0` takes one simulation step per drawn frame below 32 ms. A 10 ms timer thread counts down `0x53B8E4`. `GetTickCount` feeds only the original debug FPS counter (`0x509EA4`, read only at `0x44C8DF` under debug flag `0x509638`); two further uses at `0x4D8BEB` and `0x4D8F1A` were not traced. The port's overlay and frame log measure presented frames more finely than that counter.
+* **Fixed clock (observed).** With a 7 ms step, two flights of one player drew identical frame columns: 3,855 frames hovering, 8,340 frames of the shadow route on x86-64, and 8,354 on i686 apart from the first gameplay frame. On the real clock, the hover pair differed from the second gameplay frame.
+* **CPU placement (observed).** Unpinned fixed-clock pairs still differed by 0.4–4.0 % (x86-64) and 3.5–7.8 % (i686) in the city sections. Pinned to CPUs 3–5 and 9–11, they agreed within 0.0–0.8 %.
+* **Checks.** The re-analysis reported no problem flight. The T43 route check passed both waits and every section.
+
+No new before/after series was run, as the user asked.
+
+**Optimisation rule.** Not an optimisation: rendering and simulation are unchanged unless a benchmark variable is set.
+
+**Earlier entry.** The frame-rate bullet of the [8 December stage 3 entry](#shadow-batching) is corrected above. It is labelled there, not rewritten.
+
+<a id="native-model-assessment"></a>
+
+## 9 December 2026 · Native model drawing path assessment (stage 4)
+
+**Request.** The Beta 3 roadmap item from 8 December: use the stage 2 and stage 3 profiles to estimate what a native model drawing path would save on each architecture, trace the original path, design a comparison for a prototype and recommend whether to proceed. Assessment only, run as a scheduled task.
+
+**Result.** [NATIVE-MODEL-PATH-ASSESSMENT-20261209.md](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md). Likely savings for a complete native path: 1.60 ms (1.11–2.07) of 6.29 ms CPU on x86-64 stage 3 city views; 1.27 ms (0.86–1.66) of 5.82 ms on i686 (derived from PC-only samples); 0.41 ms in the light dive and ground views; T43 0.7–4.7 ms of 34 ms (derived bounds). Recommendation: proceed partially, steps 1–3 in 12–18 days, then decide. Findings that correct [structural options, section C (reference)](HISTORICAL-REFERENCES.md#ref-23320c016df9): `4C2414` is a Q14 dot product, not a divide helper; the lifted model code is now 0.76 ms of the city frame and the bridge's checked reads and decoding 1.26 ms; the earlier 2–3.5 ms becomes 1.5–3.0 ms with the same assumptions. The section C text is kept as its dated estimate. *(Corrected 9 December 2026: these flights' `city-turn` included the 3.6 s mission-load frame. With city frames only, the complete path saves 2.05 ms (1.42–2.64) of 6.86 ms on x86-64 and 1.99 ms (1.34–2.60) of 7.86 ms on i686, and texture upload is 0.02 ms, not 0.73 ms. [Frame-rate gap entry](#framerate-gap).)*
+
+**Evidence.** Reanalysis of the stage 3 sampler flights (`gp1/.local/shadow-batch-20261208/profile/`, `profile-t43-soft-64`): stage 2 players `367d90c4…` (x86-64) and `9920402d…` (i686) from `cf9082d`, stage 3 `77970271…` and `15f29932…` (`a56159b`), PC OEM v1.19.2 snapshot `26102bf8…`, route `bench/shadow-mission1.txt` (`eb5966b2…`), 1920 × 1080, soft shadows, NVIDIA 580.196.07. No new flight, game process or game build was run. Commands, from `gp1/.local/native-model-assessment-20261209`: `python3 -B classify.py RUN city-turn,city-ahead --json OUT` (add `--flat` for i686), `python3 -B estimate.py`.
+
+**Calibration.** `sh bench/run.sh` compiled the lifted `4875B8` and `4C2414` with the release lift definitions against plain C (GCC 13.3.0, Ryzen 5 3600; i686 through `tools/cc32` with `-march=pentium-m -DRECOMP_FLAT_MEMORY`). Outputs matched; native transform 2.0–2.6 × faster, dot product 6.8–10.6 ×. Binaries `bench64` `fff650c9…`, `bench32` `c2c7e881…`.
+
+**Limits.** One sampler flight per build and architecture; i686 world-pass shares derived; T43 has no lifted-code profile and an uncertain call count; the fractions removed are assumptions.
+
+<a id="shadow-batching"></a>
+
+## 8 December 2026 · Batched vehicle shadows (stage 3)
+
+**Request.** The user asked for vehicle shadows to be batched, sharing shadow work across vehicles where possible. Hard and feathered edges at different heights, and depth and stencil state, had to match stage 2. Soft, hard and disabled shadows were to be measured on x86-64 and i686, with a logged run before and after the change to show the effect on frame rate. This is [roadmap stage 3 (reference)](HISTORICAL-REFERENCES.md#ref-4b3b0a4bab1c). During the work the user asked whether overlapping shadows should darken twice. Physically they should not, but changing it alters pictures, so on the user's instruction it is recorded as a [possible later step (reference)](HISTORICAL-REFERENCES.md#ref-ed81fb76c426) and in the [root roadmap (reference)](HISTORICAL-REFERENCES.md#ref-a4f64f9b420a). [Report](SHADOW-BATCHING-20261208.md)
+
+**Change.**
+
+* `vehicle_shadows.c` gathers the frame's contributing vehicles, in their original order, and calls the stencil renderer once per frame with one receiver range per vehicle. It flushes early only when the 32,768-triangle transfer buffer or the caster list cannot take the next vehicle.
+* `gp_render_shadow_stencil` takes the caster list. It prepares each caster's values as stage 2 did, uploads all receivers once, sets the shared uniforms and state once, and draws the casters in groups whose scissor rectangles do not overlap. Casters whose rectangles overlap keep their relative order, so every buffer receives the same writes in the same order wherever two casters touch the same pixels. It restores state once and leaves the scissor box at the last submitted caster's rectangle, as stage 2 did.
+* `GP_SHADOW_BATCH=0` puts every caster in its own group, for comparison. The frame log gains `shadow_casters` and `shadow_groups` columns, and `GP_SHADOW_TRACE` reports `batches=N`.
+* New checks and tools: `tests/shadow_batch_compare.c` (ten scenes; RGB, depth/stencil and 57 lines of GL state), `scripts/compare_shadow_batches.py`, the route `bench/shadow-mission1.txt` and casters and groups in `scripts/bench_shadows.py`. `vehicle-shadows-test` checks the single call and the per-caster receiver limit.
+
+No setting, default, shader or OpenGL feature changed. GL 3.0/3.1 and the legacy renderer keep the CPU projector, unchanged.
+
+**Builds.** Base `cf9082d` plus this working-tree change, built from the shared root with `BUILD_JOBS=10 tools/build-offline gp1` and `tools/build-offline gp1 --32` (SDK `c3353a5b…`). The stage 2 comparison builds came from a private copy of `cf9082d` with the comparison fixture added, in `.local/shadow-stage2-20261208/gp1`. The stage 2 renderer sources are identical at the stage 2 commit `b3fd739` and at `cf9082d`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Stage 3 `build/gpolice-native` (installed) | `779702714753627e8d6aa9994465ecd1c24c183150a9c548b3f77dc9979ca9ff` |
+| Stage 3 `build32/gpolice-native` (installed) | `15f2993264b69e4a45e5f8b4a9743e2d9f014f19ca9e01bcf9dab3975efc1e70` |
+| Stage 2 x86-64 player (previously installed) | `367d90c4c7e380f2c1fbef6056ba8fb7a8e80a1b72fab3fbe880c3c2dbc61080` |
+| Stage 2 i686 player (previously installed) | `9920402d4e8328b806a2a6d3390aee66abbb2d3c97dbe3f6f6173c20f348c2f3` |
+| `shadow-batch-compare`, stage 2 / stage 3 x86-64 | `e796950e…` / `bf2df021…` |
+| `shadow-batch-compare`, stage 2 / stage 3 i686 | `ec9578b5…` / `c11a8bff…` |
+| `bench/shadow-mission1.txt` | `eb5966b2acdb31eeb0c22ff1a478559f034c985e0ba7c753d8658531356d5043` |
+
+**Disc and configuration.** PC OEM v1.19.2 snapshot `local/original-v2.gpn` (`26102bf8b21a4cea8b9a8bbe197543568d135b45aa051d421e01116b2903eb64`) with `local/data-view-v2`. Each flight copied the tracked template `config/GPoliceNative.ini` (`74afc4db…`) and set 1920 × 1080 fixed windowed output, VSync off, `[Shadows] DrawDistancePercent=100` and `OpacityPercent=70`, and `AttractLog=false`. Soft was `Setting=5`, `SoftnessPixels=6`; hard `Setting=5`, `SoftnessPixels=0`; off `Setting=0`. Every process had a private HOME, XDG tree and empty saves, SDL offscreen video through NVIDIA EGL (GeForce GTX 1660 SUPER, driver 580.196.07), `__GL_SYNC_TO_VBLANK=0` and SDL dummy audio. The player's `build/GPoliceNative.ini` was not read or changed.
+
+**Input sequence.** `GP_BENCH_INPUT=bench/shadow-mission1.txt`: menu Return presses until Mission 1 starts, then `intro` 9 s, `city-turn` with D held 12 s, `city-ahead` 20 s, `dive` with Down held 3 s, `ground` 12 s, quit.
+
+**Commands.** From `gp1`, at 22:59 on 8 December:
+
+```sh
+python3 scripts/compare_shadow_batches.py .local/shadow-batch-20261208/pixel-x86-64 --baseline STAGE2-64 --candidate STAGE3-64
+python3 scripts/compare_shadow_batches.py .local/shadow-batch-20261208/pixel-i686 --lib-path SYSROOT/i386-linux-gnu --lib-path SYSROOT/i386-linux-gnu/pulseaudio --baseline STAGE2-32 --candidate STAGE3-32
+python3 scripts/compare_shadow_batches.py .local/shadow-batch-20261208/pixel-x86-64-mesa --vendor mesa --quick --baseline STAGE2-64 --candidate STAGE3-64
+```
+
+Then `.local/shadow-batch-20261208/series.sh`, 23:01 on 8 December to 00:14 on 9 December: `bench_shadows.py matrix` with `--repeats 2` for each architecture (soft, hard and off; stage 2, stage 3, stage 3, stage 2, twice: 48 flights), one `bench_shadows.py run … --parts` flight per build, mode and architecture (12), and one soft flight per build and architecture under the private stack sampler (4). CTest ran inside the offline build environment because its commands use the sandbox's `/work` paths.
+
+**Results.**
+
+* **Pixels.** Stage 3 and stage 3 with `GP_SHADOW_BATCH=0` matched stage 2 byte for byte in every file: 27 configurations and 9 benchmark frames on x86-64 NVIDIA and on i686 NVIDIA, and 8 configurations and 6 benchmark frames on Mesa 25.2.8 llvmpipe. The configurations cover GL 3.2 at 0, 2 and 4 samples with radii 0, 1, 6, 12, 17, 48 and 512, and GL 3.1 (CPU projector) at radii 0 and 6.
+* **Fixture timing** (36 casters, one run each): complete time fell 23–84 % on both architectures. [Table](SHADOW-BATCHING-20261208.md#fixture-timing)
+* **Shadow work in game** (`part_shadows_ms`, one parts flight each). Soft: x86-64 city-turn 0.66 → 0.43 ms and city-ahead 1.47 → 1.16 ms; i686 0.53 → 0.39 and 1.43 → 1.22. Hard: x86-64 0.44 → 0.37 and 1.09 → 0.84; i686 0.41 → 0.34 and 1.12 → 1.08. Off and `ground` were unchanged.
+* **Profile** (x86-64 soft, city sections): `gp_render_shadow_stencil` 1.08 → 0.70 ms a frame, NVIDIA driver own time 1.70 → 1.35 ms. The original engine's textured polygons rose 2.43 → 2.61 ms with the traffic. On i686 the driver fell 1.21 → 1.07 ms.
+* **Frame rate** (four flights per build; *corrected 9 December 2026: city-turn included the mission start, see [the correction](#bench-determinism)*). x86-64 soft city-turn +4.0 % and city-ahead +8.8 %; x86-64 hard −3.1 % and −0.2 %; i686 soft +5.8 % and −4.6 %; i686 hard −12.4 % and −3.5 %; off within ±1.2 %. Single flights in the shadowed city sections spread by up to 70 FPS within one build. Traffic depends on the host frame rate, so these changes are within flight-to-flight variation. [Tables and interpretation](SHADOW-BATCHING-20261208.md#in-game-measurements)
+* **Tests.** `vehicle-shadows-test` and `native-shadow-live-test` passed on both architectures. `native-shadow-stencil-test` passed 18 runs on each. CTest passed 121 of 129, with the eight environmental failures recorded for [USB v7 (reference)](HISTORICAL-REFERENCES.md#ref-7c4eff562e21). `native-haze-pixels` fails identically with the stage 2 build in the sandbox, where llvmpipe gives four samples instead of two.
+
+**Superseded runs.** A first version grouped only consecutive casters, and a second left the scissor box at the last caster drawn. Both passed every pixel and depth/stencil comparison; the second differed only in the `scissor_box` state line. Its matrix flights were stopped and are not used. In one of those comparisons a single stage 2 frame (x86-64, 4×, radius 48, `many`) differed in 1,056 bytes. Three further runs of each build all gave the stage 3 image, so this was variation in the baseline run. All are kept under `.local/shadow-batch-20261208/`.
+
+**Optimisation rule.** Pictures: identical, zero 8-bit steps of difference. Every system: one path wherever GPU stencil shadows run, using only OpenGL calls stage 2 already used; the CPU projector, including the T43's, is untouched. General gain: fewer framebuffer binds, state changes and uploads, cheaper on both architectures and both drivers measured.
+
+<a id="attract-playback-report"></a>
+
+## 8 December 2026 · Demo playback findings report
+
+**Request.** The user asked for documentation of the attract demo findings, for use if demo playback is worked on again. [Report](ATTRACT-PLAYBACK-20261208.md)
+
+**Change.** Documentation only. The new dated report [ATTRACT-PLAYBACK-20261208.md](ATTRACT-PLAYBACK-20261208.md) covers how shipped demo playback works, where the frame rate and settings enter, the measurements, the user's failure, prior work in the port's own demo player, four fix options, verification, open experiments and the private evidence. It is linked from [the index](README.md), [ATTRACT-DEMOS.md (reference)](HISTORICAL-REFERENCES.md#ref-20f53402de77), [DEMO-TOOLS.md](DEMO-TOOLS.md), [NATIVE-BASELINE.md](NATIVE-BASELINE.md), [the handoff (reference)](HISTORICAL-REFERENCES.md#ref-711bab18dc01) and [the roadmap (reference)](HISTORICAL-REFERENCES.md#ref-8c49fefb6a4d). No source, setting, build or installed player changed; the players remain `367d90c4…` (x86-64) and `9920402d…` (i686).
+
+**Method.** No game was launched. All work read existing files.
+
+* **Logs.** The software-Mesa log `.local/attract-20261208/log-demo4` came from player `f61545a7…`. The six GPU logs in `nvidia-rotation2` came from `e27429c3…`. The user's ten logs in `local/play-runs/20261208-212433-b9683k1q` came from `367d90c4…`, and the user's failing launch `20261208-201547-icd6m229` left a `run.log` from `c6a82284…`. All used snapshot `local/original-v2.gpn` (`26102bf8…`). The `END`, `random_at_mission_begin` and first-playback-frame lines were read with `grep`, and the settings with `diff` of the `[config] active` lines. The four demo 4 logs were compared in pairs through `parse()` in `scripts/read_attract_log.py`.
+* **Draws during setup.** A scratch C program stepped the generator from zero until it reached the state logged at the first playback frame. It was not kept; the formula is in the report.
+* **Lifted code.** `grep` over `generated/` counted the generator calls and found every instruction that touches the two generator states. A scratch Python script built a direct-call graph from the `RECOMP_CALL` lines and searched it from the per-frame routines to the generators. It was not kept either.
+
+**Results beyond the earlier entry.**
+
+* The mission start resets both generators to zero at `0x458317`–`0x458319`, the only place that sets them.
+* At the first playback frame the gameplay generator stood at 0 in 16 of 17 logs and at 1 in one.
+* Setup drew 283–297 visual values with the reference settings and 499–513 with the user's, the same for each demo and profile.
+* No log drew visual values outside the steps.
+* With the user's settings, 90 % or more of host frames in demos 1–4 drew gameplay values outside the steps, against 14–55 % in the reference. The user's settings also raised the draws inside the steps.
+* The animation tick `0x402038` calls the gameplay generator directly, and the world-walk effect factories at `0x47AD9C` and `0x47AEF2` reach it within two calls.
+* The original playback routine ends a demo at the end of the recording, the 75-second cutoff or an input. The 32,760-byte read limit is the port's own guard in `gp_demo_tools_next`.
+
+The user's failure is still unexplained, and no fix has been started.
+
+<a id="attract-diagnostic-log"></a>
+
+## 8 December 2026 · Attract demo retest and diagnostic log
+
+**Request and report.** The user asked for both games' menu-idle demonstrations to be replayed, with the civilian collision exemption checked, and confirmed failures repaired. During this work the user reported that on their own machine the fourth or fifth GP1 demo ended in **Mission Failed** and showed the failure screen. The earlier demos in the same idle cycle looked normal. The user then asked for a log, switchable in the INI, that records how this happens, so they can reproduce it. [Guide (reference)](HISTORICAL-REFERENCES.md#ref-da981d3e2ca0)
+
+**Builds.** Source baseline `69439bb` plus this working-tree change. Built from the shared root with `BUILD_JOBS=8 tools/build-offline gp1` and `tools/build-offline gp1 --32`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Previous x86-64 player, kept in `.local/attract-20261208/before/` | `c6a82284d57dab305586446171ed8fda0fff3373b5e6d7f77b9ea9c163da6bb0` |
+| Previous i686 player, kept beside it | `431a7ee78e3e99ae19b95ec3741b90c8f851d2f9503050ec2e16efe51cedaeaa` |
+| First logging x86-64 player (used for the software-Mesa demo 4 log) | `f61545a78bd1c2258cfb8b3b409de8a3389e79e3f8c7c2b5037e120902a2efbe` |
+| x86-64 player with replay classification (used for the GPU rotation) | `e27429c3b645d4491d953d9d4302a57de19c4fb674a93bb97509178642b0bf92` |
+| i686 player with replay classification | `a44f6f49e1775b40c95a6c1ab330c8b4e61dd637920b94784d577f31228e6b7f` |
+| Installed x86-64 player, fresh-install default added (see below) | `367d90c4c7e380f2c1fbef6056ba8fb7a8e80a1b72fab3fbe880c3c2dbc61080` |
+| Installed i686 player, fresh-install default added | `9920402d4e8328b806a2a6d3390aee66abbb2d3c97dbe3f6f6173c20f348c2f3` |
+
+**Disc and settings.** Every run used the PC OEM v1.19.2 snapshot `local/original-v2.gpn` (`26102bf8b21a4cea8b9a8bbe197543568d135b45aa051d421e01116b2903eb64`) and `local/data-view-v2`. `--demo N` writes a private copy with the attract index preset. Settings came from the tracked template (`74afc4db…` after this change), copied into each run directory with fixed 640 × 480 windowed output, anti-aliasing and VSync off, CRT off, shadows 0, the requested `CivilianShipCollisions`, and `AttractLog = true` where logged. The logged private INI is `32645186156709b79a88bc3ff08fc965cb828ab5c5f7325600415253a424ac03`. Each run had a private HOME, XDG tree, empty save overlay and private PulseAudio sink. No run read or changed `build/GPoliceNative.ini`.
+
+**Input.** x11 runs: Escape twice, one second apart, two seconds after launch, then no input, then `WM_DELETE_WINDOW`. Offscreen runs: Escape every half second while a startup film is open or the menu is not idle, Enter on the Quit dialog, until 15 seconds of idle root menu with no film; then no input; then SDL_QUIT through the input shim.
+
+**Change.** `[Diagnostics] AttractLog`, default false, in [config_schema.inc](../src/config_schema.inc), both INI templates and [the settings guide](NATIVE-CONFIG.md#attract-diagnostic-log--8-december-2026). [attract_log.c](../src/attract_log.c) writes the log. [ship_collisions.c](../src/ship_collisions.c) gains a mission hook at seam `0x458293` and teardown `0x458c2a`, plus preference and effective-state accessors. [demo_tools.c](../src/demo_tools.c) forwards the playback routine's frame, record and step seams. [main.c](../src/main.c) configures the log and reports each presented frame. [play_native.py](../scripts/play_native.py) points the log at the launch's run directory. The checking tools changed as well. [verify_attract.py](../scripts/verify_attract.py) gained `--driver`, `--cpus` and `--attract-log`, extra state fields and offscreen startup-film handling. New are [compare_attract.py](../scripts/compare_attract.py), which reads the samples, and [read_attract_log.py](../scripts/read_attract_log.py), which reads the logs. With the key off, every log entry point returns at once and play is unchanged.
+
+**Commands.** From `gp1`, with the results under `.local/attract-20261208/`:
+
+| Run | Command | Result |
+| --- | --- | --- |
+| `rotation-true`, `rotation-false` | `python3 scripts/verify_attract.py DIR --seconds 660 --collision true` (or `false`), player `c6a82284…`, x11 | Exit 0, audio cleanup passed. Demos 1–5 and the wrap to demo 1 each reached the cutoff with exit 12 and no failed objective, flew with the original masks and restored the preference in the menu. Minimum health 4801–5001. |
+| On/off comparison | `python3 scripts/compare_attract.py rotation-true rotation-false --json rotation-compare.json` | All routes matched. Largest difference beyond one frame: 658 units (demo 5), 272 (demo 3), 228 (demo 2), 63 (demo 4), 35 (wrap demo 1). |
+| `demo4-true/false`, `demo5-true/false` | `--demo 4 --seconds 135` and `--demo 5 --seconds 135`, player `c6a82284…` | All four reached the cutoff and returned to the menu. A fresh demo 4 differs from a demo 4 reached in rotation from 1.1 s, so state carries between demos. |
+| `log-demo4` | `--demo 4 --seconds 110 --collision true --attract-log`, player `f61545a7…`, x11 | Exit 0. Log of 816,826 bytes: 4,096 steps, `END` at t=74,877 with exit 12, `M` lines, `CLOSED returned to the main menu`. |
+| `nvidia-rotation2` | `--driver nvidia --seconds 640 --collision true --attract-log`, player `e27429c3…` | Exit 0, audio cleanup passed, 236,049 presented frames at a mean of 360 a second. Six logs. All flights passed in `compare_attract.py`. |
+| Mesa against GPU | `python3 scripts/compare_attract.py rotation-true nvidia-rotation2` | All routes matched. Largest difference 594 units (demo 5). |
+| Demo 4 logs | `python3 scripts/read_attract_log.py log-demo4/attract-*-demo4.log nvidia-rotation2/attract-*-demo4.log` | Identical recorded input. The gameplay generator differs from step 2, the camera view and visual generator from step 208 (4.02 s), and the player position from step 1,449 (26.97 s, a hover). The gap holds at about 472 units. |
+
+The first GPU attempt, `nvidia-rotation`, is kept as an incomplete run. The menu descriptor already reads idle while a startup film plays, so its offscreen input loop stopped pressing Escape and a 3,271-frame film played out. It was stopped at 2.5 minutes, before any demo, and its orphaned private game process was ended by process group. The film handling described in [the guide (reference)](HISTORICAL-REFERENCES.md#ref-ea297955d1b6) replaced that loop. An earlier smoke test, `nvidia-smoke`, ended with SIGABRT. The input shim's capture had left OpenGL error 0x502, which the 3.2 renderer treats as fatal, so offscreen runs no longer capture frames.
+
+**Tests.** A private test build configured with `cmake -S . -B .local/attract-20261208/test-build -DCMAKE_BUILD_TYPE=Release` passed `native-configuration`, `native-demo-tools` and `civilian-ship-collisions`. Of the twelve `integration|ship-collision` tests, ten passed. `native-mouse-menu-integration` expects 73 lifted copies and finds 75; neither the lifted code nor that test changed in this work. `verified-oem-callback-integration` did not run because this checkout has no `.venv`. A `gcc -fsyntax-only -Wall -Wextra` check of `attract_log.c` was clean. The i686 player was built but not run in these checks.
+
+**Findings.** The exemption is effective. Original playback depends on the host frame rate, because host-frame work draws from the gameplay random generator that the steps use. The user's **Mission Failed** was not reproduced. [Details and limits (reference)](HISTORICAL-REFERENCES.md#ref-62f8edac7b20)
+
+**Fresh-install default, later on 8 December.** The user asked for the key to be present, set to false, in every fresh install's INI. The launcher (`play_native.py`), the Debian package's `setup.py` and the T43 USB `launch` script copy the templates, which already carry it. The game's own first-run writer did not. When launched directly with no INI, `gp_graphics_first_run` in [graphics_settings.c](../src/graphics_settings.c) wrote a minimal Medium-preset file without a `[Diagnostics]` section. It now also writes `[Diagnostics]`, the templates' one-line comment and `AttractLog = false`. [The settings test](../tests/graphics_settings.c) now asserts that the line is in the written file and that the parsed value is false. Existing INIs are not migrated.
+
+**The user's sessions, later on 8 December.** The user's launch `local/play-runs/20261208-201547-icd6m229` (player `c6a82284…`, no log) shows demo 4, mission 50, ending in a failure. CD track 4 began about 55 seconds in, a 1920 × 1080 frontend screen appeared while the mission was loaded, and the return opened a submenu. The user's logged launch `20261208-212433-b9683k1q` (player `367d90c4…`) played ten demos, all of which ended normally. Its active `[config]` lines differ from the earlier launch only by `AttractLog=true`. `scripts/read_attract_log.py` compared the four logged demo 4 runs. The player's route stayed within 472 units with no health lost, while mission objects and events varied between 45 and 52 seconds. [Analysis (reference)](HISTORICAL-REFERENCES.md#ref-ac13e6cc3614)
+
+Rebuilt with `BUILD_JOBS=8 tools/build-offline gp1` and `tools/build-offline gp1 --32`; the hashes are in the table above. In the private test build, `native-graphics-settings`, `native-graphics-menu-input` and `native-configuration` passed. A copy of the new x86-64 player was placed alone in `.local/attract-20261208/firstrun/` with no INI. It was launched with the snapshot, data view and a private save directory as its only arguments, with `GP_NATIVE_CONFIG` unset, private HOME and XDG directories, the SDL offscreen video driver, dummy audio and a ten-second timeout. It wrote `GPoliceNative.ini` beside itself with `AttractLog = false` under `[Diagnostics]`. It then exited 64, as a copy without its assets is expected to ("Cannot open native menu master pack"). `build/gpolice-native --check-config` accepted that file and both templates. No input was given.
+
 ## 6 December 2026 · Public Beta 2 source
 
 The public checkout carries the native source from development checkpoint `b1d86c7`. The first game lives under `gp1/` and includes its own importer, pinned recompilation framework patches and disc-derived table generators. The shared settings renderer loads the locally prepared body and title atlas headers during compilation. [Current build instructions](../BUILDING.md)

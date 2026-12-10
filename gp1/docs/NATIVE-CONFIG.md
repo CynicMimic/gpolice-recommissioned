@@ -1,5 +1,11 @@
 # G-Police: Recommissioned directory settings
 
+**9 December 2026 · benchmark only:** `GP_BENCH_STEP_MS` (unset by default; a whole number of
+milliseconds from 1 to 100) gives the game a fixed clock for repeatable benchmark flights. It has
+no INI key, writes no setting and is experimental; leave it unset for play. The route commands
+`until-no-world` and `until-world` wait for the mission start. [Benchmark settings (reference)](HISTORICAL-REFERENCES.md#ref-7be603d867d6)
+· [Fixed clock](BENCH-DETERMINISM-20261209.md#fixed-clock)
+
 The [Control Setup guide](CONTROL-SETUP.md) describes the active binding sections, existing CFG import, atomic saves and current defaults. The earlier shortcut assignments in this document are historical.
 
 The [controller guide](NATIVE-CONTROLLER.md) describes `[Controller]` profile selection, signed pitch, sensitivity and device mappings. The the Mint host INI uses `Profile=modern`. Its other settings were preserved when changing the pad profile.
@@ -303,7 +309,10 @@ radius per axis, not a texture resolution, and only affects the GPU backend.
 
 `GP_SHADOW_FEATHER=0` forces hard GPU edges; unset or `1` respects the INI width
 (including zero), and other values fail initialization. This is read once per GL
-context, does not affect the CPU reference path, and writes no setting. Both
+context, does not affect the CPU reference path, and writes no setting.
+*(8 December 2026)* `GP_SHADOW_BATCH=0` draws each GPU shadow caster in its own
+group, for comparison with the normal grouping; pictures are identical. Unset or
+`1` is normal; other values fail initialization. [Batched shadows](SHADOW-BATCHING-20261208.md#settings-and-diagnostics) Both
 stencil and mask use the full drawable resolution. Large widths can soften an
 entire small shadow, making its centre lighter while global opacity stays 70% (internal alpha 179).
 See [custom-width implementation and checks](SHADOW-WIDTHS-20261103.md).
@@ -361,6 +370,26 @@ validation and executable recovery. User configuration files are unchanged.
 with ambient civilian vehicles. Set `false` and restart to restore original
 behaviour. The missing-key default is true. See [ship collision behaviour,
 health rules and validation limits](SHIP-COLLISIONS.md).
+
+## Attract diagnostic log — 8 December 2026
+
+`[Diagnostics] AttractLog = false` is the default in the parser fallback, the
+tracked template and the legacy template. Every fresh install writes the key,
+set to `false`, with a one-line comment. The launcher, the Debian package's
+setup and the T43 USB launcher copy the template. A direct launch with no INI
+writes the line itself (`gp_graphics_first_run` in `src/graphics_settings.c`).
+An existing INI is not changed: without the key it is off, and you add the line
+to turn it on. Set `true` and restart to write one
+text log for each menu-idle attract demo, and for any other replay. The parser
+accepts `true`, `false`, `1` or `0` in any letter case. Any other value stops
+the launch with exit status 64 and `[config] … invalid value for [Diagnostics]
+AttractLog` in `run.log`. No menu row controls the key. Settings saved from the
+menus keep its value. When the game is launched from the Applications entry or
+`scripts/play_native.py`, each log goes in that launch's
+`local/play-runs/<time>-…/` directory beside `run.log`. A direct launch writes
+to `attract-logs` beside the INI in use, and `GP_ATTRACT_LOG_DIR` overrides both.
+Each demo writes 1–3 MB at a fast GPU's frame rate, and less at lower rates. Set the key back to `false` once the logs have
+been collected. See [the log's contents and use (reference)](HISTORICAL-REFERENCES.md#ref-da981d3e2ca0).
 
 ## Phosphor HUD
 

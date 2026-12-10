@@ -160,7 +160,7 @@ frontend draw comparison, or gameplay/shadow framebuffers.
 | `render/native_smaa.c`, `frontend_cache.c` | Native gameplay SMAA and bounded exact menu-command reuse; original highlight pulse retained |
 | `loadout_spin.c` | Elapsed-time weapon and briefing model preview rotation without changing simulation timing |
 | `resource_overrides*.c` | Optional closed-catalog same-size bitmap replacements after original resource loading |
-| `render/shadows/` | Independent caster lifetimes, exact pose bounds, receiver ownership/indexing, GPU stencil coverage/occlusion and retained CPU reference; see [SHADOWS.md](SHADOWS.md) |
+| `render/shadows/` | Independent caster lifetimes, exact pose bounds, receiver ownership/indexing, GPU stencil coverage/occlusion and retained CPU reference; see [SHADOWS.md](SHADOWS.md). Since 9 December 2026 the lifetime registry, caster table and pose cache are found through hash indexes ([traffic density frame rates](TRAFFIC-PERFORMANCE-20261209.md#the-changes)) |
 
 The original software renderer remains a selectable reference backend. The direct
 OpenGL backend consumes engine polygons/resources, not Direct3D packets or a
@@ -358,6 +358,9 @@ sheet that caused pink joins, and submits four console closures after the
 original bottom piece. The original instruments and lower access panel retain
 their source renderer and textures. See [cockpit completion](COCKPIT-COMPLETION.md)
 for source identities, ordering, diagnostic opt-out and validation limits.
+*(9 December 2026: every drawn model passes through the hook, so it now tests
+the model's location before reading `GP_COCKPIT_EXTENSION`; see
+[traffic density frame rates](TRAFFIC-PERFORMANCE-20261209.md#4-cockpit-extension-tests-the-model-first).)*
 
 ### Original billboard preservation
 

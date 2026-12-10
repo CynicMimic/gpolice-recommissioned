@@ -1,5 +1,7 @@
 # Traffic density setting and increasing its limits
 
+**9 December 2026 · Frame-rate cost measured and reduced.** High traffic was measured against Low in four flight states, at three resolutions and four shadow settings, on both architectures, and its shadow work was made cheaper without changing the pictures. The population caps and traffic logic below are unchanged. [Traffic density frame rates](TRAFFIC-PERFORMANCE-20261209.md)
+
 ## Rendering High traffic on Mint — 8 November 2026
 
 Each additional vehicle submits textured faces to the same ordered renderer as the city. The earlier Mission 4 experiments found 417–574 extra draw submissions per fixed spawn frame with High traffic compared with Low. AI, collisions, spawning and moving geometry also execute during flight. The measurements do not isolate a CPU time for those systems individually.

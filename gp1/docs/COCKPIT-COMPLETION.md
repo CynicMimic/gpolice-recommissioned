@@ -76,6 +76,10 @@ the option is enabled, which is the default with no environment override.
 `GP_COCKPIT_EXTENSION=0` disables the additions and restores original cockpit
 selection, glass and ordering for a developer comparison. Explicit `1` enables
 it; other explicit values disable it. There is no INI change or new key.
+*(9 December 2026: the hook runs for every drawn model, so it now checks the
+archive locator first and reads the variable only for the two cockpit
+interiors. The result is the same; see
+[traffic density frame rates](TRAFFIC-PERFORMANCE-20261209.md#4-cockpit-extension-tests-the-model-first).)*
 It also requires active gameplay and a matching original centre resource. The
 archive locators `0x2e0d9345` and `0x2e134505`, scale 539 and the original
 157-vertex/245-edge/89-face header identify the two supported variants. An

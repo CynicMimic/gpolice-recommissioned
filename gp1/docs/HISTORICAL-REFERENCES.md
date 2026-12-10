@@ -4,6 +4,71 @@ The technical guides preserve the observations, conclusions and limits of their 
 
 Selected portable [measurement summaries](measurements/) retain historical test results and benchmark fields. For a new build use the [contributor guide](../BUILDING.md). The six private conversation records are described in the [archive policy](conversations/README.md).
 
+<a id="ref-8c49fefb6a4d"></a>
+**`../ROADMAP.md`**
+
+SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
+
+<a id="ref-a4f64f9b420a"></a>
+**`../ROADMAP.md#beta-3-goals`**
+
+SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
+
+<a id="ref-14313e6c9452"></a>
+**`../ROADMAP.md#t43-follow-up-after-beta-2`**
+
+SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
+
+<a id="ref-3e9464396ca4"></a>
+**`../docs/CHECKPOINT.md`**
+
+SHA-256 `8d6636fba3e2794a3e923af16347a37935569ea7bd0648d4bb405abccc44fe86`.
+
+<a id="ref-eee8ea0b4521"></a>
+**`../gp2/docs/DEVELOPMENT.md#framerate-gap-comparison`**
+
+SHA-256 `6a48a496221f10245b55c9c5b2fa378e41d20c15211732fe5bb8544892c6cc41`.
+
+<a id="ref-573dbec0ebcb"></a>
+**`../gp2/docs/DEVELOPMENT.md#video-export-assessment`**
+
+SHA-256 `6a48a496221f10245b55c9c5b2fa378e41d20c15211732fe5bb8544892c6cc41`.
+
+<a id="ref-d76e8724ef0c"></a>
+**`../gp2/docs/EXECUTABLE-SIZE-AND-GP1-REWRITE.md`**
+
+SHA-256 `fcc35ac1968bc09d6ebf8d97d1a41cef205c36bfe20ac2f7a99f6dde8a229e18`.
+
+<a id="ref-b12c57a6e020"></a>
+**`../gp2/docs/EXECUTABLE-SIZE-AND-GP1-REWRITE.md#what-claude-should-do-later`**
+
+SHA-256 `fcc35ac1968bc09d6ebf8d97d1a41cef205c36bfe20ac2f7a99f6dde8a229e18`.
+
+<a id="ref-e4d8b1b5921a"></a>
+**`../gp2/docs/FRAME-RATE.md`**
+
+SHA-256 `5480db1f39786d10d45d0c2dddec4b05eb29c226ebebfed091176c03a9d8eafc`.
+
+<a id="ref-769d97e5d814"></a>
+**`../gp2/docs/THINKPAD-FLIGHT-PERFORMANCE.md#usb-v5-t43`**
+
+SHA-256 `cbed87fdb2333f358c79fe376e66a837f4695e9b6194c151775929734033246a`.
+
+<a id="ref-c52c9c4fb403"></a>
+**`../gp2/docs/THINKPAD-T43.md`**
+
+SHA-256 `4c988119abb652b624d082c1507affd3cac3e7c299950a71eb73cbbcaed007db`.
+
+<a id="ref-8d3c940fd99a"></a>
+**`../gp2/docs/VIDEO-EXPORT-ASSESSMENT-20261209.md`**
+
+SHA-256 `bea23bf37ab9d9830e5f69dbc4fb64812e4cd8a4d55631a4ec4d8164ecde688c`.
+
+<a id="ref-972919effdf1"></a>
+**`../gp2/tools/t43/bench-summary.py`**
+
+SHA-256 `f4e5a236bc629f6d102c2aa227fada27ddffe540868e105842a22825a49c8583`.
+
 <a id="ref-cfe35d6e6911"></a>
 **`../outputs/g-police-cockpit-marked-completion/Shared-cockpit-marked-completion.blend`**
 
@@ -12,6 +77,11 @@ Selected portable [measurement summaries](measurements/) retain historical test 
 
 <a id="ref-daea8bc4d5d1"></a>
 **`../outputs/g-police-cockpit-marked-completion/in-game-FOV100-16x10.png`**
+
+<a id="ref-5358401c7c19"></a>
+**`../tools/cc32`**
+
+SHA-256 `de053f30dbac4b31766154e768aa13bdd9dfd37f808db34df2afe0c1ff8d5543`.
 
 <a id="ref-a04f99aa9d64"></a>
 **`assets/fonts/GPoliceMenuFonts.bin`**
@@ -62,6 +132,146 @@ SHA-256 `669970771b949460dfa428a87d526354f25c6e3b55dbea2015e77b1ddeae8583`.
 **`assets/hud/GPoliceHUD.json`**
 
 SHA-256 `da98e8ca7c785e05ac8a9ffa42432087fd362c4526b4f5d45564cf572711fda2`.
+
+<a id="ref-20f53402de77"></a>
+**`docs/ATTRACT-DEMOS.md`**
+
+SHA-256 `1858db3f0e1cdfb0b800399d205f08176b72490f570da425859c6911d07c59cd`.
+
+<a id="ref-da981d3e2ca0"></a>
+**`docs/ATTRACT-DEMOS.md#diagnostic-log`**
+
+SHA-256 `1858db3f0e1cdfb0b800399d205f08176b72490f570da425859c6911d07c59cd`.
+
+<a id="ref-62f8edac7b20"></a>
+**`docs/ATTRACT-DEMOS.md#first-results--8-december-2026`**
+
+SHA-256 `1858db3f0e1cdfb0b800399d205f08176b72490f570da425859c6911d07c59cd`.
+
+<a id="ref-fd4ab5aaaee6"></a>
+**`docs/ATTRACT-DEMOS.md#follow-up-all-five-complete-demo-5-ends-in-an-authored-hover`**
+
+SHA-256 `1858db3f0e1cdfb0b800399d205f08176b72490f570da425859c6911d07c59cd`.
+
+<a id="ref-ea297955d1b6"></a>
+**`docs/ATTRACT-DEMOS.md#reference-runs`**
+
+SHA-256 `1858db3f0e1cdfb0b800399d205f08176b72490f570da425859c6911d07c59cd`.
+
+<a id="ref-ac13e6cc3614"></a>
+**`docs/ATTRACT-DEMOS.md#the-users-sessions--8-december-2026`**
+
+SHA-256 `1858db3f0e1cdfb0b800399d205f08176b72490f570da425859c6911d07c59cd`.
+
+<a id="ref-554910fce687"></a>
+**`docs/COMBINED-EFFECTS-20261203.md`**
+
+SHA-256 `e8e1eb1be296feffdb8cc5a1d5bfd762918975c0d1d9a3cd81474b6557c88956`.
+
+<a id="ref-460e1586c64a"></a>
+**`docs/DEMO-TOOLS.md#world-effects-and-replay-timing-4-december-2026`**
+
+SHA-256 `9c87713b07b60b3f077c1b3071b671b956dae59b87b07e4223adfc9f0afb20fc`.
+
+<a id="ref-7c4eff562e21"></a>
+**`docs/DEVELOPMENT.md#t43-usb-v7`**
+
+SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
+
+<a id="ref-e386476ca926"></a>
+**`docs/DEVELOPMENT.md#t43-usb-v7-results`**
+
+SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
+
+<a id="ref-7fc54c97a68b"></a>
+**`docs/FRAME-PARTS.md`**
+
+SHA-256 `3fda596abf4ba405bd1604c20d9d041e6ef6e27d3d35561e8d6c7a6ee61a6312`.
+
+<a id="ref-b3f53e5fe8fc"></a>
+**`docs/FRAME-PARTS.md#the-parts`**
+
+SHA-256 `3fda596abf4ba405bd1604c20d9d041e6ef6e27d3d35561e8d6c7a6ee61a6312`.
+
+<a id="ref-711bab18dc01"></a>
+**`docs/HANDOFF.md`**
+
+SHA-256 `03636d0e189b5de5581044090958e4d5bed5dec99463845898be9998ba0b5026`.
+
+<a id="ref-e35345e28bf1"></a>
+**`docs/LIFTED-REGISTERS.md`**
+
+SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
+
+<a id="ref-6058369fd124"></a>
+**`docs/LIFTED-REGISTERS.md#profile-and-compiler-follow-ups`**
+
+SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
+
+<a id="ref-0666e0e633e1"></a>
+**`docs/LIFTED-REGISTERS.md#repaired-release-qualification`**
+
+SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
+
+<a id="ref-ed81fb76c426"></a>
+**`docs/ROADMAP.md#possible-later-step--single-darkness-where-vehicle-shadows-overlap`**
+
+SHA-256 `0f10c334d9f3283d7fb966de1ace0073bdb1664c6077ea1cfbf90ca19df4a93a`.
+
+<a id="ref-4b3b0a4bab1c"></a>
+**`docs/ROADMAP.md#stage-3--batch-vehicle-shadows`**
+
+SHA-256 `0f10c334d9f3283d7fb966de1ace0073bdb1664c6077ea1cfbf90ca19df4a93a`.
+
+<a id="ref-9d1e1979e951"></a>
+**`docs/ROADMAP.md#stage-4--assess-a-native-model-drawing-path`**
+
+SHA-256 `0f10c334d9f3283d7fb966de1ace0073bdb1664c6077ea1cfbf90ca19df4a93a`.
+
+<a id="ref-47c6b2d707ec"></a>
+**`docs/STRUCTURAL-OPTIONS-20261204.md`**
+
+SHA-256 `5afb91d64c550c074b3609f306d1b3d941ae95a122cb6b286a16faf28241fc7e`.
+
+<a id="ref-a65e2ddb1a7f"></a>
+**`docs/STRUCTURAL-OPTIONS-20261204.md#a1-and-a2-memory-base`**
+
+SHA-256 `5afb91d64c550c074b3609f306d1b3d941ae95a122cb6b286a16faf28241fc7e`.
+
+<a id="ref-23320c016df9"></a>
+**`docs/STRUCTURAL-OPTIONS-20261204.md#c-native-port-of-the-model-draw-path`**
+
+SHA-256 `5afb91d64c550c074b3609f306d1b3d941ae95a122cb6b286a16faf28241fc7e`.
+
+<a id="ref-f46056586bb9"></a>
+**`docs/STRUCTURAL-OPTIONS-20261204.md#d-gpu-resident-geometry`**
+
+SHA-256 `5afb91d64c550c074b3609f306d1b3d941ae95a122cb6b286a16faf28241fc7e`.
+
+<a id="ref-2374edb191bc"></a>
+**`docs/STRUCTURAL-OPTIONS-20261204.md#where-the-frame-goes`**
+
+SHA-256 `5afb91d64c550c074b3609f306d1b3d941ae95a122cb6b286a16faf28241fc7e`.
+
+<a id="ref-f7ac1a803736"></a>
+**`docs/T43-BENCHMARK.md`**
+
+SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
+
+<a id="ref-9d9646df8738"></a>
+**`docs/T43-BENCHMARK.md#frame-log`**
+
+SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
+
+<a id="ref-632ea80c0efc"></a>
+**`docs/T43-BENCHMARK.md#route-script`**
+
+SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
+
+<a id="ref-7be603d867d6"></a>
+**`docs/T43-BENCHMARK.md#settings`**
+
+SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
 
 <a id="ref-e99ca9805c6b"></a>
 **`evidence/animated-textures-20261107.json`**
@@ -372,6 +582,16 @@ SHA-256 `f910ff3205a99ae2d7a1e05872a4e248bcb1a82ad4c74b746f08eb13d329d5a4`.
 **`evidence/final-host-tests.txt`**
 
 SHA-256 `98e57c2e06640366548a610008186c5b33658f089790b08758b31bcbb6165825`.
+
+<a id="ref-2e7dfc411aef"></a>
+**`evidence/framerate-gap-20261209.json`**
+
+SHA-256 `8bf646570c1d0b00797cf88e34277f9666a9fa0f0b639d153722a0cd7d6e6218`.
+
+<a id="ref-2ea21013b164"></a>
+**`evidence/framerate-rewrites-20261209.json`**
+
+SHA-256 `4c76a3fcf65f6b49495c963cc282bb8e178a9e64a087eb038881deaa167deef6`.
 
 <a id="ref-e99b38ecb7bb"></a>
 **`evidence/graphics-aa-af-off.json`**
@@ -1237,6 +1457,11 @@ SHA-256 `f79c7a601afab012f6ac0ff0d86659e4b752eceba2066cd2ff8f250d9bb83dcc`.
 **`evidence/traffic-distribution-20261106.json`**
 
 SHA-256 `9eb8b659e0b2b126c300b6aa0595463c87ed9b6238d1b5a21f6474c5f24d8f5d`.
+
+<a id="ref-d8a532ab9c01"></a>
+**`evidence/traffic-performance-20261209.json`**
+
+SHA-256 `f17d97d7adadc3598ef4ac8470269854dd544f16a844c82c1882918bb6b2e6d0`.
 
 <a id="ref-e0113a635dd3"></a>
 **`evidence/traffic-setmood-20261106.json`**

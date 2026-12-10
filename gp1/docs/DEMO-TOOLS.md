@@ -60,6 +60,10 @@ removed because recording no longer restarts. The new code replaces the old
 `demo.rec` file assumptions and extends input capture for native mouse/strafe.
 Raw OEM `demo.rec` files are not imported. Shipped attract demos retain their
 original menu-idle path, time cutoff and separate bounded-resource reader.
+On 8 December 2026 that original path was found to depend on the host frame
+rate and on the display settings, because it journals none of the render-side
+inputs listed below. [Findings and options](ATTRACT-PLAYBACK-20261208.md#prior-work-the-ports-own-demo-player).
+
 
 ## How an in-flight start is reconstructed
 

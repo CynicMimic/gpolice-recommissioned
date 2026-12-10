@@ -1,5 +1,25 @@
 # G-Police: Recommissioned documentation index
 
+**10 December 2026, later.** [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md): within each group of vehicles the stencil renderer runs one phase at a time, and receiver capture unprojects two vertices at a time. Pictures are byte-identical, and city frames with shadows run 2–5 % faster. An OpenGL 4 submission was built and measured, was slower, and was rejected. The [shadow CPU profile](DEVELOPMENT.md#shadow-cpu-split) and the [resolution measurement](DEVELOPMENT.md#shadow-resolution-cost) that led to it are in the development record.
+
+**10 December 2026.** [native face processing](FRAMERATE-REWRITES.md#rewrite-2--native-face-processing-measured-not-kept) (Rewrite 2, step 4): the face routine `489434` was written as native code, with textured faces going straight to the native bridge. It was exact on random input and 1.3–1.6 times faster per textured face. In the city, though, it would save only about 0.15–0.23 ms of an 8.24 ms frame, because the bridge's own decoding stays. That is under the step's bar, so it was not kept and not flown. No game code or setting changed.
+
+**9 December 2026, late evening.** [Inline owner copy on i686](FRAMERATE-REWRITES.md#rewrite-1--inline-owner-copy-on-i686): 32-bit builds now copy the original game's memory inline for small reads instead of calling the C library. The bytes are identical, and the i686 player was 4.6–6.4 % faster in every section on the workstation. The 64-bit build is unchanged. [Rewrite 2 is closed](FRAMERATE-REWRITES.md#rewrite-2--closed): it leaves the exact native model transform and the oracle, and its step 4 (a native `489434`) continues as separate work. The evening entry below is corrected: in play, the copy's effect on x86-64 is unresolved.
+
+**9 December 2026, evening.** [Why the inline owner copy helped i686 and hurt x86-64](FRAMERATE-REWRITES.md#why-i686-gained-and-x86-64-lost): the copy is faster on both, by 2.4–6.8 ns a read on i686 and 0.7 ns on x86-64. The x86-64 loss came from where unrelated runtime code landed. With that code moved a whole page instead, the same copy was 1.3–2.3 % faster on x86-64. Comparisons between different x86-64 binaries can move by a few per cent from placement alone. No game code changed. *(Corrected later on 9 December 2026: the x86-64 loss was not shown to be placement alone; in play the copy's x86-64 effect is unresolved.)*
+
+**9 December 2026, later still.** [Native corner projection measured and not kept](FRAMERATE-REWRITES.md#rewrite-2--native-corner-projection-measured-not-kept) (Rewrite 2): the projection loop of the face routine was written natively and was exact, but slower than the translated original, so it was taken out. A new [city profile](FRAMERATE-REWRITES.md#city-profile-after-the-transform) shows where a frame's time goes now, and an [inline copy for guest-memory reads](FRAMERATE-REWRITES.md#inline-owner-copy) was measured: 5 % faster on i686 and up to 2.2 % slower in the x86-64 city, so not kept. No game code or setting changed.
+
+**9 December 2026, later.** [Native model transform](FRAMERATE-REWRITES.md#rewrite-2--native-model-transform) (Rewrite 2): the routine that turns each model's vertices into camera space now runs as native code, 1.5–2.5 times faster than the lifted routine, and leaves exactly the same guest state. The oracle and a random-input harness found no difference. The guide also [explains the attract sprite](FRAMERATE-REWRITES.md#the-picture-check) whose phase seemed to depend on the build: it depends on the run, through the order of a clock reset and a loading-screen frame. No setting was added; `GP_NATIVE_TRANSFORM=0` turns the native routine off for comparisons.
+
+**9 December 2026.** [Frame-rate rewrites started](FRAMERATE-REWRITES.md): the first exact pieces of Rewrite 1 (lock-free reads of the original game's memory on the engine thread, a memo of each face's texture identity, an unused per-vertex scan removed), the Rewrite 2 oracle that replays the model transform `4875B8` and compares every byte it writes, and an opt-in Rewrite 3 survey of the geometry a GPU-resident world would hold. Players see no change *(later the same day: apart from a higher frame rate)*: no setting was added, and the same player draws identical pixels with the rewrites switched off (`GP_OWNED_READS=0`, `GP_TEXTURE_MEMO=0`). Across builds one effect sprite in attract demo 1 changes phase even without the rewrites; that dependence on the build is open. In-order draw merging on OpenGL 1.4–2.1 turned out to exist already. Nothing has been timed; the user has not yet permitted frame-rate testing. *(Measured later the same day: the city runs about 6 % faster on x86-64 and 10–13 % faster on i686, with identical work in every frame; [measurements](FRAMERATE-REWRITES.md#measurements). The T43 is still to be measured.)*
+
+**9 December 2026.** [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) explains why GP1 is 3–8 times slower only in the city, where its frame goes, and what would have to be rewritten. It sets out three rewrites with savings, effort and how each meets the optimisation rule, and it corrects two stage 4 figures. It also covers the research tools update to REA 7.0.0. Assessment only; nothing in the game changed.
+
+**9 December 2026.** [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md): the Mission 1 routes wait for the city before timing, the experimental `GP_BENCH_STEP_MS` fixed clock, CPU pinning, where time enters the simulation, and the corrected stage 3 frame rates.
+
+**9 December 2026.** [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md): where the model path's time goes on both architectures, the traced integer path and guest-memory effects, a prototype comparison design, and the recommendation to proceed partially. Assessment only; nothing in the game changed.
+
 For a fresh checkout, start with the [contributor build guide](../BUILDING.md). The [Mint checkpoint](MINT-XFCE-20261107.md) records an earlier installation on the maintainer’s machine.
 
 Start here for the active native Linux port. The retired Wine/DLL restoration
@@ -25,6 +45,7 @@ See the [source distribution inventory](SOURCE-DISTRIBUTION.md) for archived doc
 | Why did a scaled image abort during gameplay? | [Signed source-coordinate repair](NATIVE-QUAD-FAMILY.md#signed-scaled-source-crash-repair--2026-11-06) |
 | What do Animated Textures levels change, and does Very High work? | [Effective options, Extreme restoration and gamma/bloom repair](GRAPHICS-OPTIONS.md) |
 | What does traffic density control, and can it exceed High safely? | [Density budgets, collision capacity and increase assessment](TRAFFIC-DENSITY-20261106.md) |
+| How much frame rate does each traffic density cost, and what made it cheaper? | [Traffic density frame rates, 9 December 2026](TRAFFIC-PERFORMANCE-20261209.md) |
 | Why is Mission 4 traffic heavier near the first gate and some roads? | [Traffic distribution, steering bias and spawn rules](TRAFFIC-DISTRIBUTION-20261106.md) |
 | How were maps assembled, what editor code survives, and how could NPC behaviour be visualised? | [Map authoring, editor residue and AI visualisation study](MAP-AUTHORING-AND-AI-VISUALISATION-20261106.md) |
 | How does traffic work, and what does SetMood actually do? | [Expanded traffic and SetMood report](TRAFFIC-AND-SETMOOD-REPORT-20261106.md) |
@@ -43,12 +64,14 @@ See the [source distribution inventory](SOURCE-DISTRIBUTION.md) for archived doc
 | How are the marked widescreen cockpit gaps completed? | [Cockpit completion, brace seams and pause consistency](COCKPIT-COMPLETION.md) |
 | How do shadows work, including INI modes, distance fading, offscreen vehicles and roofs? | [Current shadow implementation](SHADOWS.md) |
 | How do I freeze action and move the camera? | [Assign the camera controls](CONTROL-SETUP.md), [camera behaviour](CAMERA-TOOLS.md#time-stop) |
+| Why do the shipped demos replay differently from one machine to another, and what could fix it? | [Demo playback findings and options — 2026-12-08](ATTRACT-PLAYBACK-20261208.md) |
+
 | How do I record or play a demo? | [Play Demo and Record Demo](DEMO-TOOLS.md) |
 | How do I edit ammunition or choose a campaign mission? | [Weapons editor and level selection](DEBUG-TOOLS.md) |
 | Which settings and debug keys should I use? | [Native configuration](NATIVE-CONFIG.md), [camera controls](CAMERA-TOOLS.md) |
 | How do I build, reproduce or test a change? | [Repository README](../README.md), [clean builds](BUILD-REPRODUCIBILITY.md), [testing](TESTING.md) |
 | Why could shadows show through untextured facades? | [World-depth correction and regression coverage](NATIVE-POLYGON-VARIANTS.md#world-depth-and-shadow-occlusion--2026-11-05) |
-| What evidence supports the current shadow renderer? | [INI coverage and distance](SHADOW-SETTINGS-20261103.md), [Offscreen orientation correction](SHADOW-ORIENTATION-20261103.md), [custom GPU widths](SHADOW-WIDTHS-20261103.md), [GPU edge feather](SHADOW-FEATHER-20261103.md), [GPU stencil implementation and measurements](SHADOW-GPU-20261102.md), [earlier receiver correction](SHADOW-RECEIVERS-20261102.md) |
+| What evidence supports the current shadow renderer? | [Phase-ordered submission and receiver capture](SHADOW-GPU-20261210.md), [Batched drawing and stage 2 comparison](SHADOW-BATCHING-20261208.md), [INI coverage and distance](SHADOW-SETTINGS-20261103.md), [Offscreen orientation correction](SHADOW-ORIENTATION-20261103.md), [custom GPU widths](SHADOW-WIDTHS-20261103.md), [GPU edge feather](SHADOW-FEATHER-20261103.md), [GPU stencil implementation and measurements](SHADOW-GPU-20261102.md), [earlier receiver correction](SHADOW-RECEIVERS-20261102.md) |
 | What happened to the separate smoke-buffer optimization? | [Smoke anti-aliasing optimization, measurements and default-off decision](SMOKE-PASS-20261102.md) |
 | What documentation must accompany development? | [Project rules](../AGENTS.md), [documentation policy](DOCUMENTATION.md) |
 | What did the documentation audit find? | [Audit report](DOCUMENTATION-AUDIT-20261102.md) |
@@ -73,6 +96,7 @@ policy requires these links and status notices to be maintained with changes.
 - [Documentation policy](DOCUMENTATION.md)
 - [Current recording/playback transport](DEMO-TOOLS.md) and [transport evidence (reference)](HISTORICAL-REFERENCES.md#ref-29ef73898f53)
 - [Historical first demo restoration](DEMO-TOOLS-V1-20261103.md)
+- [Shipped demo playback: frame-rate dependence and future work — 2026-12-08](ATTRACT-PLAYBACK-20261208.md)
 - [Documentation audit — 2026-11-02](DOCUMENTATION-AUDIT-20261102.md)
 - [Active native baseline and restoration comparison — 2026-11-02](NATIVE-BASELINE.md)
 - [Engine architecture and ownership](ENGINE-ARCHITECTURE.md)
@@ -128,6 +152,12 @@ policy requires these links and status notices to be maintained with changes.
 - [Original-file preservation for native saves](OVERLAY-MUTATIONS.md)
 
 ## Dated shadow and renderer changes
+
+- [Repeatable benchmark flights: mission start, game clock and CPU placement — 2026-12-09](BENCH-DETERMINISM-20261209.md)
+
+- [Fewer OpenGL calls for vehicle shadows — 2026-12-10](SHADOW-GPU-20261210.md)
+
+- [Batched vehicle shadows (stage 3) — 2026-12-08](SHADOW-BATCHING-20261208.md) *(frame rates corrected 9 December 2026)*
 
 - [Individual debris shadows — 2026-11-03](SHADOW-DEBRIS-20261103.md)
 

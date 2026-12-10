@@ -58,6 +58,8 @@ seams remain. See [the current haze guide](WORLD-HAZE-20261106.md).
   SDL development versions from the current host repository. This checker
   reconstructs the SDK from the saved `.deb` files and records their exact hashes.
   It also verifies that those archives reproduce the SDK used by the live build.
+* 9 December 2026: `patches/pcrecomp-owner-reads.patch` adds `hle_vm_read_owned`, `hle_machine_held` and `hle_vm_ranges` to `guest_mem.c`, `host_lite.c` and `win32hle.h`. It was made against the fully patched tree, including the scheduling patch, so `verify_patches.py` applies it after `pcrecomp-backedge-yield.patch`. [Implementation](FRAMERATE-REWRITES.md#rewrite-1--owner-reads-of-guest-memory).
+
 * `verify_patches.py` compares the files touched by patches. The clean checker
   additionally compares the complete versioned and nonignored framework file
   inventory against a fresh pinned clone with the patches replayed. This catches

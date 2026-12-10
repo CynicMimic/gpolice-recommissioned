@@ -1,5 +1,11 @@
 # Native vehicle shadows
 
+**10 December 2026 · Fewer OpenGL calls for shadows.** Pictures are unchanged. Within each group of vehicles, the stencil renderer now runs one phase at a time for the whole group, so programs and state are set once per phase rather than once per vehicle. Receiver capture, which serves both shadow backends, unprojects two vertices at a time and writes a record only for triangles it keeps. Both are byte-identical to the previous code on NVIDIA (x86-64, i686) and Mesa llvmpipe. An OpenGL 4 submission, with one instanced draw for up to 16 vehicles, drew the same pictures but was slower. The user rejected it, and it is not in the game. [Method, checks and measurements](SHADOW-GPU-20261210.md)
+
+**9 December 2026 · Faster lookups with High traffic.** The registry of models that can cast shadows, the per-frame caster table and the stencil-footprint cache are now found through hash indexes instead of linear scans, and the footprint cache holds 512 poses instead of 128. At the Medium tier, civilian traffic is rejected before its source is read and its transform refreshed, rather than after. Every lookup returns what the scan returned, so the same shadows are drawn. `GP_CASTER_INDEX=0` restores the scans and the late rejection for comparison. [Measurements, changes and picture check](TRAFFIC-PERFORMANCE-20261209.md)
+
+**8 December 2026 · Batched vehicle shadows (stage 3).** GPU stencil shadows are drawn for the whole frame in one renderer call. Every receiving surface is uploaded once and the camera and state are set once. Vehicles whose screen rectangles do not touch are drawn as a group, so the mask, edge-filter and scene framebuffers are bound once per group instead of once per vehicle. Overlapping vehicles keep their order in separate groups and still darken twice. Colour, depth, stencil and post-shadow GL state matched stage 2 byte for byte on x86-64 and i686, at hard, six-pixel and five other radii, at 0, 2 and 4 samples, and on Mesa llvmpipe. `GP_SHADOW_BATCH=0` draws one vehicle per group for comparison. [Method, comparisons and timings](SHADOW-BATCHING-20261208.md)
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 ## Stencil batch clears and flat receiver bounds — 8 November 2026
@@ -124,7 +130,8 @@ receive a finite shadow patch. Sloping sides can.
 | `GP_SHADOW_BACKEND=stencil` | Explicitly select the normal GPU path for a diagnostic launch. Unset has the same effect with the native GL context. |
 | `GP_SHADOW_BACKEND=cpu` | Use the retained CPU silhouette/receiver implementation for comparison or recovery. |
 | `GP_SHADOW_FEATHER=0` | Forces hard GPU shadows, skipping mask allocation, resolve and filtering. Unset or `1` respects `SoftnessPixels`, including 0. Other values fail initialization. Stencil backend only. |
-| `GP_SHADOW_TRACE=1` | Receiver/caster, original-suppression, sampled offscreen animation poses and failure diagnostics. |
+| `GP_SHADOW_BATCH=0` | *(8 December 2026.)* Draws each GPU stencil caster in its own group, in order, as stage 2 did. Pictures are identical. Unset or `1` groups casters whose screen rectangles do not touch. Other values fail initialization. Stencil backend only. [Batching](SHADOW-BATCHING-20261208.md#settings-and-diagnostics) |
+| `GP_SHADOW_TRACE=1` | Receiver/caster, original-suppression, sampled offscreen animation poses and failure diagnostics. Since 8 December 2026 the `[vehicle-shadows]` line ends with `batches=N`, the renderer calls that frame. |
 | `GP_RENDER_PERF=1` | Renderer wall-time and submission counters; includes driver waits, not an isolated GPU timer. |
 
 Backend selection is fixed when the shadow manager is configured. Unknown backend
@@ -576,7 +583,8 @@ in a fully covered interior. The edge becomes more transparent; no additional
 global transparency is applied. Very small or thin distant features can be
 lighter throughout because they have no interior wider than the filter.
 Independent overlapping casters can still darken each other. Missing-roof and
-cutout limitations are unchanged.
+cutout limitations are unchanged. *(8 December 2026: darkening overlaps once is a
+[possible later step (reference)](HISTORICAL-REFERENCES.md#ref-ed81fb76c426).)*
 
 Stencil resolution follows the game drawable and its selected AA. The feather
 mask also remains full resolution; `SoftnessPixels` changes width, not resolution.
@@ -609,6 +617,8 @@ regression draws UI immediately after shadows in the same frame to check this
 boundary. The backend flushes earlier normal draws before using their depth and
 never reads GPU results back during gameplay.
 
+*8 December 2026:* the restoration now runs once per batch, normally once per frame, instead of after each caster. It restores the same state and leaves the scissor box at the last submitted caster's rectangle, as before. A new fixture compares 57 lines of post-shadow GL state and the depth/stencil buffer with stage 2. [Batching](SHADOW-BATCHING-20261208.md#byte-for-byte-comparison-with-stage-2)
+
 The original player flat projection remains suppressed at actual draw
 consumption, including deferred queues. Payload, transform and model must all
 match the known record, leaving unrelated uses of the same source visible. GPU
@@ -620,13 +630,15 @@ queue staging retains identity/camera only; it does not copy a CPU shadow mesh.
 | --- | --- |
 | 32,768 scene receiving triangles | Shared by player and other vehicles. Overflow invalidates the set rather than drawing a partial result. |
 | 4,096 grid buckets; 131,072 entries; 8,192-world-unit cells | Optional acceleration. Large faces remain eligible; unsuitable queries, allocation failure or entry exhaustion fall back to scanning. |
-| 256 initial caster entries | Grows when every entry is occupied by a contributing caster. Unused old entries can be reused. |
-| 128 exact pose entries | Store bounds/floor for GPU mode, not dynamically allocated silhouette pieces. |
+| 256 initial caster entries | Grows when every entry is occupied by a contributing caster. Unused old entries can be reused. *(9 December 2026: found by an identity index of at least twice the capacity; without memory for it, by the scan.)* |
+| 512 exact pose entries *(128 until 9 December 2026)* | Store bounds/floor for GPU mode, not dynamically allocated silhouette pieces. A 4,096-slot table remembers where each pose was stored; a hit is confirmed against the whole pose. |
+| Model lifetime registry *(index added 9 December 2026)* | Grows from 256 entries and aborts if it cannot, as before. Its hash index is at least twice the capacity and is refilled in place on removal; without memory for it, lookups scan. |
 | 32,768 selected receiver triangles | One reusable CPU transfer buffer, about 2.63 MiB, plus a reused GL streaming buffer sized for the current selection. |
 | Source buffers | One cached immutable triangle-position buffer per encountered source, released with the context. |
 | Feather coverage | One full-resolution R8 texture, plus an R8 renderbuffer at the selected MSAA count. Scene depth/stencil is shared. At 3200×2000 and 2× MSAA, nominal extra colour storage is 19.2 MB (18.31 MiB), before driver layout overhead, reused across all casters. |
 | Custom-width intermediate | For positive radii other than 6, one additional full-resolution R16F texture adds 12.8 MB (12.21 MiB) at 3200×2000. Combined feather colour storage is then 32 MB (30.52 MiB) at 2× MSAA. Width does not multiply these allocations; every caster reuses them. Hard mode allocates neither mask nor intermediate. |
 | 127 source / 63 blocker triangles per stencil batch | Prevent count wrap without dropping source triangles or limiting total model complexity. |
+| Casters per renderer call *(8 December 2026)* | All casters of a frame share the 32,768-triangle transfer buffer and are drawn in one call. If a caster's selection does not fit beside earlier casters, the batch is drawn first and the caster is selected again into the empty buffer, keeping its own 32,768 limit. The caster list starts at 64 entries and doubles; a failed growth draws the batch so far. [Batching capacity](SHADOW-BATCHING-20261208.md#capacity-and-failure) |
 
 The existing CPU mesh/geometry and subtraction scratch allocations remain owned
 by the shared managers, but GPU mode does not populate silhouette piece caches
@@ -683,7 +695,12 @@ checks, duplicate-face invariance, owner protection, volume-path equivalence,
 storage reuse and post-shadow UI checks at each sample count. It does not time
 the renderer. Six-pixel fixtures remain the regression baseline.
 `shadow-gpu-benchmark` compares both backends, including drawing and a completion
-readback, on 36 vehicles and 10,000 receivers. The
+readback, on 36 vehicles and 10,000 receivers. *(8 December 2026)*
+`shadow-batch-compare` and [compare_shadow_batches.py](../scripts/compare_shadow_batches.py)
+compare a candidate build with a baseline byte for byte: final frames, depth/stencil
+and post-shadow GL state for ten multi-vehicle scenes, every sample count and radius,
+and GL 3.1. [bench_shadows.py](../scripts/bench_shadows.py) flies the logged
+before/after Mission 1 route. [Batching verification](SHADOW-BATCHING-20261208.md#verification). The
 [private runner](../scripts/check_stencil_gpu.py) confines these to a headless
 compositor and cleans up its owned runtime. See [TESTING.md](TESTING.md).
 
@@ -700,10 +717,10 @@ a private offscreen display and hardware-free silent audio, as described in
 | [native_shadow_live.c](../src/render/shadows/native_shadow_live.c) | Backend selection, player/queue identity, receiver observer, frame order and F4. |
 | [native_shadow_casters.c](../src/render/shadows/native_shadow_casters.c) | Lifetime, resource identity, owner traversal, animation-range eligibility and offscreen enumeration. |
 | [demo_tools.c](../src/demo_tools.c), [integrate_demo_tools.py](../scripts/integrate_demo_tools.py) | Guarded original animation visibility reads and recording/replay of their effective decisions. |
-| [vehicle_shadows.c](../src/render/shadows/vehicle_shadows.c) | Current poses, exact bounds cache, coarse selection and backend dispatch. |
+| [vehicle_shadows.c](../src/render/shadows/vehicle_shadows.c) | Current poses, exact bounds cache, coarse selection, backend dispatch and (since 8 December 2026) gathering the frame's GPU casters into one renderer call. |
 | [native_shadow_surfaces.c](../src/render/shadows/native_shadow_surfaces.c) | World reconstruction, original screen data, index, owner filters; CPU first-hit reference. |
 | [native_shadow_stencil.h](../src/render/shadows/native_shadow_stencil.h) | Receiver transfer layout and GPU callback contract. |
-| [native_shadow_stencil.inc](../src/render/shadows/native_shadow_stencil.inc) | GL source cache, shaders, coverage/occlusion passes, composite and state restoration. Included by the renderer to share its private GL loader/context. |
+| [native_shadow_stencil.inc](../src/render/shadows/native_shadow_stencil.inc) | GL source cache, shaders, coverage/occlusion passes, composite and state restoration; since 8 December 2026 per-batch upload and set-up and screen-disjoint caster groups. Included by the renderer to share its private GL loader/context. |
 | [native_render.c](../src/render/native_render.c) | Packed depth/stencil targets, context and GPU resource lifetime. |
 | [silhouette.c](../src/render/shadows/silhouette.c), [native_shadow_mesh.c](../src/render/shadows/native_shadow_mesh.c), [native_shadow_project.c](../src/render/shadows/native_shadow_project.c) | Retained CPU silhouette, receiver/collision and projection path. |
 

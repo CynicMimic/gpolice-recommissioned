@@ -4,6 +4,42 @@ For this source distribution, see [building and testing from your own disc](../B
 
 The controls regressions exercise two simultaneously attached SDL virtual pads. `native-control-menu-input` checks mouse OK and Cancel, reset, extra button capture, device selection, and keyboard navigation across the Debug controls divider on both tabs. `native-graphics-menu-integration` checks the generated callback that draws the original metallic title. The final release also ran in Original and Recommissioned styles on private displays. [Controls guide](CONTROL-SETUP.md) · [Release suite and visual checks (public measurements)](measurements/control-setup-layout-20261108.json)
 
+## Native model transform check — 9 December 2026
+
+`scripts/check_native_transform.sh [CASES [SEED…]]` (default 20,000 cases, seeds 1 and 2) compares the lifted model transform `4875B8` with the [native one](FRAMERATE-REWRITES.md#rewrite-2--native-model-transform) on random input, then times both, on x86-64 and on i686 with the release flags. It copies the lifted routine from the ignored lift (`generated/recomp_0085.c`) into `.local/native-transform-check/` and builds `tests/native_transform_harness.c` there, so it needs a lifted tree and is not a CTest target. Each line reports cases compared by format, mismatches (must be 0), calls left to the lifted routine because a hand-over fell due, calls declined for an overlap, and calls declined without a reason (must be 0). The script exits non-zero on a mismatch.
+
+In play, `GP_MODEL_ORACLE=4875b8:97` compares one call in 97 with the native routine (`GP_MODEL_ORACLE_CONTINUE=1` keeps going after a difference), and `GP_NATIVE_TRANSFORM=0` gives the lifted side for picture and frame-rate comparisons. Compare attract-demo captures only between runs whose game clocks agree: the game's clock can start one 7 ms step apart from run to run ([why](FRAMERATE-REWRITES.md#the-picture-check)). `GP_GUEST_DUMP_DIR` and `GP_GUEST_DUMP_PASSES` show that directly, as the game clock at `0x52511C`.
+
+## Traffic density flights — 9 December 2026
+
+`scripts/bench_traffic.py sweep OUTPUT --player LABEL=PATH` flies [bench/traffic-mission1.txt](../bench/traffic-mission1.txt) once for every architecture, screen size, shadow mode and Traffic Density, with the fixed clock and pinning by default (`--step-ms 7 --cpus 3-5,9-11`). `PATH` may contain `{bits}`, which becomes `build` or `build32`; the player's directory needs the game's `assets` beside it. A second `--player` makes it a comparison, `--repeats 2` adds a pass in reverse order, `--parts` records frame parts, `--player-env LABEL:GP_NAME=VALUE` sets a switch for one player only, and `--ini SECTION.KEY=VALUE` changes another setting in every flight's private INI. A flight whose `result.json` exists is skipped, so an interrupted sweep resumes. `summary OUTPUT` writes `summary.md` and `summary.json`: frame rates per section, the cost of Medium and High traffic over Low, draws and casters, frame parts, and with two players the candidate's change. Output must be under `gp1/.local`. [Method and results](TRAFFIC-PERFORMANCE-20261209.md)
+
+`bench_shadows.py` gained the shadow modes `medium` and `high` (Graphics Setup's Medium and High tiers, hard edges) and `run --ini SECTION.KEY=VALUE`. The unit tests `shadow-indexes` and `shadow-indexes-linear` (the same test with `GP_CASTER_INDEX=0`) check that the shadow registry, caster and pose indexes find exactly what the linear scans find, and that the Medium tier's early rejection rejects only what every source would. [The changes](TRAFFIC-PERFORMANCE-20261209.md#the-changes)
+
+## Repeatable benchmark flights — 9 December 2026
+
+Both Mission 1 routes now wait for the mission start instead of sleeping 9 seconds: `until-no-world 100` finds the frames that draw no city, and `until-world 100 1000` waits until the city has been drawn for a second. `bench_shadows.py` fails a flight with a frame of a second or more in any timed section, or with empty frames at the start of the first timed section. `summary DIR --after-load` re-analyses flights recorded on the old routes.
+
+For a before/after series, run every flight with `--step-ms 7 --cpus 3-5,9-11`. `GP_BENCH_STEP_MS` gives the game a fixed clock, so two flights of one player draw the same work frame for frame. `taskset` keeps them on one L3 cluster of this workstation's Ryzen 5 3600. Both players in a comparison need the fixed-clock support, so the stage 2 baseline must be rebuilt with it. Check that the work columns match where they should, and report fixed-clock FPS as their own series. [Findings and method](BENCH-DETERMINISM-20261209.md#recommended-method)
+
+## Developer switches in benchmark flights — 9 December 2026
+
+`bench_shadows.py` removes every `GP_` variable of the calling shell before it starts the game, so a switch set in the shell never reaches a flight. Pass one explicitly: `run --env GP_NAME=VALUE` (repeatable), or `matrix --baseline-env GP_NAME=VALUE` and `--candidate-env GP_NAME=VALUE` to set it on one side of the alternation only. The baseline and candidate may then be the same player, for example `--baseline-env GP_OWNED_READS=0 --baseline-env GP_TEXTURE_MEMO=0` to time the [frame-rate rewrites](FRAMERATE-REWRITES.md) against the paths they replaced. Only `GP_` names are accepted. A variable the script sets for that flight cannot be overridden: always `GP_FRAME_LOG` and `GP_BENCH_INPUT`, and `GP_BENCH_STEP_MS`, `GP_SHADOW_TRACE` or `GP_FRAME_PARTS` when `--step-ms`, `--trace` or `--parts` is given. Each flight's `result.json` records its `GP_` environment.
+
+## Shadow fixture switches and screenshots — 10 December 2026
+
+* `scripts/compare_shadow_batches.py … --candidate-env KEY=VALUE` (repeatable) passes a switch to the candidate's fixture runs only, for example `GP_SHADOW_FEATHER=0`. It is recorded as `candidate_env` in `comparison.json`.
+* `native-shadow-surfaces-test` first compares the paired SSE2 unprojection with the scalar one on random and extreme input and prints `paired unprojection active: N vertices identical`.
+* The `capture NAME` route step writes the next presented frame to `GP_BENCH_CAPTURE_DIR` as a PPM ([route script (reference)](HISTORICAL-REFERENCES.md#ref-632ea80c0efc)). With `--step-ms`, two players reach the same frames, so captures compare byte for byte; the frame-rate counter is the only expected difference.
+
+[Guide and results](SHADOW-GPU-20261210.md#verification)
+
+## Batched vehicle shadows — 8 December 2026
+
+`shadow-batch-compare` (built with the normal CMake build, outside CTest) renders ten multi-vehicle shadow scenes through the public interfaces and writes each scene's final frame, post-shadow depth/stencil buffer and post-shadow GL state. Because it uses only public interfaces, the same file builds against an older tree. `scripts/compare_shadow_batches.py OUTPUT --baseline DIR --candidate DIR` runs it from two build directories at 0/2/4 samples, radii 0, 1, 6, 12, 17, 48 and 512 on GL 3.2 and radii 0 and 6 on GL 3.1. It also runs the candidate with `GP_SHADOW_BATCH=0`, requires every file to match, and compares the 36-caster `shadow-gpu-benchmark` frames when both directories have it. Use `--lib-path` with the i686 sysroot for 32-bit builds and `--vendor mesa --quick` for llvmpipe on a private Xvfb display. Output must be under `gp1/.local`.
+
+`scripts/bench_shadows.py` flies `bench/shadow-mission1.txt` offscreen on the NVIDIA GPU at 1920 × 1080 with a private HOME, saves and INI copy. `run` is one flight; `matrix` alternates baseline, candidate, candidate, baseline per mode (soft, hard, off) and architecture; `summary` writes per-section FPS, mean and p95 frame times, `part_shadows_ms` from `--parts` runs, and casters and groups per frame. Run timed flights with no other GPU or build work. [Method and results](SHADOW-BATCHING-20261208.md) *(9 December 2026: the 8 December city-turn figures included the mission start; see the [correction](SHADOW-BATCHING-20261208.md#correction-9-december-2026) and the section above.)*
+
 ## 4K preset, haze and shadow comparisons — 8 November 2026
 
 The repeatable Mission 4 route is three 2.5-second forward-flight samples on offscreen NVIDIA EGL at 3840 × 2160. A separate frozen-camera trial selects Off, Original and Atmospheric haze twice each. Measure the GPU opaque pass separately so blocking timer reads never affect the flight results. Record the private saves, driver, drawable size, MSAA samples, simulation clock, player displacement and selected graphics options alongside frame counts.

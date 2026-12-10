@@ -113,6 +113,8 @@ at the sides. The existing debug camera remains a session override.
 
 The [8 November before-and-after report](TRAFFIC-SHADOW-4K-20261108.md) compares full-density traffic, shadow costs and all three haze modes on every named preset at 3840 × 2160.
 
+The [9 December traffic density report](TRAFFIC-PERFORMANCE-20261209.md) measures what each Traffic Density setting costs in four flight states. It covers every shadow tier at 640 × 480, 1920 × 1080 and 3840 × 2160, and describes the exact lookup changes that made High traffic cheaper. The setting, its choices and its default are unchanged.
+
 For frame times on the Mint GTX 1660 SUPER at 3840 × 2160, including forward flight and one-option comparisons for each preset, see the [mission 4 performance measurements](GRAPHICS-PRESET-PERFORMANCE-20261107.md).
 
 | Setting | Original | Low | Medium | High | Extreme |

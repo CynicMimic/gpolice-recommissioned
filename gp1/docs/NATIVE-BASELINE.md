@@ -1,5 +1,14 @@
 # G-Police: Recommissioned — active native baseline
 
+**9 December 2026 · Traffic density lookups.** On `performance-rewrite`, the installed players (`4d0c0d17…` x86-64, `236e5354…` i686) find shadow-casting vehicles through hash indexes, keep 512 shadow footprints instead of 128, and let the Medium shadow tier skip civilian traffic before reading it. Pictures are byte-identical to the previous players (`1cdfc3b0…`, `06d8f7a2…`). At 1920 × 1080 frames are up to 0.2 ms shorter. `GP_CASTER_INDEX=0` restores the old lookups for comparison. [Report](TRAFFIC-PERFORMANCE-20261209.md) · [Record](DEVELOPMENT.md#traffic-performance)
+
+**8 December 2026.** The exemption and all five routes were verified again on
+software Mesa and a GPU. On the user's machine demo 4 once ended in Mission
+Failed, which no logged run has repeated. Original playback was found to depend
+on the host frame rate and the display settings.
+[Diagnostic log (reference)](HISTORICAL-REFERENCES.md#ref-da981d3e2ca0) ·
+[Findings and fix options](ATTRACT-PLAYBACK-20261208.md).
+
 For this source distribution, see [building and testing from your own disc](../BUILDING.md). Historical results below describe their recorded checkpoints.
 
 ## Unified controls — 8 November 2026
