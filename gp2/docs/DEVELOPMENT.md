@@ -1,5 +1,34 @@
 # Weapons of Justice public development record
 
+<a id="shadow-rewrites"></a>
+
+## 10 December 2026 · Faster vehicle shadows and no stall on the first flight frame
+
+The `performance-rewrite` branch carries this work. It is not a release; `main` still holds the Beta 2 source. Pictures are unchanged.
+
+* **Vehicle shadows cost less CPU time.** The same three ideas as the first game's shadow work are adapted to [shadows.cpp](../native/mission/shadows.cpp).
+  * Receiver capture stores one copy of each pose instead of two matrices per captured range, and finds its sources and range bounds through hash tables.
+  * A per-frame index of receiver parts by map cell finds the parts each shadow can fall on.
+  * On OpenGL 3.2 and later, shadows that do not overlap on screen are drawn as one group, one step at a time.
+  * Every caster still tests the same parts in the same order, and every draw keeps its program, geometry and state.
+* **i686.** The receiver index is on by default on x86-64 only. On i686 it costs more than it saves, because glibc's `floor` there has no single-instruction form. Two other i686 costs were found and removed: a 64-bit hash key narrowed to 32 bits, and a per-caster list of every part.
+* **Comparison switches.** `WOJ_SHADOW_INDEX=off|on` and `WOJ_SHADOW_BATCH=off` reverse the index and the grouping, for comparison only. With `--frame-log FILE.csv`, five `shadow_*` columns count each frame's shadow work.
+* **Stale OpenGL errors.** The shadow pass now ignores OpenGL errors left by earlier drawing. On SDL's offscreen video driver, the loading screen's `glDrawBuffer(GL_FRONT)` left one that switched shadows off. A player's normal window was not affected. The first game's [frame-rate gap assessment](../../gp1/docs/FRAMERATE-GAP-ASSESSMENT-20261209.md#woj-flights-without-shadows) carries a correction, because its Weapons of Justice reference flights ran without shadows for this reason.
+* **First flight frame.** Remastered blur's shaders are now prepared during loading ([render.cpp](../native/mission/render.cpp), [main.cpp](../native/mission/main.cpp)). On a cold shader cache, after a driver update for example, the first flight frame took 373 ms through `./play`; it now takes 19 ms.
+
+**Verification.** The comparisons used development players built from the development checkpoint `a35d2b3` with the checkpoint compiler: x86-64 `f560f6054014f93636b2d6aba92acdea54604034520bcdba5ad132cbb7b81576`, i686 `98b36b921e109f58883b523f1c038eeb03034027f6122b1825199d0662a729a9`. They used the European PAL SCES-01625 disc, a private home, configuration and saves, and silent audio. The workstation was a Ryzen 5 3600 with a GTX 1660 SUPER and NVIDIA 580.196.07.
+
+* Back on Patrol at 1920 × 1080, uncapped, with `FrameQueue = 1`. Three flights each, alternating with the previous code:
+
+  | Settings | x86-64 | i686 |
+  | --- | --- | --- |
+  | Shipped | +12.6 % (296.5–301.0 → 334.5–337.5 FPS) | +6.0 % (181.4–185.5 → 194.5–195.5 FPS) |
+  | Motion blur off | +8.2 % | +6.0 % |
+
+  Every section of the route was faster on both.
+* Recorded patrol replays (144 and 42 snapshots) were byte-identical to the previous code for hard shadows, soft shadows and the OpenGL 3.1 projector, on both architectures, also with each switch reversed. MSAA images vary between runs of the previous code by the same amount.
+* This public tree, with DejaVu Sans contributor fonts, built `woj-native-mission` with CMake Release on x86-64.
+
 <a id="beta2-installer-revision"></a>
 
 ## 7 December 2026 · 0.2.0 Beta 2 Debian release

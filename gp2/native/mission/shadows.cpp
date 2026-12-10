@@ -75,17 +75,51 @@ struct StencilShadows::Impl {
     struct Source {
         GLuint buffer=0;Bounds bounds;std::vector<Bounds> triangles;
         std::vector<bool> projects_down;
-        std::map<std::pair<unsigned,unsigned>,Bounds> ranges;
+        // Local bounds of each captured range, keyed first<<32|count. Hashed:
+        // the city alone captures about two thousand ranges a frame. The
+        // standard integer hash narrows to size_t, which on i686 keeps only
+        // count, so ranges of equal length would share a bucket; this mixes
+        // both halves on every architecture (docs/SHADOWS.md#cpu-work).
+        struct RangeHash {std::size_t operator()(std::uint64_t k)const noexcept{
+            k^=k>>33;k*=0xff51afd7ed558ccdULL;k^=k>>33;return std::size_t(k^(k>>32));}};
+        std::unordered_map<std::uint64_t,Bounds,RangeHash> ranges;
         std::map<Cell,std::vector<unsigned>> grid;std::vector<unsigned> large;
     };
-    std::map<const WorldMesh*,Source> sources;
+    // Node-based, so Source addresses held by parts survive rehashing.
+    std::unordered_map<const WorldMesh*,Source> sources;
+    const WorldMesh* last_mesh=nullptr;Source* last_source=nullptr;
+    // One copy of each distinct pose. The parts of one mesh draw share its
+    // pose, and every city range shares the view (docs/SHADOWS.md#cpu-work).
+    struct PoseEntry {Matrix model,modelview;bool world_space;std::uint64_t serial;};
+    std::vector<PoseEntry> poses;
+    mutable std::uint64_t pose_serial=0;
     struct Part {
-        Source* source;const WorldMesh* mesh;unsigned first,count;
-        Matrix model,modelview;Bounds bounds;std::uint64_t owner;bool receiver,world_space;
+        Source* source;const WorldMesh* mesh;unsigned first,count,pose;
+        Bounds bounds;std::uint64_t owner;bool receiver,world_space;
     };
+    const Matrix& model(const Part& p)const{return poses[p.pose].model;}
+    const Matrix& modelview(const Part& p)const{return poses[p.pose].modelview;}
     struct Caster {std::vector<std::size_t> parts;Bounds bounds;Vec3 origin;int category;};
     std::vector<Part> parts;std::map<std::uint64_t,Caster> casters;
     std::vector<Vec3> projected_vertices;
+    // Receiver parts by X/Z cell over the cells the casters' footprints cover,
+    // rebuilt each frame. A query returns, in capture order, every receiver
+    // part whose bounds can overlap a footprint; the exact tests that follow
+    // are unchanged. WOJ_SHADOW_INDEX=off scans every part, as before.
+    // On by default on x86-64 only. Its cell arithmetic calls floor(), which
+    // i686 glibc runs out of line on the x87 unit; there that cost more than
+    // the scan it saves (user decision, 10 December 2026; docs/SHADOWS.md#cpu-work).
+    // WOJ_SHADOW_INDEX=on switches it on anywhere, for comparison.
+    struct PartIndex {
+#if defined(__i386__)
+        bool enabled=false,active=false;
+#else
+        bool enabled=true,active=false;
+#endif
+        int x0=0,z0=0,w=0,h=0;
+        std::vector<unsigned> start,items,large,candidates;
+        std::vector<std::uint64_t> marks;
+    } index;
 
     struct State {
         Impl& s;GLint program=0,buffer=0,element=0,read=0,draw=0,renderbuffer=0,active,matrix_mode;Matrix modelview;
@@ -108,6 +142,12 @@ struct StencilShadows::Impl {
     };
     explicit Impl(const display::Settings& c):config(c),enabled(c.shadows!=0){
         if(const char* v=std::getenv("WOJ_VIEW_CULLING"); v && (std::string(v)=="off" || std::string(v)=="0"))view_culling=false;
+        if(const char* v=std::getenv("WOJ_SHADOW_INDEX")) {
+            const std::string w=v;
+            if(w=="off" || w=="0")index.enabled=false;
+            else if(w=="on" || w=="1")index.enabled=true;
+        }
+        if(const char* v=std::getenv("WOJ_SHADOW_BATCH"); v && (std::string(v)=="off" || std::string(v)=="0"))batching=false;
         if(!enabled){deferred=true;note="off (no shadow resources)";return;}
         const auto caps=query_caps();
         cpu=!caps.geometry_shaders || caps.stencil_bits<8;
@@ -194,7 +234,9 @@ struct StencilShadows::Impl {
     }
     void matrix(GLint location,const Matrix& m){float f[16];for(int i=0;i<16;++i)f[i]=float(m[i]);UniformMatrix4fv(location,1,GL_FALSE,f);}
     Source& source(const WorldMesh& mesh){
-        auto [it,fresh]=sources.try_emplace(&mesh);auto& s=it->second;if(!fresh)return s;
+        if(&mesh==last_mesh)return *last_source;
+        auto [it,fresh]=sources.try_emplace(&mesh);auto& s=it->second;
+        last_mesh=&mesh;last_source=&s;if(!fresh)return s;
         std::vector<float> vertices;if(!cpu)vertices.reserve(mesh.vertices.size()*3);
         for(const auto& v:mesh.vertices){if(!cpu)vertices.insert(vertices.end(),{v.x,v.y,v.z});s.bounds.add(Vec3{v.x,v.y,v.z});}
         for(unsigned i=0;i+2<mesh.vertices.size();i+=3){Bounds b;for(int k=0;k<3;++k){const auto& v=mesh.vertices[i+k];b.add(Vec3{v.x,v.y,v.z});}s.triangles.push_back(b);
@@ -218,16 +260,23 @@ struct StencilShadows::Impl {
         result.world_space=std::equal(unit.begin(),unit.end(),result.model.begin(),
             [](double a,double b){return std::abs(a-b)<=1e-7;});
         if(result.world_space)result.model=unit;
+        result.serial=++pose_serial;
         return result;
     }
     void capture(const WorldMesh& mesh,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,bool receiver,const Pose* cached){
         if(!collecting||!count)return;
         auto& src=source(mesh);
-        const Pose current=cached?*cached:pose();
-        auto [bounds_entry,fresh]=src.ranges.try_emplace({first,count});
+        Pose fetched;if(!cached)fetched=pose();
+        const Pose& current=cached?*cached:fetched;
+        // Reuse the previous entry only for a copy of the same pose() result
+        // (same serial), so every part keeps exactly the matrices it was
+        // captured with. Every mesh draw fetches its pose once.
+        if(poses.empty() || !current.serial || poses.back().serial!=current.serial)
+            poses.push_back({current.model,current.modelview,current.world_space,current.serial});
+        auto [bounds_entry,fresh]=src.ranges.try_emplace(std::uint64_t(first)<<32|count);
         if(fresh)for(unsigned i=first;i<first+count;i+=3)bounds_entry->second.add(src.triangles.at(i/3));
         const auto& local=bounds_entry->second;
-        parts.push_back({&src,&mesh,first,count,current.model,current.modelview,current.world_space?local:transformed(local,current.model),owner,receiver,current.world_space});
+        parts.push_back({&src,&mesh,first,count,unsigned(poses.size()-1),current.world_space?local:transformed(local,current.model),owner,receiver,current.world_space});
         const int mode=config.shadows?config.shadows:5;
         if(owner && category && category<=std::max(2,mode)){
             const double dx=origin.x-eye.x,dy=origin.y-eye.y,dz=origin.z-eye.z;
@@ -235,7 +284,7 @@ struct StencilShadows::Impl {
         }
     }
     std::vector<unsigned> select(const Part& p,const Bounds& footprint,Bounds& receiving){
-        const Bounds local=p.world_space?footprint:transformed(footprint,inverse(p.model));std::vector<unsigned> candidates;
+        const Bounds local=p.world_space?footprint:transformed(footprint,inverse(model(p)));std::vector<unsigned> candidates;
         const int x0=cell(local.lo.x),x1=cell(local.hi.x),z0=cell(local.lo.z),z1=cell(local.hi.z);
         if((std::int64_t(x1)-x0+1)*(std::int64_t(z1)-z0+1)>4096){for(unsigned i=p.first;i<p.first+p.count;i+=3)candidates.push_back(i);}
         else {
@@ -258,7 +307,7 @@ struct StencilShadows::Impl {
                 if(!p.source->projects_down[i/3])continue;
                 receiving.add(p.source->triangles[i/3]);
             }else{
-                Bounds world;Vec3 v[3];for(int k=0;k<3;++k){const auto& a=p.mesh->vertices[i+k];v[k]=transform(p.model,{a.x,a.y,a.z});world.add(v[k]);}
+                Bounds world;Vec3 v[3];for(int k=0;k<3;++k){const auto& a=p.mesh->vertices[i+k];v[k]=transform(model(p),{a.x,a.y,a.z});world.add(v[k]);}
                 const double area=(v[1].z-v[0].z)*(v[2].x-v[0].x)-(v[1].x-v[0].x)*(v[2].z-v[0].z);
                 if(std::abs(area)<.0001 || !world.overlaps(footprint))continue;
                 receiving.add(world);
@@ -267,7 +316,7 @@ struct StencilShadows::Impl {
         }return indices;
     }
     void bind(const Part& p,GLuint program){
-        glLoadMatrixd(p.modelview.data());if(program==volume || program==flat)matrix(program==volume?volume_model:flat_model,p.model);
+        glLoadMatrixd(modelview(p).data());if(program==volume || program==flat)matrix(program==volume?volume_model:flat_model,model(p));
         BindBuffer(GL_ARRAY_BUFFER,p.source->buffer);glVertexPointer(3,GL_FLOAT,0,nullptr);
     }
     void volumes(const Part& p,const std::vector<unsigned>* indices,bool subtract){
@@ -345,10 +394,18 @@ struct StencilShadows::Impl {
         glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);glEnable(GL_STENCIL_TEST);stats.draws+=3;
     }
     struct Receiver {const Part* part;std::vector<unsigned> indices;};
+    // One caster ready to draw: its receivers, ceiling, opacity and scissor.
+    struct Job {const Caster* caster;std::vector<Receiver> receivers;Bounds receiving;double ceiling,alpha;
+                int left,low,right,top;bool horizontal;};
+    std::vector<Job> jobs;
+    bool batching=true; // WOJ_SHADOW_BATCH=off draws each caster as its own group
+    // A volume-count round: up to 127 caster or 63 blocker triangles of one part.
+    struct Round {const Part* part;const std::vector<unsigned>* indices;unsigned first,count;bool subtract;};
+    std::vector<Round> rounds;std::vector<unsigned> round_start;
 
-    static Vec3 world_vertex(const Part& p,unsigned i) {
+    Vec3 world_vertex(const Part& p,unsigned i) const {
         const auto& v=p.mesh->vertices[i];
-        return p.world_space?Vec3{v.x,v.y,v.z}:transform(p.model,{v.x,v.y,v.z});
+        return p.world_space?Vec3{v.x,v.y,v.z}:transform(model(p),{v.x,v.y,v.z});
     }
     void cpu_mask(const Caster& c,const std::vector<Receiver>& receivers,double ceiling,
                   const Bounds& receiving,GLuint bit) {
@@ -427,8 +484,182 @@ struct StencilShadows::Impl {
         }
         return left<right && low<top;
     }
+    // Darken one caster's receivers: the last step of every caster. Used per
+    // caster in a group, after any feather, with the state set here or by
+    // composite_state.
+    void composite_state(GLuint coverage) {
+        if(!cpu || post)UseProgram(composite);
+        glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_EQUAL);
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        glStencilMask(coverage);glStencilFunc(GL_EQUAL,coverage,coverage);glStencilOp(GL_KEEP,GL_KEEP,GL_ZERO);
+    }
+    void composite_receivers(const Job& job) {
+        glScissor(job.left,job.low,job.right-job.left,job.top-job.low);
+        if(!cpu || post)Uniform1f(opacity,float(job.alpha));
+        else glColor4f(0,0,0,float(job.alpha));
+        for(const auto& r:job.receivers){
+            if(cpu){
+                glLoadMatrixd(modelview(*r.part).data());
+                glVertexPointer(3,GL_FLOAT,sizeof(WorldVertex),&r.part->mesh->vertices.front().x);
+            }else bind(*r.part,composite);
+            glDrawElements(GL_TRIANGLES,r.indices.size(),GL_UNSIGNED_INT,r.indices.data());++stats.draws;}
+        ++stats.casters;for(auto i:job.caster->parts)stats.triangles+=parts[i].count/3;
+    }
+    void feather_job(const Job& job,GLuint scene,int ns) {
+        feather(scene,viewport[0]+viewport[2],viewport[1]+viewport[3],ns,job.left,job.low,job.right,job.top);
+        glEnable(GL_SCISSOR_TEST);
+    }
+    // One caster at a time, every step in turn: the CPU projector's order on
+    // OpenGL 1.4-3.1, unchanged.
+    void draw_alone(const Job& job,GLuint coverage,GLuint scene,int ns) {
+        glEnable(GL_SCISSOR_TEST);glScissor(job.left,job.low,job.right-job.left,job.top-job.low);
+        glStencilMask(0xff);glClearStencil(0);glClear(GL_STENCIL_BUFFER_BIT);
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);glDisable(GL_BLEND);
+        if(shader_context)UseProgram(0);
+        cpu_mask(*job.caster,job.receivers,job.ceiling,job.receiving,GLuint(coverage));
+        if(config.shadow_softness && post)feather_job(job,scene,ns);
+        glEnable(GL_SCISSOR_TEST);composite_state(coverage);composite_receivers(job);++stats.groups;
+    }
+    // GPU stencil casters [first,last), whose rectangles are pairwise disjoint,
+    // one phase at a time (docs/SHADOWS.md#grouped-drawing). Each caster's own
+    // operations keep their order, and each draw has the same program,
+    // uniforms, geometry and state as when the caster is drawn alone.
+    void draw_group(std::size_t first,std::size_t last,GLuint coverage,GLuint scene,int ns,bool soft) {
+        auto scissor=[](const Job& j){glScissor(j.left,j.low,j.right-j.left,j.top-j.low);};
+        // Clear each rectangle's stencil.
+        glEnable(GL_SCISSOR_TEST);glStencilMask(0xff);glClearStencil(0);
+        for(std::size_t i=first;i<last;++i){scissor(jobs[i]);glClear(GL_STENCIL_BUFFER_BIT);}
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);glDisable(GL_BLEND);
+        // Coverage for casters over one flat receiving height.
+        bool flat_state=false;
+        for(std::size_t i=first;i<last;++i) {
+            const auto& job=jobs[i];if(!job.horizontal)continue;
+            if(!flat_state) {
+                UseProgram(flat);glDisable(GL_DEPTH_TEST);
+                glStencilMask(0x80);glStencilFunc(GL_ALWAYS,0x80,0x80);glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);flat_state=true;
+            }
+            scissor(job);Uniform1f(flat_ceiling,float(job.receiving.lo.y));
+            for(auto index:job.caster->parts){const auto& p=parts[index];bind(p,flat);glDrawArrays(GL_TRIANGLES,p.first,p.count);++stats.draws;}
+        }
+        // Volume counts in rounds of at most 127 caster or 63 blocker
+        // triangles, each followed by its fold. Round k of every caster runs
+        // before round k+1 of any, so each caster's rounds keep their order.
+        rounds.clear();round_start.clear();
+        for(std::size_t i=first;i<last;++i) {
+            const auto& job=jobs[i];round_start.push_back(unsigned(rounds.size()));if(job.horizontal)continue;
+            auto add=[&](const Part& p,const std::vector<unsigned>* indices,bool subtract) {
+                const unsigned count=indices?unsigned(indices->size()):p.count,batch=subtract?63*3:127*3;
+                for(unsigned at=0;at<count;at+=batch)rounds.push_back({&p,indices,at,std::min(batch,count-at),subtract});
+            };
+            for(auto index:job.caster->parts)add(parts[index],nullptr,false);
+            if(job.receiving.hi.y-job.receiving.lo.y>1)for(const auto& r:job.receivers)add(*r.part,&r.indices,true);
+        }
+        round_start.push_back(unsigned(rounds.size()));
+        for(unsigned k=0;;++k) {
+            bool any=false;
+            for(std::size_t i=first;i<last;++i) {
+                const unsigned at=round_start[i-first]+k;if(at>=round_start[i-first+1])continue;
+                if(!any) {
+                    UseProgram(volume);glStencilMask(0x7f);glEnable(GL_DEPTH_TEST);glEnable(GL_DEPTH_CLAMP);
+                    glStencilFunc(GL_ALWAYS,0,0xff);
+                    StencilOpSeparate(GL_FRONT,GL_KEEP,GL_DECR_WRAP,GL_KEEP);StencilOpSeparate(GL_BACK,GL_KEEP,GL_INCR_WRAP,GL_KEEP);any=true;
+                }
+                const auto& r=rounds[at];
+                scissor(jobs[i]);Uniform1f(volume_ceiling,float(jobs[i].ceiling));Uniform1i(blocker,r.subtract);
+                glDepthFunc(r.subtract?GL_LESS:GL_LEQUAL);bind(*r.part,volume);
+                if(r.indices)glDrawElements(GL_TRIANGLES,r.count,GL_UNSIGNED_INT,r.indices->data()+r.first);
+                else glDrawArrays(GL_TRIANGLES,r.part->first+r.first,r.count);
+            }
+            if(!any)break;
+            glDisable(GL_DEPTH_CLAMP);glDisable(GL_DEPTH_TEST);UseProgram(fold);
+            glStencilMask(0xff);glStencilFunc(GL_NOTEQUAL,0x80,0x7f);
+            for(std::size_t i=first;i<last;++i) {
+                const unsigned at=round_start[i-first]+k;if(at>=round_start[i-first+1])continue;
+                scissor(jobs[i]);glStencilOp(GL_KEEP,GL_KEEP,rounds[at].subtract?GL_ZERO:GL_REPLACE);
+                glDrawArrays(GL_TRIANGLES,0,3);stats.draws+=2;
+            }
+        }
+        // Darken. A soft caster's feather comes first; it runs with blending
+        // off, as when the caster is drawn alone.
+        if(soft) {
+            for(std::size_t i=first;i<last;++i) {
+                glDisable(GL_BLEND);feather_job(jobs[i],scene,ns);composite_state(coverage);composite_receivers(jobs[i]);
+            }
+        } else {
+            composite_state(coverage);
+            for(std::size_t i=first;i<last;++i)composite_receivers(jobs[i]);
+        }
+        ++stats.groups;
+    }
+    // Build the per-frame receiver index (docs/SHADOWS.md#cpu-work). Cells are
+    // 16384 units, as in each source's triangle grid, over the X/Z rectangle
+    // that holds every caster footprint. A receiver part outside it cannot
+    // overlap any footprint and is left out. One covering more than 16 cells,
+    // or with a coordinate that is not finite, is a candidate for every query.
+    // Each bucket lists its parts in capture order.
+    void index_parts(){
+        auto& ix=index;ix.active=false;
+        if(!ix.enabled)return;
+        double lx=std::numeric_limits<double>::infinity(),lz=lx,hx=-lx,hz=-lx;
+        for(const auto& entry:casters){const auto& b=entry.second.bounds;
+            lx=std::min(lx,b.lo.x);lz=std::min(lz,b.lo.z);hx=std::max(hx,b.hi.x);hz=std::max(hz,b.hi.z);}
+        constexpr double limit=1e12;
+        auto usable=[&](double v){return std::isfinite(v) && std::abs(v)<limit;};
+        if(!usable(lx) || !usable(lz) || !usable(hx) || !usable(hz) || lx>hx || lz>hz)return;
+        const int cx0=cell(lx),cx1=cell(hx),cz0=cell(lz),cz1=cell(hz);
+        const std::int64_t cells=(std::int64_t(cx1)-cx0+1)*(std::int64_t(cz1)-cz0+1);
+        if(cells>65536)return;
+        ix.x0=cx0;ix.z0=cz0;ix.w=cx1-cx0+1;ix.h=cz1-cz0+1;
+        ix.start.assign(std::size_t(cells)+1,0);ix.large.clear();
+        // Classify once; the second pass fills the counted buckets.
+        auto span=[&](const Bounds& b,int& a0,int& a1,int& b0,int& b1)->int {
+            if(!usable(b.lo.x) || !usable(b.hi.x) || !usable(b.lo.z) || !usable(b.hi.z))return 2;
+            if(b.hi.x<lx || b.lo.x>hx || b.hi.z<lz || b.lo.z>hz)return 0;
+            a0=std::max(cell(b.lo.x),cx0);a1=std::min(cell(b.hi.x),cx1);
+            b0=std::max(cell(b.lo.z),cz0);b1=std::min(cell(b.hi.z),cz1);
+            return (std::int64_t(a1)-a0+1)*(std::int64_t(b1)-b0+1)>16?2:1;
+        };
+        for(unsigned i=0;i<parts.size();++i) {
+            if(!parts[i].receiver)continue;
+            int a0,a1,b0,b1;const int kind=span(parts[i].bounds,a0,a1,b0,b1);
+            if(kind==2){ix.large.push_back(i);continue;}
+            if(kind==1)for(int z=b0;z<=b1;++z)for(int x=a0;x<=a1;++x)++ix.start[std::size_t(z-cz0)*ix.w+(x-cx0)+1];
+        }
+        for(std::size_t c=1;c<ix.start.size();++c)ix.start[c]+=ix.start[c-1];
+        ix.items.resize(ix.start.back());
+        std::vector<unsigned>& fill=ix.candidates;fill.assign(ix.start.begin(),ix.start.end()-1);
+        for(unsigned i=0;i<parts.size();++i) {
+            if(!parts[i].receiver)continue;
+            int a0,a1,b0,b1;
+            if(span(parts[i].bounds,a0,a1,b0,b1)!=1)continue;
+            for(int z=b0;z<=b1;++z)for(int x=a0;x<=a1;++x)ix.items[fill[std::size_t(z-cz0)*ix.w+(x-cx0)]++]=i;
+        }
+        ix.marks.assign((parts.size()+63)/64,0);ix.active=true;
+    }
+    // Parts to test against one caster footprint, in capture order. Only
+    // called with an active index; without one, finish() walks every part.
+    const std::vector<unsigned>& candidates(const Bounds& footprint){
+        auto& ix=index;ix.candidates.clear();
+        auto mark=[&](unsigned i){ix.marks[i>>6]|=std::uint64_t(1)<<(i&63);};
+        for(unsigned i:ix.large)mark(i);
+        // The footprint's X/Z extent is its caster's, inside the indexed area.
+        const int a0=std::max(cell(footprint.lo.x),ix.x0),a1=std::min(cell(footprint.hi.x),ix.x0+ix.w-1);
+        const int b0=std::max(cell(footprint.lo.z),ix.z0),b1=std::min(cell(footprint.hi.z),ix.z0+ix.h-1);
+        for(int z=b0;z<=b1;++z)for(int x=a0;x<=a1;++x) {
+            const std::size_t c=std::size_t(z-ix.z0)*ix.w+(x-ix.x0);
+            for(unsigned k=ix.start[c];k<ix.start[c+1];++k)mark(ix.items[k]);
+        }
+        for(std::size_t w=0;w<ix.marks.size();++w)
+            for(std::uint64_t bits=ix.marks[w];bits;bits&=bits-1)ix.candidates.push_back(unsigned(w*64+__builtin_ctzll(bits)));
+        std::fill(ix.marks.begin(),ix.marks.end(),0);
+        return ix.candidates;
+    }
     void finish(){
         collecting=false;if(casters.empty())return;
+        // The check at the end must see only this pass's errors. Drawing earlier
+        // in the session can leave one pending (the loading screen's
+        // glDrawBuffer on an EGL pbuffer), and it is not a shadow failure.
+        while(glGetError()!=GL_NO_ERROR){}
         State state(*this);GLint stencil=0;glGetIntegerv(GL_STENCIL_BITS,&stencil);
         if(stencil<(cpu?2:8))throw std::runtime_error("scene stencil unavailable");
         const GLuint coverage=stencil>=8?0x80:2;
@@ -456,6 +687,7 @@ struct StencilShadows::Impl {
         // This bottom is below every selected receiver; depth clamp closes both
         // camera clipping planes as in GP1, including a camera inside a volume.
         double bottom=-16777216.;for(const auto& p:parts)bottom=std::min(bottom,p.bounds.lo.y-65536);
+        index_parts();
         if(!cpu)Uniform1f(volume_bottom,float(bottom));
         GLint ns=0;glGetIntegerv(GL_SAMPLES,&ns);
         mask_attached=false;scene_depth=0;
@@ -473,64 +705,69 @@ struct StencilShadows::Impl {
                 }
             }
         }
+        // Choose every caster's receivers and rectangle first. This makes no
+        // OpenGL call, so drawing can then be grouped (docs/SHADOWS.md#grouped-drawing).
+        jobs.clear();
         for(const auto& [owner,c]:casters){
             const double ceiling=c.category==5?c.bounds.lo.y-2:std::max(c.origin.y,c.bounds.lo.y)+32;
             Bounds footprint=c.bounds;footprint.lo.y=bottom;footprint.hi.y=ceiling;
+            // The parts to test, in capture order: the index's candidates, or
+            // every part, walked directly as before when there is no index.
+            // (Listing every part for each caster cost i686 about 0.15 ms
+            // a frame; docs/SHADOWS.md#cpu-work.)
+            const std::vector<unsigned>* nearby=index.active?&candidates(footprint):nullptr;
+            auto each_nearby=[&](auto&& visit) {
+                if(nearby){for(const unsigned i:*nearby)visit(parts[i]);}
+                else for(const auto& p:parts)visit(p);
+            };
             if(view_culling) {
                 // Every pixel this caster can darken lies in its footprint
                 // between the lowest overlapping receiver and its ceiling. If
                 // that column is off screen, skip receiver selection; the box
                 // tested below lies inside it (docs/VIEW-CULLING.md#shadows).
                 double lowest=ceiling;bool any=false;
-                for(const auto& p:parts)if(p.receiver && p.owner!=owner && p.bounds.overlaps(footprint)){any=true;lowest=std::min(lowest,p.bounds.lo.y);}
+                each_nearby([&](const Part& p) {
+                    if(p.receiver && p.owner!=owner && p.bounds.overlaps(footprint)){any=true;lowest=std::min(lowest,p.bounds.lo.y);}});
                 if(!any)continue;
                 Bounds column=footprint;column.lo.y=std::max(bottom,lowest);
                 int l,b,r,t;if(!screen_rect(column,config.shadow_softness+4,l,b,r,t)){++stats.culled;continue;}
             }
             std::vector<Receiver> receivers;
             Bounds receiving;
-            for(const auto& p:parts){if(!p.receiver||p.owner==owner||!p.bounds.overlaps(footprint))continue;
-                auto indices=select(p,footprint,receiving);if(indices.empty())continue;
+            each_nearby([&](const Part& p) {
+                if(!p.receiver||p.owner==owner||!p.bounds.overlaps(footprint))return;
+                auto indices=select(p,footprint,receiving);if(indices.empty())return;
                 stats.receivers+=indices.size()/3;receivers.push_back({&p,std::move(indices)});
-            }
+            });
             if(receivers.empty())continue;
             double alpha=((config.shadow_opacity*255+50)/100)/255.;
             if(config.shadow_distance<100){const auto d=c.origin;const double distance=std::sqrt((d.x-eye.x)*(d.x-eye.x)+(d.y-eye.y)*(d.y-eye.y)+(d.z-eye.z)*(d.z-eye.z));
                 const double t=std::clamp((distance/range-.85)/.15,0.,1.);alpha*=1-t*t*(3-2*t);}
             if(alpha<=0)continue;
             Bounds box=footprint;box.lo.y=receiving.lo.y;box.hi.y=std::min(ceiling,receiving.hi.y);
-            int left,low,right,top;
-            if(!screen_rect(box,config.shadow_softness+4,left,low,right,top))continue;
-            glEnable(GL_SCISSOR_TEST);glScissor(left,low,right-left,top-low);
-            glStencilMask(0xff);glClearStencil(0);glClear(GL_STENCIL_BUFFER_BIT);
-            glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);glDisable(GL_BLEND);
-            const bool horizontal=receiving.lo.y==receiving.hi.y;
-            if(cpu){
-                if(shader_context)UseProgram(0);
-                cpu_mask(c,receivers,ceiling,receiving,coverage);
-            }else if(horizontal){
-                UseProgram(flat);Uniform1f(flat_ceiling,float(receiving.lo.y));glDisable(GL_DEPTH_TEST);
-                glStencilMask(0x80);glStencilFunc(GL_ALWAYS,0x80,0x80);glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);
-                for(auto index:c.parts){const auto& p=parts[index];bind(p,flat);glDrawArrays(GL_TRIANGLES,p.first,p.count);++stats.draws;}
-            }else{
-                UseProgram(volume);Uniform1f(volume_ceiling,float(ceiling));
-                for(auto index:c.parts)volumes(parts[index],nullptr,false);
-                if(receiving.hi.y-receiving.lo.y>1)for(const auto& r:receivers)volumes(*r.part,&r.indices,true);
+            Job job{&c,std::move(receivers),receiving,ceiling,alpha,0,0,0,0,receiving.lo.y==receiving.hi.y};
+            if(!screen_rect(box,config.shadow_softness+4,job.left,job.low,job.right,job.top))continue;
+            jobs.push_back(std::move(job));
+        }
+        const bool soft=config.shadow_softness && post;
+        if(cpu) {
+            for(const auto& job:jobs)draw_alone(job,coverage,state.draw,ns);
+        } else {
+            // Consecutive casters whose rectangles are pairwise disjoint form
+            // one group. Every scene write is scissored to its caster's
+            // rectangle, and the feather's padded reach lies in its own
+            // textures, so no caster in a group can see another's pixels.
+            // Groups keep the casters' order, so overlapping shadows still
+            // darken in the same order. WOJ_SHADOW_BATCH=off puts each caster alone.
+            auto apart=[](const Job& a,const Job& b) {
+                return a.right<=b.left || b.right<=a.left || a.top<=b.low || b.top<=a.low;
+            };
+            for(std::size_t first=0;first<jobs.size();) {
+                std::size_t last=first+1;
+                while(batching && last<jobs.size() &&
+                      std::all_of(jobs.begin()+first,jobs.begin()+last,[&](const Job& j){return apart(j,jobs[last]);}))++last;
+                draw_group(first,last,coverage,state.draw,ns,soft);first=last;
             }
-            if(config.shadow_softness && post)feather(state.draw,viewport[0]+viewport[2],viewport[1]+viewport[3],ns,left,low,right,top);
-            glEnable(GL_SCISSOR_TEST);glScissor(left,low,right-left,top-low);
-            if(!cpu || post){UseProgram(composite);Uniform1f(opacity,float(alpha));}
-            else glColor4f(0,0,0,float(alpha));
-            glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_EQUAL);
-            glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-            glStencilMask(coverage);glStencilFunc(GL_EQUAL,coverage,coverage);glStencilOp(GL_KEEP,GL_KEEP,GL_ZERO);
-            for(const auto& r:receivers){
-                if(cpu){
-                    glLoadMatrixd(r.part->modelview.data());
-                    glVertexPointer(3,GL_FLOAT,sizeof(WorldVertex),&r.part->mesh->vertices.front().x);
-                }else bind(*r.part,composite);
-                glDrawElements(GL_TRIANGLES,r.indices.size(),GL_UNSIGNED_INT,r.indices.data());++stats.draws;}
-            ++stats.casters;for(auto i:c.parts)stats.triangles+=parts[i].count/3;
         }
         if(const auto error=glGetError();error!=GL_NO_ERROR)throw std::runtime_error("OpenGL shadow error "+std::to_string(error));
     }
@@ -548,7 +785,7 @@ bool StencilShadows::toggle(){
     return on();
 }
 bool StencilShadows::begin(Vec3 eye,int distance){
-    auto& s=*impl_;s.parts.clear();s.casters.clear();s.stats={};s.collecting=false;
+    auto& s=*impl_;s.parts.clear();s.poses.clear();s.casters.clear();s.stats={};s.collecting=false;
     if(!on()||!s.config.shadow_distance||!s.config.shadow_opacity)return false;
     s.eye=eye;s.range=int(std::int64_t(distance)*s.config.shadow_distance/100);
     glGetDoublev(GL_MODELVIEW_MATRIX,s.view.data());glGetDoublev(GL_PROJECTION_MATRIX,s.projection.data());
@@ -558,4 +795,5 @@ StencilShadows::Pose StencilShadows::pose() const{return impl_->pose();}
 void StencilShadows::capture(const WorldMesh& m,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,bool receiver,const Pose* pose){impl_->capture(m,first,count,owner,category,origin,receiver,pose);}
 void StencilShadows::finish(){try{impl_->finish();}catch(const std::exception& e){impl_->collecting=false;impl_->available=false;impl_->note=e.what();std::fprintf(stderr,"[shadows] %s; disabled for this session\n",e.what());}}
 const StencilShadows::Stats& StencilShadows::stats()const{return impl_->stats;}
+StencilShadows::Stats StencilShadows::take_stats(){const auto taken=impl_->stats;impl_->stats={};return taken;}
 }

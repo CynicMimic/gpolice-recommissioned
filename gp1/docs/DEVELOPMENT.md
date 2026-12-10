@@ -26,6 +26,14 @@ The ThinkPad T43 measures where the port is slow. Fixes must be general improvem
 
 **Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md). The dated entries below are the development record for this work, newest first.
 
+<a id="woj-reference-shadows-20261210"></a>
+
+## 10 December 2026 · Frame-rate gap assessment corrected: the WOJ reference flights had no shadows
+
+**Finding (observed).** The 9 December [frame-rate gap assessment](FRAMERATE-GAP-ASSESSMENT-20261209.md) compared GP1 with shadows on against WOJ flights that had none. Every offscreen WOJ flight turned shadows off on its first flight frame, because a stale OpenGL error from WOJ's loading screen reached its shadow pass. GP1 code and figures are unaffected. [Cause and fix in WOJ](../../gp2/docs/DEVELOPMENT.md#shadow-rewrites)
+
+**Correction.** A dated note in the assessment ([WOJ flights without shadows](FRAMERATE-GAP-ASSESSMENT-20261209.md#woj-flights-without-shadows)) gives WOJ figures with shadows working. They come from two flights each of the WOJ control players `04e4d63b…` (x86-64) and `0704d857…` (i686), flown 10 December 2026 on the same route, settings and machine. The city gap becomes 1.9–3.4 times on x86-64 (was 3.1–5.0) and 1.8–2.8 on i686 (was 3.5–6.1). The assessment's original tables are kept. Its analysis of GP1's per-face cost and its rewrite levels still hold.
+
 <a id="shadow-gpu-submission"></a>
 
 ## 10 December 2026 · Vehicle shadows: phase-ordered submission and cheaper receiver capture kept; OpenGL 4 submission built, measured and rejected

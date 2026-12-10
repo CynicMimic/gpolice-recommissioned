@@ -1390,13 +1390,24 @@ int run(int argc,char** argv) {
     Screen blur_screen=s.panel.screen;int blur_view=s.flight.view_mode;bool blur_free_camera=tools.camera_active();
     FpsCounter fps;
     FrameTimes flight_times,finish_times;
-    if(deferred) {
-        // Draw the first world at clock zero. Driver allocation and first-use
-        // shaders happen while the last completed loading frame is on screen.
-        loading.service(14);
+    // Draw the first world at clock zero, before the field clock starts.
+    // Driver allocation and first-use shaders happen while the last completed
+    // loading frame is on screen (or, launched straight into flight, before
+    // the window shows anything). With Remastered blur a discarded motion
+    // frame comes first, so its targets and shaders are ready too. Otherwise
+    // the first flight frame can take longer than the 120 ms resume guard
+    // below, which then drops the fields that frame missed
+    // (docs/FRAME-RATE.md#first-flight-frame). The plain frame is drawn last,
+    // so the picture shown at the end of loading is unchanged. A replay that
+    // continues live has already drawn its frames.
+    if(deferred || args[2].empty()) {
+        if(deferred)loading.service(14);
         sync_presentation(s,renderer);
         renderer.set_screen_offset(settings.screen_x,settings.screen_y);
+        if(settings.blur_mode==display::BlurMode::remastered)renderer.warm_motion(s.scenario,s.flight,s.panel);
         renderer.frame(s.scenario,s.flight,s.panel);
+    }
+    if(deferred) {
         if(!pump(window,nullptr,&controls))throw WindowClosed{};
         // Mode 1 chooses the entry camera on the first mission field. A
         // prepared live scene stays in the back buffer until that choice.
@@ -1664,6 +1675,9 @@ int run(int argc,char** argv) {
             row.counter_tenths=settings.show_fps && fps.ready()?fps.tenths():0;
             const auto city=renderer.take_city_stats();
             row.city_triangles=city.triangles;row.city_colour_bytes=city.colour_bytes;row.city_draws=city.draws;
+            const auto shadow=renderer.take_shadow_stats();
+            row.shadow_casters=shadow.casters;row.shadow_groups=shadow.groups;row.shadow_receivers=shadow.receivers;
+            row.shadow_draws=shadow.draws;row.shadow_culled=shadow.culled;
             row.parts=frame_parts::take();
             frame_log->write(row);
         }

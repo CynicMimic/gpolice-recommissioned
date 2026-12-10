@@ -1232,6 +1232,16 @@ void Renderer::motion_frame(const Scenario& sc,const Flight& f,const Panel& p,fl
     struct Reset {bool& active;~Reset(){active=false;}} reset{using_motion_};
     frame(sc,f,p,cursor);
 }
+// Drivers finish compiling the motion-vector variants of the scene, gather
+// and reduction shaders when they are first drawn. Draw one such frame while
+// the mission loads, so the first flight frame does not stall. Nothing of it
+// is kept: the next exposure records its own shutter and starts a new history.
+void Renderer::warm_motion(const Scenario& sc,const Flight& f,const Panel& p) {
+    if(!prepare_motion())return;
+    record_shutter_open(sc,f,p);
+    motion_frame(sc,f,p,1.f,nullptr);
+    reset_shutter_history();
+}
 void Renderer::motion_world() const {
     if(using_motion_){object_motion_=motion_.world;scene_shader_->motion_view(object_motion_.data(),1);}
 }

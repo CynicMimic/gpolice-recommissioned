@@ -93,6 +93,8 @@ public:
         // Static city triangles submitted and colour bytes uploaded for this
         // frame (Renderer::take_city_stats, docs/THINKPAD-FLIGHT-PERFORMANCE.md).
         unsigned long long city_triangles=0,city_colour_bytes=0,city_draws=0;
+        // Vehicle shadows drawn this frame (StencilShadows::Stats, docs/SHADOWS.md).
+        unsigned shadow_casters=0,shadow_groups=0,shadow_receivers=0,shadow_draws=0,shadow_culled=0;
         // WOJ_FRAME_PARTS: the drawn frame split into parts (docs/FRAME-PARTS.md).
         // Written as part_*_ms columns only when timing is on.
         frame_parts::Times parts{};

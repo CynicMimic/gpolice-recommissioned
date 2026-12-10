@@ -351,6 +351,8 @@ public:
     bool plan_shutter_history(const Flight&,const Panel&,double now_ms,double middle_ms,double early_ms);
     void record_shutter_open(const Scenario&,const Flight&,const Panel&);
     void motion_frame(const Scenario&,const Flight&,const Panel&,float middle,const SDL_Point* cursor);
+    // One Remastered-blur frame before flight, discarded (docs/FRAME-RATE.md#first-flight-frame).
+    void warm_motion(const Scenario&,const Flight&,const Panel&);
     struct ExposurePass {
         woj::frontend::FlightExposure& shutter;
         woj::frontend::FlightExposure::Sample sample;
@@ -410,6 +412,7 @@ public:
         return enabled;
     }
     StencilShadows::Stats shadow_stats() const {return shadows_?shadows_->stats():StencilShadows::Stats{};}
+    StencilShadows::Stats take_shadow_stats() {return shadows_?shadows_->take_stats():StencilShadows::Stats{};}
     void set_bloom_on(bool on) {bloom_switch_=on;}
     bool bloom_on() const {return bloom() && bloom_switch_;}
     // Catalogue rows that matched this mission's textures, rows whose TEX id is

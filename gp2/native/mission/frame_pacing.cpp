@@ -78,7 +78,8 @@ FrameTimes::Summary FrameTimes::summary() const {
 
 FrameLog::FrameLog(const std::string& path):out_(path) {
     if(out_)out_<<"frame,field,screen,start_ms,present_ms,interval_ms,draw_ms,swap_ms,blend_time_ms,alpha,blended,"
-                  "field_late_ms,pacing,refresh_hz,counter_fps,queue_wait_ms,unfinished,finished_frame,finished_latency_ms,city_triangles,city_colour_bytes,city_draws";
+                  "field_late_ms,pacing,refresh_hz,counter_fps,queue_wait_ms,unfinished,finished_frame,finished_latency_ms,city_triangles,city_colour_bytes,city_draws,"
+                  "shadow_casters,shadow_groups,shadow_receivers,shadow_draws,shadow_culled";
     parts_=frame_parts::enabled();
     if(out_ && parts_)for(std::size_t i=0;i<frame_parts::part_count;++i)out_<<",part_"<<frame_parts::name(frame_parts::Part(i))<<"_ms";
     if(out_)out_<<'\n';
@@ -97,6 +98,7 @@ void FrameLog::write(const Row& r) {
     else out_<<',';
     out_.unsetf(std::ios::floatfield);
     out_<<','<<r.city_triangles<<','<<r.city_colour_bytes<<','<<r.city_draws;
+    out_<<','<<r.shadow_casters<<','<<r.shadow_groups<<','<<r.shadow_receivers<<','<<r.shadow_draws<<','<<r.shadow_culled;
     if(parts_) {
         out_<<std::fixed<<std::setprecision(3);
         for(const double t:r.parts)out_<<','<<t*1000;
