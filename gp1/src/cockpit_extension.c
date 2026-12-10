@@ -24,11 +24,15 @@ int gp_cockpit_extension_enabled(void){
 }
 static void draw_facets(uint32_t tr,unsigned start,unsigned end);
 void gp_cockpit_extension_draw(uint32_t record){
- if(!record||record>UINT32_MAX-0x1cu||!gp_cockpit_extension_enabled())return;
+ if(!record||record>UINT32_MAX-0x1cu)return;
  uint32_t payload=word(record+0x14),loc=payload>40?word(payload-12):0;
  /* Both original ship tables select these two identical interior variants.
-  * The archived exterior hulls and shadows cannot enter this branch. */
+  * The archived exterior hulls and shadows cannot enter this branch. Every
+  * drawn model passes here, so the location is tested before the switch and
+  * phase (9 December 2026): both tests only read, and getenv per model cost
+  * more than the reads with High traffic. */
  if(loc!=0x2e0d9345u&&loc!=0x2e134505u)return;
+ if(!gp_cockpit_extension_enabled())return;
  if(payload>UINT32_MAX-16u)return;
  uint16_t shape[4];if(!read_bytes(payload+8,shape,sizeof shape)||shape[0]!=539||shape[1]!=157||shape[2]!=245||shape[3]!=89)return;
  /* Braces and sills stay behind the original centre instruments. */

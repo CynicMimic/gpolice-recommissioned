@@ -1,0 +1,32 @@
+# The Mission 1 shadow flight (shadow-mission1.txt) with three screenshots, for
+# before/after picture checks of shadow changes (10 December 2026; see
+# docs/SHADOW-GPU-20261210.md). Run it with GP_BENCH_STEP_MS so every player
+# saves the same game frame, and GP_BENCH_CAPTURE_DIR naming an absolute,
+# private folder. Each capture reads the frame back: not for frame rates.
+section boot
+menu
+until-game Return 1500 180000
+section intro
+until-no-world 100 60000
+section load
+until-world 100 1000 120000
+section city-turn
+down D
+sleep 6000
+capture city-turn
+sleep 6000
+up D
+section city-ahead
+sleep 10000
+capture city-ahead
+sleep 10000
+section dive
+down Down
+sleep 3000
+up Down
+section ground
+sleep 6000
+capture ground
+sleep 6000
+section end
+quit

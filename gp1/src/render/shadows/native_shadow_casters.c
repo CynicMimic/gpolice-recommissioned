@@ -5,23 +5,73 @@
 typedef struct {uint32_t model,location;size_t bytes;const gp_vehicle_source *source;} Entry;
 static Entry *entries;
 static size_t count,capacity;
+/* Model -> registry position (9 December 2026, traffic density). High traffic
+ * registers about 250 models, and the animation hook looked each one up by a
+ * linear search once a frame. Positions are stored plus one (0 = empty) in an
+ * open-addressed table at least twice the registry's capacity. Removal shifts
+ * later entries down to keep the registry's order, which is the order casters
+ * are emitted in, so it refills the table; creation and removal are model
+ * lifetime events, far rarer than lookups. GP_CASTER_INDEX=0 restores the
+ * linear searches and the late Medium-tier rejection for comparisons. */
+static uint32_t *slots;
+static unsigned slot_bits;
+int gp_native_shadow_caster_index_enabled(void){
+    static int enabled=-1;
+    if(enabled<0){const char *v=getenv("GP_CASTER_INDEX");enabled=!(v&&!strcmp(v,"0"));}
+    return enabled;
+}
+static size_t slot_of(uint32_t model){return (uint32_t)(model*0x9e3779b1u)>>(32-slot_bits);}
+static void index_insert(size_t position){
+    size_t mask=((size_t)1<<slot_bits)-1;
+    for(size_t i=slot_of(entries[position].model);;i=(i+1)&mask)
+        if(!slots[i]){slots[i]=(uint32_t)position+1;return;}
+}
+/* A table of the right size is cleared and refilled in place, so removal never
+ * allocates. Without memory for a new table, entry_of searches linearly. */
+static void index_rebuild(void){
+    if(!capacity||!gp_native_shadow_caster_index_enabled()){free(slots);slots=NULL;slot_bits=0;return;}
+    unsigned bits=9;while(((size_t)1<<bits)<2*capacity)bits++;
+    if(slots&&bits==slot_bits)memset(slots,0,((size_t)1<<bits)*sizeof *slots);
+    else{
+        free(slots);slot_bits=0;
+        if(!(slots=calloc((size_t)1<<bits,sizeof *slots)))return;
+        slot_bits=bits;
+    }
+    for(size_t i=0;i<count;i++)index_insert(i);
+}
+/* The entry for a live model, or NULL. Models are unique in the registry. */
+static Entry *entry_of(uint32_t model){
+    if(!slots){
+        for(size_t i=0;i<count;i++)if(entries[i].model==model)return entries+i;
+        return NULL;
+    }
+    size_t mask=((size_t)1<<slot_bits)-1;
+    for(size_t i=slot_of(model);slots[i];i=(i+1)&mask)
+        if(entries[slots[i]-1].model==model)return entries+slots[i]-1;
+    return NULL;
+}
 size_t gp_native_shadow_casters_count(void){return count;}
 void gp_native_shadow_caster_created(uint32_t model){
-    if(!model)return;
-    for(size_t i=0;i<count;i++)if(entries[i].model==model)return;
-    if(count==capacity){
+    if(!model||entry_of(model))return;
+    int grown=count==capacity;
+    if(grown){
         size_t next=capacity?capacity*2:256;
         Entry *p=realloc(entries,next*sizeof *p);
         if(!p){fprintf(stderr,"[vehicle-shadow] Cannot retain model lifetime registry\n");abort();}
         entries=p;capacity=next;
     }
     entries[count++]=(Entry){.model=model};
+    if(grown)index_rebuild();
+    else if(slots)index_insert(count-1);
 }
 void gp_native_shadow_caster_destroyed(uint32_t model){
-    for(size_t i=0;i<count;i++)if(entries[i].model==model){
-        memmove(entries+i,entries+i+1,(count-i-1)*sizeof *entries);count--;break;
+    Entry *e=entry_of(model);
+    if(e){
+        size_t i=(size_t)(e-entries);
+        memmove(entries+i,entries+i+1,(count-i-1)*sizeof *entries);count--;
+        index_rebuild();
     }
-    if(!count){free(entries);entries=NULL;capacity=0;}
+    if(!count){free(entries);entries=NULL;capacity=0;index_rebuild();}
 }
 static int word(const gp_native_shadow_caster_io *io,uint32_t a,uint32_t *v){
     return a&&a<=UINT32_MAX-4&&io->read(a,v,4);
@@ -56,6 +106,17 @@ int gp_native_shadow_caster_allowed(int (*read)(uint32_t,void *,size_t),
     /* Original CivCar constructor 41337F installs 50066C. Unlike asset
      * names this identifies actual ambient traffic, even with shared shapes. */
     return owner&&read(owner,&type,4)&&type!=0x50066c;
+}
+int gp_native_shadow_caster_excluded(int (*read)(uint32_t,void *,size_t),uint32_t model,unsigned setting){
+    if(setting<3||setting>5)return 1;
+    if(setting>=4)return 0;
+    /* Setting 3's owner test, which gp_native_shadow_caster_allowed applies
+     * after its source tests: it rejects ambient traffic whatever the source. */
+    uint32_t owner=gp_native_shadow_caster_owner(read,model),type;
+    return !(owner&&read(owner,&type,4)&&type!=0x50066c);
+}
+static int excluded(const gp_native_shadow_caster_io *io,uint32_t model){
+    return io->excluded&&gp_native_shadow_caster_index_enabled()&&io->excluded(model);
 }
 static int allowed(const gp_native_shadow_caster_io *io,Entry *e){
     if(!io->allowed)return 1;
@@ -120,8 +181,8 @@ uint32_t gp_native_shadow_caster_needs_animation(const gp_native_shadow_caster_i
     if(type==0x51e244){
         if(!word(io,model+0x18,&model)||!model||model>UINT32_MAX-0x9c)return 0;
     }else if(type!=0x51e22c)return 0;
-    Entry *e=NULL;for(size_t i=0;i<count;i++)if(entries[i].model==model){e=entries+i;break;}
-    if(!e||player_owned(io,model,player)||!source_ready(io,e)||!allowed(io,e))return 0;
+    Entry *e=entry_of(model);
+    if(!e||excluded(io,model)||player_owned(io,model,player)||!source_ready(io,e)||!allowed(io,e))return 0;
     /* The position is also lazily evaluated. Use the original current-tick
      * transform refresh before distance testing; a last-drawn origin can be
      * wrong for a never-seen or moving offscreen vehicle. No animation runs here. */
@@ -140,7 +201,10 @@ size_t gp_native_shadow_casters_collect(const gp_native_shadow_caster_io *io,uin
     size_t emitted=0;
     for(size_t i=0;i<count;i++){
         Entry *e=entries+i;
-        if(io->seen(io->context,e->model)||player_owned(io,e->model,player)||!source_ready(io,e)||!allowed(io,e))continue;
+        /* Every test before the refresh only reads, so their order does not
+         * change which models are refreshed or emitted, nor the emit order. */
+        if(io->seen(io->context,e->model)||excluded(io,e->model)||player_owned(io,e->model,player)||
+           !source_ready(io,e)||!allowed(io,e))continue;
         /* Same source transform refresh used by 47A48C, independent of its
          * subsequent queue/frustum rejection. Destruction removes the entry. */
         io->refresh(e->model,tick);

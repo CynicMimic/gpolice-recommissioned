@@ -226,6 +226,8 @@ def main():
         for key in ('GP_HEADLESS','GP_AUTOPLAY','GP_SETUP','GP_NATIVE_CONFIG','GP_NATIVE_RENDER_DIAGNOSTIC','GP_TRACE','HLE_MSGTRACE','HLE_FILETRACE'):
             env.pop(key,None)
         if args.skip_startup and not args.setup:env['GP_AUTOPLAY']='1'
+        # [Diagnostics] AttractLog writes beside run.log (docs/ATTRACT-DEMOS.md#diagnostic-log).
+        env['GP_ATTRACT_LOG_DIR']=str(output)
         if args.setup:env['GP_SETUP']='1'
         if args.video=='auto':env.pop('SDL_VIDEODRIVER',None)
         else:env['SDL_VIDEODRIVER']=args.video

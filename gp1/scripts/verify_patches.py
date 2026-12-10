@@ -2,7 +2,9 @@
 """Apply all portable source patches to pristine pinned files and compare them.
 
 Uses only the existing local upstream Git objects; never resets the checkout.
-The scheduling patch is last, matching bootstrap.sh's dependency order.
+The scheduling patch comes after the others, followed by the owner-read patch
+(9 December 2026), which was made against the fully patched tree; bootstrap.sh
+uses this order through --apply.
 """
 from pathlib import Path
 import argparse, json, os, subprocess, tempfile
@@ -15,8 +17,8 @@ root=Path(__file__).resolve().parents[1]
 upstream=root/'third_party/pcrecomp'
 pin=(root/'evidence/pcrecomp-commit.txt').read_text().strip()
 patches=sorted((root/'patches').glob('*.patch'))
-last=root/'patches/pcrecomp-backedge-yield.patch'
-patches.remove(last);patches.append(last)
+tail=[root/'patches/pcrecomp-backedge-yield.patch',root/'patches/pcrecomp-owner-reads.patch']
+for last in tail:patches.remove(last);patches.append(last)
 paths=set()
 for patch in patches:
     for line in patch.read_text().splitlines():

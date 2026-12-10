@@ -60,7 +60,10 @@ void gp_native_shadow_debug_input(int down,int active,unsigned generation){
         live.muted?"OFF":"ON");
 }
 static int read_bytes(uint32_t address,void *out,size_t n){
-    return address && address<=UINT32_MAX-n && hle_vm_read(address,out,n);
+    static int owned=-1; /* GP_OWNED_READS=0: the checked path, as in oem_runtime.c */
+    if(owned<0){const char *v=getenv("GP_OWNED_READS");owned=!(v&&!strcmp(v,"0"));}
+    if(!owned)return address && address<=UINT32_MAX-n && hle_vm_read(address,out,n);
+    return address && address<=UINT32_MAX-n && hle_vm_read_owned(address,out,n);
 }
 static int word(uint32_t address,uint32_t *out){
     uint8_t b[4];if(!read_bytes(address,b,4))return 0;
@@ -74,6 +77,11 @@ static int source_craft(uint32_t slot){
 static int enhanced(void){return live.enabled&&!live.muted&&live.setting>=2;}
 static int caster_allowed(uint32_t model,const gp_vehicle_source *source){
     return enhanced()&&gp_native_shadow_caster_allowed(read_bytes,model,source,live.setting);
+}
+/* caster_allowed rejects the model whatever its source: without enhanced
+ * shadows, and for ambient traffic at Medium (setting 3). */
+static int caster_excluded(uint32_t model){
+    return !enhanced()||gp_native_shadow_caster_excluded(read_bytes,model,live.setting);
 }
 static uint32_t shadow_range(void){
     uint32_t overall;
@@ -371,7 +379,8 @@ uint8_t gp_native_shadow_animation_visibility(uint32_t flags,uint8_t current){
        !word(0x541d60,&view)||!view||view>UINT32_MAX-0x22||
        !read_bytes(view+0x16,eye,sizeof eye))return current;
     distance=gp_shadow_distance_limit(distance,live.distance_percent);
-    const gp_native_shadow_caster_io io={.read=read_bytes,.refresh=refresh_caster,.allowed=caster_allowed};
+    const gp_native_shadow_caster_io io={.read=read_bytes,.refresh=refresh_caster,.allowed=caster_allowed,
+        .excluded=caster_excluded};
     uint32_t model=gp_native_shadow_caster_needs_animation(&io,flags-0x7c,player,tick,eye,distance);
     if(!model)return current;
     if(live.trace){
@@ -412,7 +421,8 @@ static void collect_casters(void){
     collection.distance=gp_shadow_distance_limit(collection.distance,live.distance_percent);
     if(!collection.distance)return;
     vehicle_camera();collection.added=0;
-    const gp_native_shadow_caster_io io={read_bytes,refresh_caster,caster_seen,emit_caster,live.vehicles,caster_allowed};
+    const gp_native_shadow_caster_io io={read_bytes,refresh_caster,caster_seen,emit_caster,live.vehicles,caster_allowed,
+        caster_excluded};
     size_t examined=gp_native_shadow_casters_collect(&io,player,tick);
     if(live.trace){static unsigned frame,hits;if(++frame%120==0||(collection.added&&hits++<12))fprintf(stderr,
         "[vehicle-shadow-offscreen] registered=%zu candidates=%zu added=%u distance=%u\n",

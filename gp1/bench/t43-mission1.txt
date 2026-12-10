@@ -7,8 +7,10 @@
 section boot
 menu
 until-game Return 1500 180000
-section intro          # original mission-start view and cockpit start-up
-sleep 9000
+section intro          # original mission-start view: about 6 s with the city drawn
+until-no-world 100 60000
+section load           # frames without the city, then the city loads (9 December 2026)
+until-world 100 1000 120000
 section city-turn      # hovering, turning right across the city
 down D
 sleep 12000

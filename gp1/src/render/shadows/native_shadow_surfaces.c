@@ -2,6 +2,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__SSE2_MATH__)
+#include <emmintrin.h>
+#endif
 /* Only opaque, nonvertical triangles near the current caster are retained.
  * Unproject the submitted RHW/XY, so receiver planes match the visible mesh,
  * including its original fixed-point transform and projection rounding. */
@@ -80,14 +83,78 @@ static int unproject(const gp_native_shadow_surfaces *s,const gp_render_vertex *
     }
     return 1;
 }
+/* Unproject every vertex of a face, two at a time where the target's double
+ * maths is SSE2 (x86-64, and the i686 build's -mfpmath=sse). Each lane
+ * performs unproject()'s IEEE operations in the same order on the same
+ * operands, so every coordinate and usable flag is bit-identical
+ * (10 December 2026). The receiver test compares both on random cameras. */
+static void unproject_all(const gp_native_shadow_surfaces *s,const gp_render_vertex *v,size_t n,
+    double (*points)[3],unsigned char *usable){
+    size_t i=0;
+#if defined(__SSE2_MATH__)
+    const float ox=(float)s->camera.view.origin_x,oy=(float)s->camera.view.origin_y;
+    const __m128d sixteen=_mm_set1_pd(16.),fx=_mm_set1_pd((double)s->camera.focal_x),
+        fy=_mm_set1_pd((double)s->camera.focal_y),limit=_mm_set1_pd((double)0x700000),sign=_mm_set1_pd(-0.);
+    __m128d position[3],inverse[3][3];
+    for(unsigned k=0;k<3;k++){
+        position[k]=_mm_set1_pd((double)s->camera.position[k]);
+        for(unsigned j=0;j<3;j++)inverse[k][j]=_mm_set1_pd(s->inverse[k][j]);
+    }
+    for(;i+1<n;i+=2){
+        const gp_render_vertex *a=v+i,*b=v+i+1;
+        /* Lane 0 is vertex i, lane 1 vertex i+1. Float differences first,
+         * as in unproject(); doubling by addition equals multiplying by 2. */
+        __m128d z=_mm_div_pd(sixteen,_mm_set_pd((double)b->reciprocal_w,(double)a->reciprocal_w));
+        __m128d dx=_mm_set_pd((double)(b->x-ox),(double)(a->x-ox));
+        __m128d dy=_mm_set_pd((double)(oy-b->y),(double)(oy-a->y));
+        __m128d q0=_mm_div_pd(_mm_mul_pd(_mm_add_pd(dx,dx),z),fx);
+        __m128d q1=_mm_div_pd(_mm_mul_pd(_mm_add_pd(dy,dy),z),fy);
+        int inside=3;
+        for(unsigned k=0;k<3;k++){
+            __m128d p=_mm_add_pd(position[k],_mm_mul_pd(inverse[k][0],q0));
+            p=_mm_add_pd(p,_mm_mul_pd(inverse[k][1],q1));
+            p=_mm_add_pd(p,_mm_mul_pd(inverse[k][2],z));
+            _mm_storel_pd(&points[i][k],p);_mm_storeh_pd(&points[i+1][k],p);
+            /* Ordered |p| <= limit: false for NaN and infinity, as the
+             * scalar isfinite and magnitude tests. */
+            inside&=_mm_movemask_pd(_mm_cmple_pd(_mm_andnot_pd(sign,p),limit));
+        }
+        usable[i]=(unsigned char)((inside&1)&&isfinite(a->reciprocal_w)&&a->reciprocal_w>0);
+        usable[i+1]=(unsigned char)((inside&2)&&isfinite(b->reciprocal_w)&&b->reciprocal_w>0);
+    }
+#endif
+    for(;i<n;i++)usable[i]=(unsigned char)unproject(s,&v[i],points[i]);
+}
+int gp_native_shadow_surfaces_unproject_paired(void){
+#if defined(__SSE2_MATH__)
+    return 1;
+#else
+    return 0;
+#endif
+}
+size_t gp_native_shadow_surfaces_unproject_check(const gp_native_shadow_camera *c,const gp_render_vertex *v,size_t n,size_t *kept){
+    gp_native_shadow_surfaces *s=create(1);if(!s)return (size_t)-1;
+    const int32_t origin[3]={0};gp_native_shadow_surfaces_begin(s,c,origin,0);
+    size_t differ=s->valid?0:(size_t)-1;
+    double batch[256][3],one[3];unsigned char usable[256];
+    for(size_t first=0;s->valid&&first<n;first+=256){
+        size_t m=n-first<256?n-first:256;
+        unproject_all(s,v+first,m,batch,usable);
+        for(size_t i=0;i<m;i++){
+            int u=unproject(s,v+first+i,one);if(kept)*kept+=(size_t)u;
+            if(u!=usable[i]||(u&&memcmp(one,batch[i],sizeof one)))differ++;
+        }
+    }
+    gp_native_shadow_surfaces_destroy(s);return differ;
+}
 void gp_native_shadow_surfaces_add(gp_native_shadow_surfaces *s,
     const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t count){
     gp_native_shadow_surfaces_add_pair(s,NULL,v,n,idx,count);
 }
-static int eligible(const gp_native_shadow_surfaces *s,const Surface *t,double miny){
+static int eligible(const gp_native_shadow_surfaces *s,double minx,double maxx,double minz,double maxz,double miny){
     return s&&s->valid&&!s->overflow&&miny<s->ceiling&&
-        t->maxx>=s->x-s->radius&&t->minx<=s->x+s->radius&&
-        t->maxz>=s->z-s->radius&&t->minz<=s->z+s->radius;
+        maxx>=s->x-s->radius&&minx<=s->x+s->radius&&
+        maxz>=s->z-s->radius&&minz<=s->z+s->radius;
 }
 static void retain(gp_native_shadow_surfaces *s,const Surface *t){
     if(s->count==s->capacity){s->count=0;s->overflow=1;return;}
@@ -109,55 +176,55 @@ void gp_native_shadow_surfaces_add_pair(gp_native_shadow_surfaces *s,gp_native_s
      * unprojection across their fan triangles. */
     double points[256][3];unsigned char usable[256];
     if(n>256)return;
-    for(size_t i=0;i<n;i++)usable[i]=(unsigned char)unproject(s,&v[i],points[i]);
+    unproject_all(s,v,n,points,usable);
     Surface scratch;
     for(size_t i=0;i+2<count;i+=3){
-        /* Second pass, 3 December 2026: assemble the triangle directly in the
-         * next free slot when the primary collector has room. Every field read
-         * later is assigned below; a rejected triangle leaves count unchanged,
-         * and a full collector still takes the original overflow path. */
-        Surface *slot=s->count<s->capacity?&s->surfaces[s->count]:&scratch;
-        Surface *tp=slot;
-#define t (*tp)
-        int valid=1;
+        /* Third pass, 10 December 2026: bounds, eligibility and the vertical
+         * test read the unprojected points in place, and only an accepted
+         * triangle writes its record (the next free slot when the primary
+         * collector has room, as before). The values and their order of
+         * computation are unchanged; a rejected triangle writes nothing. */
+        const double *q[3];int valid=1;
         for(unsigned j=0;j<3;j++){
             if(idx[i+j]>=n||!usable[idx[i+j]]){valid=0;break;}
-            memcpy(t.p[j],points[idx[i+j]],sizeof t.p[j]);
-            const gp_render_vertex *original=&v[idx[i+j]];
-            t.screen[j][0]=original->x;t.screen[j][1]=original->y;
-            t.screen[j][2]=original->depth;t.screen[j][3]=original->reciprocal_w;
+            q[j]=points[idx[i+j]];
         }
         if(!valid)continue;
-        t.minx=t.maxx=t.p[0][0];t.minz=t.maxz=t.p[0][2];
-        double miny=t.p[0][1];
-        t.maxy=miny;
+        double minx=q[0][0],maxx=minx,minz=q[0][2],maxz=minz,miny=q[0][1],maxy=miny;
         for(unsigned j=1;j<3;j++){
             /* unproject already proved every coordinate finite. Comparisons
              * avoid libm calls without changing any bound or vertex value. */
-            if(t.p[j][0]<t.minx)t.minx=t.p[j][0];
-            if(t.p[j][0]>t.maxx)t.maxx=t.p[j][0];
-            if(t.p[j][2]<t.minz)t.minz=t.p[j][2];
-            if(t.p[j][2]>t.maxz)t.maxz=t.p[j][2];
-            if(t.p[j][1]<miny)miny=t.p[j][1];
-            if(t.p[j][1]>t.maxy)t.maxy=t.p[j][1];
+            if(q[j][0]<minx)minx=q[j][0];
+            if(q[j][0]>maxx)maxx=q[j][0];
+            if(q[j][2]<minz)minz=q[j][2];
+            if(q[j][2]>maxz)maxz=q[j][2];
+            if(q[j][1]<miny)miny=q[j][1];
+            if(q[j][1]>maxy)maxy=q[j][1];
         }
-        t.miny=miny;
-        int first=eligible(s,&t,miny),second=eligible(other,&t,miny);
+        int first=eligible(s,minx,maxx,minz,maxz,miny),second=eligible(other,minx,maxx,minz,maxz,miny);
         if(!first&&!second)continue;
-        double a[3],b[3];for(unsigned j=0;j<3;j++){a[j]=t.p[1][j]-t.p[0][j];b[j]=t.p[2][j]-t.p[0][j];}
-        for(unsigned j=0;j<3;j++)t.normal[j]=a[(j+1)%3]*b[(j+2)%3]-a[(j+2)%3]*b[(j+1)%3];
-        double length=sqrt(t.normal[0]*t.normal[0]+t.normal[1]*t.normal[1]+t.normal[2]*t.normal[2]);
-        if(length<1e-6||fabs(t.normal[1])<length*1e-4)continue;
-        t.area=-t.normal[1];
-        double sign=t.normal[1]<0?-1:1;
-        for(unsigned j=0;j<3;j++)t.normal[j]*=sign/length;
-        t.owner=0;
-        if(second)retain(other,&t);
-        if(first){
-            if(tp==&s->surfaces[s->count]){s->surfaces[s->count++].owner=s->owner;s->indexed=0;}
-            else retain(s,&t);
+        double a[3],b[3],normal[3];
+        for(unsigned j=0;j<3;j++){a[j]=q[1][j]-q[0][j];b[j]=q[2][j]-q[0][j];}
+        for(unsigned j=0;j<3;j++)normal[j]=a[(j+1)%3]*b[(j+2)%3]-a[(j+2)%3]*b[(j+1)%3];
+        double length=sqrt(normal[0]*normal[0]+normal[1]*normal[1]+normal[2]*normal[2]);
+        if(length<1e-6||fabs(normal[1])<length*1e-4)continue;
+        Surface *t=s->count<s->capacity?&s->surfaces[s->count]:&scratch;
+        for(unsigned j=0;j<3;j++){
+            memcpy(t->p[j],q[j],sizeof t->p[j]);
+            const gp_render_vertex *original=&v[idx[i+j]];
+            t->screen[j][0]=original->x;t->screen[j][1]=original->y;
+            t->screen[j][2]=original->depth;t->screen[j][3]=original->reciprocal_w;
         }
-#undef t
+        t->minx=minx;t->maxx=maxx;t->minz=minz;t->maxz=maxz;t->miny=miny;t->maxy=maxy;
+        t->area=-normal[1];
+        double sign=normal[1]<0?-1:1;
+        for(unsigned j=0;j<3;j++)t->normal[j]=normal[j]*(sign/length);
+        t->owner=0;
+        if(second)retain(other,t);
+        if(first){
+            if(t==&s->surfaces[s->count]){s->surfaces[s->count++].owner=s->owner;s->indexed=0;}
+            else retain(s,t);
+        }
     }
 }
 static unsigned bucket(int x,int z){

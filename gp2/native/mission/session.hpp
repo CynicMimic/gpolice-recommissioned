@@ -104,6 +104,7 @@ public:
     void set_gameplay_follows_display(bool follow) {gameplay_follows_display_=follow;}
     // [Camera] FOVDegrees (0 = PAL projection). Presentation, and gameplay with GameplayView = auto.
     void set_civilian_collisions(bool enabled) {collision_.civilian_ship_collisions=enabled;}
+    bool civilian_collisions() const {return collision_.civilian_ship_collisions;}
     void set_fov_degrees(int degrees) {fov_degrees_=degrees;}
     const CivilianRange& civilian_range() const {return civilian_range_;}
     display::TrafficDensity traffic_density() const {return traffic_density_;}

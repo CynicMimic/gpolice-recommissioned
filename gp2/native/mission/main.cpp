@@ -1133,6 +1133,14 @@ int run(int argc,char** argv) {
     mission_activity(s,"mission ready",0);
     // Historical pad routes were recorded with the original PAL contact rules.
     s.set_civilian_collisions(settings.civilian_ship_collisions && args[2].empty() && !mission_input && !s.scenario.cinematic);
+    // Verification reads this line to confirm the attract/movie exemption (docs/ATTRACT-DEMOS.md).
+    auto log_civilian_collisions=[&] {
+        std::cerr<<"[traffic] Civilian vehicle collisions: "<<(s.civilian_collisions()?"on":"off")<<" (setting "
+                 <<(settings.civilian_ship_collisions?"on":"off")
+                 <<(!settings.civilian_ship_collisions || s.civilian_collisions()?"":s.scenario.cinematic?
+                    "; scripted scene uses the original PAL rules":"; recorded route uses the original PAL rules")<<")\n";
+    };
+    log_civilian_collisions();
     s.set_fov_degrees(settings.fov_degrees);
     {
         const auto cars=s.civilian_capacity();
@@ -1171,6 +1179,7 @@ int run(int argc,char** argv) {
         replay(args[2],args[3],s,renderer,window,settings);
         if(!options.replay_to_menu)return 0;
         s.set_civilian_collisions(settings.civilian_ship_collisions && !s.scenario.cinematic);
+        log_civilian_collisions();
         audio.silence();s.set_last_pad(0);
     }
     woj::debug::DebugTools::Host debug_host;
@@ -1494,6 +1503,9 @@ int run(int argc,char** argv) {
                 } else {
                     const bool attract_input=attract_playback && (navigation.step || navigation.adjust || navigation.wheel || controls.trace().keys);
                     if(s.scenario.cinematic && !options.return_menu.empty() && (in.player.confirm || in.player.back || in.player.pause || in.click || attract_input || s.panel.screen==Screen::result)) {
+                        std::cerr<<(attract_playback?"[attract] Scene":"[movie] Scene")<<" ends at field "<<s.fields<<", clock "<<s.scenario.source_clock()<<": "
+                                 <<(s.panel.screen!=Screen::result?"player input":s.scenario.result==MissionResult::success?"scripted success":
+                                    s.scenario.result==MissionResult::failure?"scripted failure":"scripted end")<<'\n';
                         if(options.return_menu=="parent-debrief") {quit=true;break;}
                         launch_route(options,control_config.config,campaign,"menu",0,options.return_menu);
                     }

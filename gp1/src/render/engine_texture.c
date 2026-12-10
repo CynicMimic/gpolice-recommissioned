@@ -28,6 +28,9 @@ struct gp_engine_textures {
     uint32_t menu_shadow_gpu;
     int refreshing;
 };
+static uint64_t resource_generation=1;
+uint64_t gp_engine_resource_generation(void){return resource_generation;}
+void gp_engine_resource_changed(void){resource_generation++;}
 static unsigned handle_bucket(uint32_t handle){
     handle^=handle>>16;handle*=0x7feb352du;
     handle^=handle>>15;handle*=0x846ca68bu;
@@ -99,10 +102,12 @@ int gp_engine_texture_decode(const gp_engine_texture_description *d,const gp_eng
 }
 void gp_engine_image_free(gp_engine_image *image){if(image){free(image->rgba);memset(image,0,sizeof *image);}}
 gp_engine_textures *gp_engine_textures_create(const gp_engine_resources *resources){
+    gp_engine_resource_changed();
     if(!resources || !resources->acquire || !resources->release)return NULL;
     gp_engine_textures *cache=calloc(1,sizeof *cache);if(cache)cache->resources=*resources;return cache;
 }
 void gp_engine_textures_destroy(gp_engine_textures *cache){
+    gp_engine_resource_changed();
     if(!cache)return;
     for(unsigned i=0;i<TEXTURE_CAPACITY;i++){if(cache->entries[i].gpu)gp_render_texture_release(cache->entries[i].gpu);free(cache->entries[i].source);}
     if(cache->menu_shadow_gpu)gp_render_texture_release(cache->menu_shadow_gpu);
@@ -128,6 +133,7 @@ static int retire_reused_address(gp_engine_textures *cache,texture_entry *slot,
     return 1;
 }
 int gp_engine_texture_stage(gp_engine_textures *cache,uint32_t handle,int nearest,int *changed,char *error,size_t error_size){
+    gp_engine_resource_changed();
     if(!cache||!handle||!changed||(nearest!=0&&nearest!=1))return fail(error,error_size,"Invalid native texture stage");
     unsigned existing=handle_slot(cache,handle);
     texture_entry *slot=existing?&cache->entries[existing-1]:NULL;
@@ -164,6 +170,7 @@ int gp_engine_texture_metadata(const gp_engine_textures *cache,uint32_t handle,g
     *out=(gp_engine_texture){e->gpu,e->width,e->height,e->flags,e->descriptor_revision};return 1;
 }
 int gp_engine_texture_ensure(gp_engine_textures *cache,uint32_t handle,char *error,size_t error_size){
+    gp_engine_resource_changed();
     if(!cache||!handle)return fail(error,error_size,"Missing staged native texture");
     unsigned slot=handle_slot(cache,handle);if(!slot)return fail(error,error_size,"Missing staged native texture");
     texture_entry *e=&cache->entries[slot-1];
@@ -179,6 +186,7 @@ static int is_menu_target(const gp_engine_texture_description *d,const gp_engine
     return hash==UINT64_C(0x90405cdc5107b3c3);
 }
 int gp_engine_texture_register(gp_engine_textures *cache,uint32_t handle,int nearest,char *error,size_t error_size){
+    gp_engine_resource_changed();
     if(!cache || !handle || (nearest!=0 && nearest!=1))return fail(error,error_size,"Invalid native texture registration");
     unsigned existing=handle_slot(cache,handle);
     texture_entry *slot=existing?&cache->entries[existing-1]:NULL;
@@ -288,6 +296,7 @@ done:
     return ok;
 }
 int gp_engine_texture_remove(gp_engine_textures *cache,uint32_t handle){
+    gp_engine_resource_changed();
     if(!cache || !handle)return 0;
     unsigned slot=handle_slot(cache,handle);if(!slot)return 0;
     texture_entry *e=&cache->entries[slot-1];
@@ -319,12 +328,14 @@ int gp_engine_texture_find_handle(const gp_engine_textures *cache,uint32_t handl
 }
 
 int gp_engine_textures_suspend(gp_engine_textures *cache){
+    gp_engine_resource_changed();
     if(!cache)return 0;
     if(cache->menu_shadow_gpu){if(!gp_render_texture_release(cache->menu_shadow_gpu))return 0;cache->menu_shadow_gpu=0;}
     for(unsigned i=0;i<TEXTURE_CAPACITY;i++)if(cache->entries[i].gpu){if(!gp_render_texture_release(cache->entries[i].gpu))return 0;cache->entries[i].gpu=0;}
     return 1;
 }
 int gp_engine_textures_prepare(gp_engine_textures *cache,char *error,size_t size){
+    gp_engine_resource_changed();
     if(!cache)return fail(error,size,"Missing native texture owner");
     for(unsigned i=0;i<TEXTURE_CAPACITY;i++)if(cache->entries[i].handle && !gp_engine_texture_register(cache,cache->entries[i].handle,cache->entries[i].nearest,error,size))return 0;
     return 1;
@@ -334,6 +345,7 @@ int gp_engine_textures_prepare(gp_engine_textures *cache,char *error,size_t size
  * Rebuild only published images from their own retained source identity. Never
  * load dormant mission resources or eagerly decode staged/unused textures. */
 int gp_engine_textures_refresh(gp_engine_textures *cache,char *error,size_t size){
+    gp_engine_resource_changed();
     if(!cache)return fail(error,size,"Missing native texture owner");
     cache->refreshing=1;int ok=1;
     for(unsigned i=0;i<TEXTURE_CAPACITY;i++)if(cache->entries[i].source){

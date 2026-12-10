@@ -100,6 +100,7 @@
 {"Movies","ScaleToHeight","true",'B',0,1,"",1},
 {"Overlay","ShowFPS","true",'B',0,1,"",1},
 {"Diagnostics","MemoryLog","true",'B',0,1,"",1},
+{"Diagnostics","AttractLog","false",'B',0,1,"",1},
 {"HUD","Phosphor","true",'B',0,1,"",2},
 {"HUD","Remastered","true",'B',0,1,"",1},
 {"HUD","PhosphorIntensity","75",'I',0,100,"",1},

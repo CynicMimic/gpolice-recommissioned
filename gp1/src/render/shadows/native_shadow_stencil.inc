@@ -8,15 +8,25 @@ typedef struct {
     unsigned nv,nt;GLuint buffer;
 } stencil_source;
 typedef struct {GLint basis,camera,origin,eye,ceiling,projection,depth,mode;} stencil_uniforms;
+/* One caster of a batch, with everything its draws need precomputed. The
+ * rectangle is in drawable pixels relative to the game viewport, including
+ * the feather margin; it is the caster's scissor for every operation. */
+typedef struct {
+    GLuint buffer;GLint first;size_t triangles,count;unsigned opacity;
+    float basis[9],origin[3],ceiling;
+    int flat,blockers,x0,x1,y0,y1;
+    unsigned level; /* group index: see gp_render_shadow_stencil */
+} stencil_job;
 static struct {
     GLuint volume,flat,fold,composite,mask_program,blur_program,vao,receivers;
     stencil_uniforms uniforms[2];
     GLint logical_size,receiver_size,tone,mask_bounds,feather_uniform;
     GLuint mask_fbo,resolve_fbo,mask_texture,mask_samples,blur_fbo,blur_texture;
     GLint blur_bounds;
-    int width,height,samples,feather,radius,separable;
+    int width,height,samples,feather,radius,separable,grouping;
     uint64_t scene_generation;
     stencil_source *sources;size_t count,capacity;
+    stencil_job *jobs,*ordered;size_t job_capacity;
 } stencil;
 
 static GLuint stencil_program(const char *vs,const char *gs,const char *fs){
@@ -45,7 +55,7 @@ static void stencil_drop_mask(void){
 static void stencil_close(void){
     stencil_drop_mask();
     for(size_t i=0;i<stencil.count;i++)gl_DeleteBuffers(1,&stencil.sources[i].buffer);
-    free(stencil.sources);
+    free(stencil.sources);free(stencil.jobs);free(stencil.ordered);
     if(stencil.volume)gl_DeleteProgram(stencil.volume);
     if(stencil.fold)gl_DeleteProgram(stencil.fold);
     if(stencil.flat)gl_DeleteProgram(stencil.flat);
@@ -79,6 +89,11 @@ static int stencil_open(void){
     if(stencil.volume)return 1;
     const char *feather=getenv("GP_SHADOW_FEATHER");
     if(feather&&strcmp(feather,"0")&&strcmp(feather,"1"))return fail("GP_SHADOW_FEATHER must be 0 or 1");
+    /* Diagnostic: 0 draws every caster as its own group (same pixels, more
+     * framebuffer and state changes). Unset or 1 groups screen-disjoint casters. */
+    const char *batch=getenv("GP_SHADOW_BATCH");
+    if(batch&&strcmp(batch,"0")&&strcmp(batch,"1"))return fail("GP_SHADOW_BATCH must be 0 or 1");
+    stencil.grouping=!batch||strcmp(batch,"0");
     stencil.radius=(int)r.options.shadow_softness;
     stencil.feather=stencil.radius>0&&(!feather||strcmp(feather,"0"));
     stencil.separable=stencil.feather&&stencil.radius!=6;
@@ -263,26 +278,28 @@ static GLuint stencil_mesh(const gp_vehicle_source *source){
 /* Seven count bits, one persistent union bit. Each closed prism contributes
  * at most one winding at a depth sample. Bounded batches cannot wrap to zero,
  * even for duplicate faces or models with more than 255 overlapping faces. */
-static void stencil_volumes(size_t triangles,unsigned batch_size,int subtract){
-    for(size_t first=0;first<triangles;first+=batch_size){
-        size_t n=triangles-first;if(n>batch_size)n=batch_size;
-        /* The per-caster clear initializes the seven winding bits. Each fold
-         * resets every nonzero count as it updates the union, so the next
-         * mesh or blocker batch starts with zero counts across the scissor. */
-        gl_StencilMask(0x7f);
-        gl_UseProgram(stencil.volume);gl_Enable(GL_DEPTH_TEST);gl_Enable(GL_DEPTH_CLAMP);
-        /* Equal quantized depth is outside a blocker; counting it as
-         * inside would erase the receiver's own distant shadow. */
-        gl_DepthFunc(subtract?GL_LESS:GL_LEQUAL);gl_StencilFunc(GL_ALWAYS,0,0xff);
-        gl_StencilOpSeparate(GL_FRONT,GL_KEEP,GL_DECR_WRAP,GL_KEEP);
-        gl_StencilOpSeparate(GL_BACK,GL_KEEP,GL_INCR_WRAP,GL_KEEP);
-        gl_DrawArrays(GL_TRIANGLES,(GLint)(first*3),(GLsizei)(n*3));
-        gl_Disable(GL_DEPTH_CLAMP);gl_Disable(GL_DEPTH_TEST);gl_UseProgram(stencil.fold);
-        gl_StencilMask(0xff);gl_StencilFunc(GL_NOTEQUAL,0x80,0x7f);
-        gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,subtract?GL_ZERO:GL_REPLACE);
-        gl_DrawArrays(GL_TRIANGLES,0,3);
-        r.info.draw_calls+=2;
-    }
+static void stencil_count_state(GLuint program,int subtract){
+    /* The per-caster clear initializes the seven winding bits. Each fold
+     * resets every nonzero count as it updates the union, so the next
+     * mesh or blocker batch starts with zero counts across the scissor. */
+    gl_StencilMask(0x7f);
+    gl_UseProgram(program);gl_Enable(GL_DEPTH_TEST);gl_Enable(GL_DEPTH_CLAMP);
+    /* Equal quantized depth is outside a blocker; counting it as
+     * inside would erase the receiver's own distant shadow. */
+    gl_DepthFunc(subtract?GL_LESS:GL_LEQUAL);gl_StencilFunc(GL_ALWAYS,0,0xff);
+    gl_StencilOpSeparate(GL_FRONT,GL_KEEP,GL_DECR_WRAP,GL_KEEP);
+    gl_StencilOpSeparate(GL_BACK,GL_KEEP,GL_INCR_WRAP,GL_KEEP);
+}
+static void stencil_fold_state(GLuint program,int subtract){
+    gl_Disable(GL_DEPTH_CLAMP);gl_Disable(GL_DEPTH_TEST);gl_UseProgram(program);
+    gl_StencilMask(0xff);gl_StencilFunc(GL_NOTEQUAL,0x80,0x7f);
+    gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,subtract?GL_ZERO:GL_REPLACE);
+}
+/* Mesh rounds hold 127 triangles and blocker rounds 63: height clipping can
+ * create two prisms from one blocker. */
+static size_t stencil_rounds(size_t triangles,size_t size){return (triangles+size-1)/size;}
+static size_t stencil_round_count(size_t triangles,size_t size,size_t round){
+    size_t first=round*size;return triangles<=first?0:triangles-first<size?triangles-first:size;
 }
 /* On a horizontal receiver all contributing samples lie inside the projected
  * caster footprint. A whole floor triangle can span the entire viewport.
@@ -319,120 +336,271 @@ static void flat_shadow_bounds(const gp_native_shadow_camera *cam,const int32_t 
     *miny=fmax(*miny,sy*(cam->view.origin_y-.5*cam->focal_y*v1)-2);
     *maxy=fmin(*maxy,sy*(cam->view.origin_y-.5*cam->focal_y*v0)+2);
 }
-int gp_render_shadow_stencil(const gp_native_shadow_camera *camera,const gp_vehicle_source *source,
-    const int32_t origin[3],const int16_t basis[9],uint16_t scale,double ceiling,const double footprint[4],
-    const gp_shadow_stencil_receiver *receivers,size_t count,unsigned opacity){
-    if(!count||!opacity)return 1;
-    if(!owner()||!r.frame_open||!camera||!source||!receivers||count>32768||opacity>255)return fail("Invalid stencil submission");
-    if(!flush_draws()||!stencil_open())return 0;
-    GLuint buffer=stencil_mesh(source);if(!buffer)return 0;
-    const target *scene=r.info.samples?&r.multisample:&r.resolved;
+/* Per-caster values derived exactly as one-at-a-time submission derived them:
+ * the same receiver bounds, flat test, flat projection bounds, scissor and
+ * uniform conversions. Returns 0 for a caster that draws nothing. */
+static int stencil_job_prepare(const gp_native_shadow_camera *camera,const gp_shadow_stencil_caster *c,
+    const gp_shadow_stencil_receiver *receivers,stencil_job *job){
+    const gp_shadow_stencil_receiver *own=receivers+c->first;
     float minx=r.info.logical_width,maxx=0,miny=r.info.logical_height,maxy=0;
     float min_height=INFINITY,max_height=-INFINITY;
-    for(size_t i=0;i<count;i++)for(unsigned j=0;j<3;j++){
-        const float y=receivers[i].v[j].world[1];
+    for(size_t i=0;i<c->count;i++)for(unsigned j=0;j<3;j++){
+        const float y=own[i].v[j].world[1];
         if(y<min_height)min_height=y;
         if(y>max_height)max_height=y;
-        const float *p=receivers[i].v[j].screen;
+        const float *p=own[i].v[j].screen;
         if(p[0]<minx)minx=p[0];
         if(p[0]>maxx)maxx=p[0];
         if(p[1]<miny)miny=p[1];
         if(p[1]>maxy)maxy=p[1];
     }
     if(min_height==max_height){
-        flat_shadow_bounds(camera,origin,footprint,min_height,&minx,&maxx,&miny,&maxy);
-        if(minx>maxx || miny>maxy)return 1;
+        flat_shadow_bounds(camera,c->origin,c->footprint,min_height,&minx,&maxx,&miny,&maxy);
+        if(minx>maxx || miny>maxy)return 0;
     }
     float sx=(float)r.info.width/r.info.logical_width,sy=(float)r.info.height/r.info.logical_height;
     int margin=stencil.feather?stencil.radius:0;
-    int x0=(int)fmaxf(0,floorf(minx*sx)-margin),x1=(int)fminf(r.info.width,ceilf(maxx*sx)+margin);
-    int y0=(int)fmaxf(0,floorf(miny*sy)-margin),y1=(int)fminf(r.info.height,ceilf(maxy*sy)+margin);
-    if(x1<=x0||y1<=y0)return 1;
-    if(stencil.feather&&!stencil_prepare_mask(scene))return 0;
-    const GLenum colour_only=GL_COLOR_ATTACHMENT0;gl_DrawBuffers(1,&colour_only);
-    gl_Enable(GL_SCISSOR_TEST);gl_Scissor(r.info.x+x0,r.info.drawable_height-r.info.y-y1,x1-x0,y1-y0);
-    gl_Enable(GL_STENCIL_TEST);gl_StencilMask(0xff);gl_ClearStencil(0);gl_Clear(GL_STENCIL_BUFFER_BIT);
-    gl_ColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);gl_DepthMask(GL_FALSE);
-    gl_Disable(GL_BLEND);gl_Disable(GL_CULL_FACE);gl_Disable(GL_POLYGON_OFFSET_FILL);
-    /* Exact horizontal receivers need only a projected coverage mask. This
-     * mathematically identical specialization avoids all volume/count passes. */
-    int flat=min_height==max_height;
-    const stencil_uniforms *u=&stencil.uniforms[flat];
-    gl_BindVertexArray(stencil.vao);gl_UseProgram(flat?stencil.flat:stencil.volume);
-    float b[9],c[9];for(unsigned i=0;i<9;i++){b[i]=(float)(basis[i]*(scale/256.)/16384.);c[i]=camera->matrix[i]/16384.f;}
-    gl_UniformMatrix3fv(u->basis,1,GL_FALSE,b);
-    gl_UniformMatrix3fv(u->camera,1,GL_FALSE,c);
-    gl_Uniform3f(u->origin,origin[0],origin[1],origin[2]);
-    gl_Uniform3f(u->eye,camera->position[0],camera->position[1],camera->position[2]);
-    gl_Uniform1f(u->ceiling,flat?min_height:(float)ceiling);
-    const gp_engine_view *v=&camera->view;
-    gl_Uniform4f(u->projection,(float)camera->focal_x/v->width,
-        (float)camera->focal_y/v->height,2.f*v->origin_x/v->width-1.f,1.f-2.f*v->origin_y/v->height);
-    double d=v->far_depth/(v->far_depth-v->near_depth);
-    gl_Uniform2f(u->depth,(float)(2*d-1),(float)(-32*d*v->near_depth));
-    gl_Uniform1i(u->mode,0);
-    gl_BindBuffer(GL_ARRAY_BUFFER,buffer);gl_EnableVertexAttribArray(0);gl_DisableVertexAttribArray(1);
-    gl_VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,3*sizeof(float),NULL);
-    if(flat){
-        /* Flat coverage can write its GPU mask in the same draw that sets the
-         * shared stencil bit. Final receiver replay still enforces ownership. */
-        if(stencil.feather){
-            gl_BindFramebuffer(GL_FRAMEBUFFER,stencil.mask_fbo);
-            gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);gl_ClearColor(0,0,0,0);gl_Clear(GL_COLOR_BUFFER_BIT);
-        }
-        gl_Disable(GL_DEPTH_TEST);gl_StencilMask(0x80);gl_StencilFunc(GL_ALWAYS,0x80,0x80);
-        gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,GL_REPLACE);
-        gl_DrawArrays(GL_TRIANGLES,0,(GLsizei)(source->nt*3));r.info.draw_calls++;
-        if(stencil.feather){gl_BindFramebuffer(GL_FRAMEBUFFER,scene->framebuffer);gl_ColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);}
-    }else stencil_volumes(source->nt,127,0);
+    job->x0=(int)fmaxf(0,floorf(minx*sx)-margin);job->x1=(int)fminf(r.info.width,ceilf(maxx*sx)+margin);
+    job->y0=(int)fmaxf(0,floorf(miny*sy)-margin);job->y1=(int)fminf(r.info.height,ceilf(maxy*sy)+margin);
+    if(job->x1<=job->x0||job->y1<=job->y0)return 0;
+    job->flat=min_height==max_height;job->blockers=max_height-min_height>1.f;
+    for(unsigned i=0;i<9;i++)job->basis[i]=(float)(c->basis[i]*(c->scale/256.)/16384.);
+    for(unsigned i=0;i<3;i++)job->origin[i]=c->origin[i];
+    job->ceiling=job->flat?min_height:(float)c->ceiling;
+    job->triangles=c->source->nt;job->first=(GLint)(c->first*3);job->count=c->count;job->opacity=c->opacity;
+    return 1;
+}
+static void stencil_scissor(const stencil_job *j){
+    gl_Scissor(r.info.x+j->x0,r.info.drawable_height-r.info.y-j->y1,j->x1-j->x0,j->y1-j->y0);
+}
+static void stencil_bounds(GLint location,const stencil_job *j){
+    gl_Uniform4f(location,r.info.x+j->x0,r.info.drawable_height-r.info.y-j->y1,r.info.x+j->x1,r.info.drawable_height-r.info.y-j->y0);
+}
+static void stencil_receiver_attributes(void){
     gl_BindBuffer(GL_ARRAY_BUFFER,stencil.receivers);
-    gl_BufferData(GL_ARRAY_BUFFER,(GLsizeiptr)(count*sizeof *receivers),receivers,GL_STREAM_DRAW);
     gl_VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(gp_shadow_stencil_vertex),NULL);
     gl_EnableVertexAttribArray(1);
     gl_VertexAttribPointer(1,4,GL_FLOAT,GL_FALSE,sizeof(gp_shadow_stencil_vertex),(void*)offsetof(gp_shadow_stencil_vertex,screen));
-    gl_UseProgram(stencil.volume);gl_Uniform1i(stencil.uniforms[0].mode,1);
-    gl_Uniform2f(stencil.receiver_size,r.info.logical_width,r.info.logical_height);
-    if(max_height-min_height>1.f)stencil_volumes(count,63,1); /* Height clipping can create two prisms. */
-    if(stencil.feather){
-        if(!flat){
-            /* Copy the finished stencil union, not each source triangle, so
-             * internal seams cannot become feather edges. Ownership and exact
-             * receiver depth remain enforced by the final colour replay. */
-            gl_BindFramebuffer(GL_FRAMEBUFFER,stencil.mask_fbo);
-            gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);gl_ClearColor(0,0,0,0);gl_Clear(GL_COLOR_BUFFER_BIT);
-            gl_UseProgram(stencil.mask_program);gl_Disable(GL_DEPTH_TEST);gl_Disable(GL_BLEND);
-            gl_StencilMask(0);gl_StencilFunc(GL_EQUAL,0x80,0x80);
-            gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,GL_KEEP);
-            gl_DrawArrays(GL_TRIANGLES,0,3);r.info.draw_calls++;
-        }
-        if(scene->samples){
-            int left=r.info.x+x0,right=r.info.x+x1,bottom=r.info.drawable_height-r.info.y-y1,top=r.info.drawable_height-r.info.y-y0;
-            gl_BindFramebuffer(GL_READ_FRAMEBUFFER,stencil.mask_fbo);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,stencil.resolve_fbo);
+}
+static void stencil_caster_mesh(const stencil_uniforms *u,const stencil_job *j){
+    gl_UniformMatrix3fv(u->basis,1,GL_FALSE,j->basis);
+    gl_Uniform3f(u->origin,j->origin[0],j->origin[1],j->origin[2]);
+    gl_Uniform1f(u->ceiling,j->ceiling);
+    gl_BindBuffer(GL_ARRAY_BUFFER,j->buffer);
+    gl_VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,3*sizeof(float),NULL);
+}
+/* Resolve each caster's coverage and filter it, one phase for the group. */
+static void stencil_resolve(const target *scene,const stencil_job *group,size_t n){
+    if(scene->samples){
+        gl_BindFramebuffer(GL_READ_FRAMEBUFFER,stencil.mask_fbo);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,stencil.resolve_fbo);
+        /* A blit writes only its destination rectangle, here the scissor. */
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;stencil_scissor(j);
+            int left=r.info.x+j->x0,right=r.info.x+j->x1,bottom=r.info.drawable_height-r.info.y-j->y1,top=r.info.drawable_height-r.info.y-j->y0;
             gl_BlitFramebuffer(left,bottom,right,top,left,bottom,right,top,GL_COLOR_BUFFER_BIT,GL_NEAREST);
         }
-        gl_ActiveTexture(GL_TEXTURE1);gl_BindTexture(GL_TEXTURE_2D,stencil.mask_texture);
-        if(stencil.separable){
-            gl_BindFramebuffer(GL_FRAMEBUFFER,stencil.blur_fbo);
-            gl_Disable(GL_DEPTH_TEST);gl_Disable(GL_STENCIL_TEST);gl_Disable(GL_BLEND);
-            gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
-            gl_UseProgram(stencil.blur_program);
-            gl_Uniform4f(stencil.blur_bounds,r.info.x+x0,r.info.drawable_height-r.info.y-y1,r.info.x+x1,r.info.drawable_height-r.info.y-y0);
-            gl_DrawArrays(GL_TRIANGLES,0,3);r.info.draw_calls++;
-            gl_BindTexture(GL_TEXTURE_2D,stencil.blur_texture);
-            gl_Enable(GL_STENCIL_TEST);
-        }
-        gl_BindFramebuffer(GL_FRAMEBUFFER,scene->framebuffer);gl_ActiveTexture(GL_TEXTURE0);
     }
-    gl_UseProgram(stencil.composite);
-    gl_Uniform1i(stencil.feather_uniform,stencil.feather);
-    gl_Uniform4f(stencil.mask_bounds,r.info.x+x0,r.info.drawable_height-r.info.y-y1,r.info.x+x1,r.info.drawable_height-r.info.y-y0);
-    gl_Uniform2f(stencil.logical_size,r.info.logical_width,r.info.logical_height);
-    gl_Uniform4f(stencil.tone,0,0,0,opacity/255.f);
+    gl_ActiveTexture(GL_TEXTURE1);gl_BindTexture(GL_TEXTURE_2D,stencil.mask_texture);
+    if(stencil.separable){
+        gl_BindFramebuffer(GL_FRAMEBUFFER,stencil.blur_fbo);
+        gl_Disable(GL_DEPTH_TEST);gl_Disable(GL_STENCIL_TEST);
+        gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        gl_UseProgram(stencil.blur_program);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;stencil_scissor(j);stencil_bounds(stencil.blur_bounds,j);
+            gl_DrawArrays(GL_TRIANGLES,0,3);r.info.draw_calls++;
+        }
+        gl_BindTexture(GL_TEXTURE_2D,stencil.blur_texture);
+        gl_Enable(GL_STENCIL_TEST);
+    }
+    gl_BindFramebuffer(GL_FRAMEBUFFER,scene->framebuffer);gl_ActiveTexture(GL_TEXTURE0);
+}
+/* Replay each caster's own receivers at their original depth. */
+static void stencil_composite_state(GLuint program){
+    gl_UseProgram(program);stencil_receiver_attributes();
     gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);gl_Enable(GL_DEPTH_TEST);gl_DepthFunc(GL_EQUAL);
     gl_Enable(GL_BLEND);gl_BlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     gl_StencilMask(0x80);gl_StencilFunc(GL_EQUAL,0x80,0x80);
     gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,GL_ZERO);
-    gl_DrawArrays(GL_TRIANGLES,0,(GLsizei)(count*3));r.info.draw_calls++;
+}
+/* A group's scissor rectangles are pairwise disjoint, and every operation of
+ * a caster (clears, coverage, blockers, mask copy, resolve, filter, composite)
+ * reads and writes only inside its own rectangle. Running each phase for the
+ * whole group therefore produces exactly the per-caster results, while the
+ * mask, filter and scene framebuffers are each bound once per group.
+ * Since 10 December 2026 each phase also sets its program and fixed-function
+ * state once: only the scissor, the caster's own values and its draws remain
+ * per caster. A caster's own operations keep their order, which is all its
+ * stencil counts depend on; mesh and blocker rounds run in lockstep. */
+static void stencil_group(const target *scene,const stencil_job *group,size_t n){
+    size_t flats=0,mesh_rounds=0,blocker_rounds=0;
+    for(size_t i=0;i<n;i++){
+        const stencil_job *j=group+i;size_t m;
+        if(j->flat){flats++;continue;}
+        if((m=stencil_rounds(j->triangles,127))>mesh_rounds)mesh_rounds=m;
+        if(j->blockers&&(m=stencil_rounds(j->count,63))>blocker_rounds)blocker_rounds=m;
+    }
+    if(stencil.feather)gl_BindFramebuffer(GL_FRAMEBUFFER,stencil.mask_fbo);
+    gl_Disable(GL_BLEND);gl_StencilMask(0xff);
+    /* The mask framebuffer shares the scene's depth/stencil attachment. */
+    if(stencil.feather)gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    for(size_t i=0;i<n;i++){
+        stencil_scissor(group+i);
+        gl_Clear(stencil.feather?GL_STENCIL_BUFFER_BIT|GL_COLOR_BUFFER_BIT:GL_STENCIL_BUFFER_BIT);
+    }
+    gl_ColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    gl_DisableVertexAttribArray(1);
+    if(flats){
+        /* Exact horizontal receivers need only a projected coverage mask. This
+         * mathematically identical specialization avoids all volume/count
+         * passes. Flat coverage writes its GPU mask in the same draw that sets
+         * the shared stencil bit. Final receiver replay still enforces ownership. */
+        gl_UseProgram(stencil.flat);
+        gl_Disable(GL_DEPTH_TEST);gl_StencilMask(0x80);gl_StencilFunc(GL_ALWAYS,0x80,0x80);
+        gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,GL_REPLACE);
+        if(stencil.feather)gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;if(!j->flat)continue;
+            stencil_scissor(j);stencil_caster_mesh(&stencil.uniforms[1],j);
+            gl_DrawArrays(GL_TRIANGLES,0,(GLsizei)(j->triangles*3));r.info.draw_calls++;
+        }
+        if(stencil.feather)gl_ColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    }
+    const stencil_uniforms *u=&stencil.uniforms[0];
+    if(mesh_rounds){gl_UseProgram(stencil.volume);gl_Uniform1i(u->mode,0);}
+    for(size_t round=0;round<mesh_rounds;round++){
+        stencil_count_state(stencil.volume,0);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;size_t count=stencil_round_count(j->triangles,127,round);
+            if(j->flat||!count)continue;
+            stencil_scissor(j);stencil_caster_mesh(u,j);
+            gl_DrawArrays(GL_TRIANGLES,(GLint)(round*127*3),(GLsizei)(count*3));
+        }
+        stencil_fold_state(stencil.fold,0);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;
+            if(j->flat||!stencil_round_count(j->triangles,127,round))continue;
+            stencil_scissor(j);gl_DrawArrays(GL_TRIANGLES,0,3);r.info.draw_calls+=2;
+        }
+    }
+    if(blocker_rounds){stencil_receiver_attributes();gl_UseProgram(stencil.volume);gl_Uniform1i(u->mode,1);}
+    for(size_t round=0;round<blocker_rounds;round++){
+        stencil_count_state(stencil.volume,1);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;size_t count=stencil_round_count(j->count,63,round);
+            if(j->flat||!j->blockers||!count)continue;
+            stencil_scissor(j);gl_Uniform1f(u->ceiling,j->ceiling);
+            gl_DrawArrays(GL_TRIANGLES,j->first+(GLint)(round*63*3),(GLsizei)(count*3));
+        }
+        stencil_fold_state(stencil.fold,1);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;
+            if(j->flat||!j->blockers||!stencil_round_count(j->count,63,round))continue;
+            stencil_scissor(j);gl_DrawArrays(GL_TRIANGLES,0,3);r.info.draw_calls+=2;
+        }
+    }
+    if(stencil.feather&&flats<n){
+        /* Copy the finished stencil union, not each source triangle, so
+         * internal seams cannot become feather edges. Ownership and exact
+         * receiver depth remain enforced by the final colour replay. */
+        gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        gl_UseProgram(stencil.mask_program);gl_Disable(GL_DEPTH_TEST);
+        gl_StencilMask(0);gl_StencilFunc(GL_EQUAL,0x80,0x80);
+        gl_StencilOpSeparate(GL_FRONT_AND_BACK,GL_KEEP,GL_KEEP,GL_KEEP);
+        for(size_t i=0;i<n;i++){
+            const stencil_job *j=group+i;if(j->flat)continue;
+            stencil_scissor(j);gl_DrawArrays(GL_TRIANGLES,0,3);r.info.draw_calls++;
+        }
+        gl_ColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    }
+    if(stencil.feather)stencil_resolve(scene,group,n);
+    stencil_composite_state(stencil.composite);
+    for(size_t i=0;i<n;i++){
+        const stencil_job *j=group+i;stencil_scissor(j);
+        if(stencil.feather)stencil_bounds(stencil.mask_bounds,j);
+        gl_Uniform4f(stencil.tone,0,0,0,j->opacity/255.f);
+        gl_DrawArrays(GL_TRIANGLES,j->first,(GLsizei)(j->count*3));r.info.draw_calls++;
+    }
+}
+static int stencil_disjoint(const stencil_job *a,const stencil_job *b){
+    return a->x1<=b->x0||b->x1<=a->x0||a->y1<=b->y0||b->y1<=a->y0;
+}
+int gp_render_shadow_stencil(const gp_native_shadow_camera *camera,const gp_shadow_stencil_caster *casters,size_t n,
+    const gp_shadow_stencil_receiver *receivers,size_t total){
+    size_t live=0;
+    for(size_t i=0;i<n;i++)if(casters&&casters[i].count&&casters[i].opacity)live++;
+    if(!live)return 1;
+    if(!owner()||!r.frame_open||!camera||!receivers)return fail("Invalid stencil submission");
+    for(size_t i=0;i<n;i++){
+        const gp_shadow_stencil_caster *c=casters+i;
+        if(c->count&&c->opacity&&(!c->source||c->count>32768||c->opacity>255||
+           c->first>total||c->count>total-c->first))return fail("Invalid stencil submission");
+    }
+    if(!flush_draws()||!stencil_open())return 0;
+    if(stencil.job_capacity<live){
+        stencil_job *p=realloc(stencil.jobs,live*sizeof *p);
+        if(!p)return fail("Stencil batch allocation failed");
+        stencil.jobs=p;
+        p=realloc(stencil.ordered,live*sizeof *p);
+        if(!p)return fail("Stencil batch allocation failed");
+        stencil.ordered=p;stencil.job_capacity=live;
+    }
+    size_t jobs=0;
+    for(size_t i=0;i<n;i++){
+        const gp_shadow_stencil_caster *c=casters+i;
+        if(!c->count||!c->opacity)continue;
+        GLuint buffer=stencil_mesh(c->source);if(!buffer)return 0;
+        if(stencil_job_prepare(camera,c,receivers,stencil.jobs+jobs))stencil.jobs[jobs++].buffer=buffer;
+    }
+    if(!jobs){gl_BindBuffer(GL_ARRAY_BUFFER,r.packet_buffer);return check_gl("stencil shadow sources");}
+    const target *scene=r.info.samples?&r.multisample:&r.resolved;
+    if(stencil.feather&&!stencil_prepare_mask(scene))return 0;
+    /* One upload of every receiver in the batch; each caster draws its range. */
+    gl_BindBuffer(GL_ARRAY_BUFFER,stencil.receivers);
+    gl_BufferData(GL_ARRAY_BUFFER,(GLsizeiptr)(total*sizeof *receivers),receivers,GL_STREAM_DRAW);
+    /* Camera, projection and depth are shared by every caster in the batch. */
+    float c[9];for(unsigned i=0;i<9;i++)c[i]=camera->matrix[i]/16384.f;
+    const gp_engine_view *v=&camera->view;
+    double d=v->far_depth/(v->far_depth-v->near_depth);
+    for(unsigned i=0;i<2;i++){
+        const stencil_uniforms *u=&stencil.uniforms[i];gl_UseProgram(i?stencil.flat:stencil.volume);
+        gl_UniformMatrix3fv(u->camera,1,GL_FALSE,c);
+        gl_Uniform3f(u->eye,camera->position[0],camera->position[1],camera->position[2]);
+        gl_Uniform4f(u->projection,(float)camera->focal_x/v->width,
+            (float)camera->focal_y/v->height,2.f*v->origin_x/v->width-1.f,1.f-2.f*v->origin_y/v->height);
+        gl_Uniform2f(u->depth,(float)(2*d-1),(float)(-32*d*v->near_depth));
+        if(!i)gl_Uniform2f(stencil.receiver_size,r.info.logical_width,r.info.logical_height);
+    }
+    gl_UseProgram(stencil.composite);
+    gl_Uniform1i(stencil.feather_uniform,stencil.feather);
+    gl_Uniform2f(stencil.logical_size,r.info.logical_width,r.info.logical_height);
+    const GLenum colour_only=GL_COLOR_ATTACHMENT0;gl_DrawBuffers(1,&colour_only);
+    gl_Enable(GL_SCISSOR_TEST);gl_Enable(GL_STENCIL_TEST);gl_ClearStencil(0);
+    if(stencil.feather)gl_ClearColor(0,0,0,0);
+    gl_DepthMask(GL_FALSE);gl_Disable(GL_CULL_FACE);gl_Disable(GL_POLYGON_OFFSET_FILL);
+    gl_BindVertexArray(stencil.vao);gl_EnableVertexAttribArray(0);
+    /* Each caster joins the first group after the groups of every earlier
+     * caster whose rectangle overlaps its own. Overlapping casters therefore
+     * draw in submission order, and the casters of one group are pairwise
+     * disjoint. Within a group, casters keep submission order. */
+    size_t groups=0;
+    for(size_t i=0;i<jobs;i++){
+        stencil_job *j=stencil.jobs+i;j->level=stencil.grouping?0:(unsigned)i;
+        if(stencil.grouping)for(size_t k=0;k<i;k++){
+            const stencil_job *earlier=stencil.jobs+k;
+            if(earlier->level>=j->level&&!stencil_disjoint(earlier,j))j->level=earlier->level+1;
+        }
+        if(j->level>=groups)groups=j->level+1;
+    }
+    for(size_t level=0,placed=0;level<groups;level++){
+        size_t start=placed;
+        for(size_t i=0;i<jobs;i++)if(stencil.jobs[i].level==level)stencil.ordered[placed++]=stencil.jobs[i];
+        stencil_group(scene,stencil.ordered+start,placed-start);
+    }
+    r.info.shadow_casters+=jobs;r.info.shadow_groups+=groups;r.info.shadow_batches++;
+    /* Leave the scissor box where one-caster-at-a-time drawing left it: the
+     * last submitted caster's rectangle. Groups may finish with another. */
+    stencil_scissor(stencil.jobs+jobs-1);
     gl_Disable(GL_STENCIL_TEST);gl_Disable(GL_SCISSOR_TEST);gl_Disable(GL_DEPTH_CLAMP);
     gl_StencilMask(0xff);gl_DepthFunc(GL_LEQUAL);gl_DepthMask(GL_TRUE);
     gl_UseProgram(r.program);gl_BindVertexArray(r.vao);gl_BindBuffer(GL_ARRAY_BUFFER,r.packet_buffer);

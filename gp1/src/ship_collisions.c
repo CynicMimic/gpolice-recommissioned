@@ -2,6 +2,7 @@
 #include "ship_collisions.h"
 
 static int civilian_enabled, civilian_requested;
+static void (*mission_hook)(int begin,int shipped_demo);
 /* Four hull classes in each of the two ambient traffic families. Their mission
  * vehicle equivalents retain the same class ordering. Only player pairs change. */
 static const uint32_t traffic_bits[8]={0x4000,0x200,0x10,0x80000,0x8000,0x400,0x20,0x100000};
@@ -9,6 +10,10 @@ static const uint32_t mission_bits[8]={0x1000,0x80,0x4,0x20000,0x2000,0x100,0x8,
 /* The menu saves between missions. Mission entry applies the preference after
  * identifying an attract demo, before any new colliders are constructed. */
 void gp_ship_collision_set_preference(int enabled) {civilian_requested=!!enabled;}
+int gp_ship_collision_preference(void) {return civilian_requested;}
+int gp_ship_collision_effective(void) {return civilian_enabled;}
+/* Observers of the two lifecycle seams; the attract diagnostic log uses it. */
+void gp_ship_collision_set_mission_hook(void (*hook)(int begin,int shipped_demo)) {mission_hook=hook;}
 int gp_ship_collisions_configure(int enabled) {
     /* Validate the unmodified identity/mask fields before changing any data.
      * The OEM constructor recomputes +24; set it here too for early pair queries. */
@@ -20,6 +25,8 @@ int gp_ship_collisions_configure(int enabled) {
     return 1;
 }
 void gp_ship_collision_attract(int active) {
+    /* Common teardown 0x458c2a and ordinary mission entry pass 0 here. */
+    if(!active && mission_hook)mission_hook(0,0);
     int enabled=civilian_requested && !active;
     const unsigned fields[]={8,20,24,36};
     for(unsigned j=0;j<4;j++) {
@@ -36,8 +43,9 @@ void gp_ship_collision_attract(int active) {
  * before this seam. Native recordings have their own buffer and mission. */
 void gp_ship_collision_mission_begin(void) {
     uint32_t mission=MEM32(0x509e88), index=MEM32(0x505350);
-    gp_ship_collision_attract(MEM32(0x509e64) && !MEM32(0x509e68) &&
-                              index>=1 && index<=5 && mission>=47 && mission<=51);
+    int shipped=MEM32(0x509e64) && !MEM32(0x509e68) && index>=1 && index<=5 && mission>=47 && mission<=51;
+    gp_ship_collision_attract(shipped);
+    if(mission_hook)mission_hook(1,shipped);
 }
 uint32_t gp_ship_collision_player_mask(uint32_t owner,uint32_t mask) {
     if(!civilian_enabled || !owner)return mask;

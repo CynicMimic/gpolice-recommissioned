@@ -28,6 +28,7 @@
 #include "world_options.h"
 void gp_render_ground_textures(int enabled);
 #include "ship_collisions.h"
+#include "attract_log.h"
 #include "gameplay_menu.h"
 #include "projection.h"
 #include "diagnostics.h"
@@ -111,6 +112,8 @@ static int native_graphics_open(void *window) {
 static void native_graphics_present(void) {
     gp_render_present();gp_render_info info;
     if(gp_render_get_info(&info)) {
+        gp_attract_log_present(info.last_present_phase==GP_RENDER_GAME,info.drawable_width,info.drawable_height,
+                               info.vendor,info.renderer,info.version);
         gp_fps_overlay_presented(&info,info.last_present_phase==GP_RENDER_GAME&&!gp_native_movie_active()&&!gp_frontend_loading_active()&&!MEM32(0x532494));
         if(info.logical_width>0&&info.logical_height>0)
             hle_screen_native_view(info.logical_width,info.logical_height,info.x,info.y,info.width,info.height);
@@ -319,6 +322,10 @@ static int run_game(int argc, char **argv) {
     gp_audio_remaster_configure(argv[0]);
     gp_sound_menu_configure(native_config_file, &config);
     gp_diagnostics_configure(config.loaded&&gp_config_int(&config,"Diagnostics","MemoryLog"));
+    /* [Diagnostics] AttractLog (docs/ATTRACT-DEMOS.md#diagnostic-log); the
+     * launcher's GP_ATTRACT_LOG_DIR places logs in its run directory. */
+    gp_attract_log_configure(config.loaded&&gp_config_int(&config,"Diagnostics","AttractLog"),native_config_file,&config);
+    gp_ship_collision_set_mission_hook(gp_attract_log_mission_event);
     gp_bench_configure();
     /* Input initializes SDL events before screen.c initializes video. Apply
      * the host's existing process-termination policy before either can install

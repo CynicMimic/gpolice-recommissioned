@@ -22,7 +22,7 @@ target_include_directories(hle PUBLIC "${PCRECOMP}/runtime/win32hle" "${PCRECOMP
   "/usr/include/SDL2")
 target_compile_options(hle PRIVATE -Wno-incompatible-pointer-types)
 target_link_libraries(hle PUBLIC ZLIB::ZLIB -l:libSDL2-2.0.so.0 -l:libSDL2_ttf-2.0.so.0 pthread m)
-add_executable(gpolice-native src/app_icon.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/ship_collisions.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
+add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
 # Native i386 Linux can place a PIE at the fixed address of the OEM image.
 # Give the host executable a separate range in the flat 32-bit address space.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
@@ -577,6 +577,18 @@ add_executable(shadow-casters-test tests/shadow_casters.c
 target_include_directories(shadow-casters-test PRIVATE src/render)
 target_compile_options(shadow-casters-test PRIVATE -UNDEBUG)
 add_test(NAME shadow-casters COMMAND shadow-casters-test)
+# Traffic-density lookup indexes (9 December 2026): indexed against linear scans,
+# then again with GP_CASTER_INDEX=0, where both sides scan.
+add_executable(shadow-indexes-test tests/shadow_indexes.c
+  src/render/shadows/native_shadow_mesh.c src/render/shadows/native_shadow_surfaces.c
+  src/render/shadows/silhouette.c src/render/shadows/mask.c src/render/shadows/project.c
+  src/render/shadows/receiver-mesh.c)
+target_include_directories(shadow-indexes-test PRIVATE src/render)
+target_link_libraries(shadow-indexes-test PRIVATE m)
+target_compile_options(shadow-indexes-test PRIVATE -UNDEBUG)
+add_test(NAME shadow-indexes COMMAND shadow-indexes-test)
+add_test(NAME shadow-indexes-linear COMMAND shadow-indexes-test)
+set_tests_properties(shadow-indexes-linear PROPERTIES ENVIRONMENT "GP_CASTER_INDEX=0")
 
 add_executable(shadow-receivers-test tests/shadow_receivers.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c)
@@ -593,6 +605,11 @@ add_executable(shadow-gpu-benchmark tests/shadow_gpu_benchmark.c)
 target_include_directories(shadow-gpu-benchmark PRIVATE src/render)
 target_link_libraries(shadow-gpu-benchmark PRIVATE native-render)
 target_compile_options(shadow-gpu-benchmark PRIVATE -UNDEBUG)
+add_executable(shadow-batch-compare tests/shadow_batch_compare.c)
+target_include_directories(shadow-batch-compare PRIVATE src/render)
+target_link_libraries(shadow-batch-compare PRIVATE native-render m)
+target_compile_options(shadow-batch-compare PRIVATE -UNDEBUG)
+target_compile_definitions(shadow-batch-compare PRIVATE GP_SHADOW_BATCH_INFO=1)
 
 # Owned-display smoke compositing and GPU timing fixture; no desktop launch.
 add_executable(native-smoke-pixels-test tests/native_smoke_pixels.c)

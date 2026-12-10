@@ -57,6 +57,11 @@ int gp_camera_tools_timestopped(void){return paused;}
 void gp_camera_tools_playback_paused(int value){paused=!!value;}
 void gp_camera_tools_playback(int value){playback=!!value;paused=0;}
 void gp_demo_bar_reset(void){++bar_resets;}
+/* The attract diagnostic log is observation-only and off in these fixtures. */
+void gp_attract_log_buffer(uint32_t b){(void)b;}
+void gp_attract_log_record(void){}
+void gp_attract_log_step(void){}
+void gp_attract_log_frame(void){}
 int gp_demo_bar_input(const uint8_t k[256],const struct gp_input_sample *s,int f,unsigned g){
     (void)k;(void)s;(void)f;(void)g;return bar_owns;
 }

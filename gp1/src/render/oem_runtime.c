@@ -4,11 +4,41 @@
  * legacy graphics API is involved. */
 #include "win32hle.h"
 #include "oem_resources.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-static int read_memory(void *context,uint32_t address,void *out,size_t size){(void)context;return hle_vm_read(address,out,size);}
+/* Engine reads come from the thread that holds the machine, so they take the
+ * owner path: the same acceptance and bytes as hle_vm_read, without the
+ * reservation lock inside ranges already validated since the last release
+ * (Rewrite 1, 9 December 2026; docs/FRAMERATE-REWRITES.md). GP_READ_ORACLE=1
+ * repeats every read through hle_vm_read and stops on any difference. */
+static int read_oracle=-1,owned_reads=-1;
+/* GP_OWNED_READS=0 sends engine reads through hle_vm_read again, so one player
+ * can compare the two paths. */
+int gp_owned_reads(void){
+    if(owned_reads<0){const char *v=getenv("GP_OWNED_READS");owned_reads=!(v&&!strcmp(v,"0"));
+        if(!owned_reads)fprintf(stderr,"[owned-reads] off: engine reads take the checked path (GP_OWNED_READS=0)\n");}
+    return owned_reads;
+}
+static int read_memory(void *context,uint32_t address,void *out,size_t size){
+    (void)context;
+    if(!gp_owned_reads())return hle_vm_read(address,out,size);
+    if(read_oracle<0){const char *v=getenv("GP_READ_ORACLE");read_oracle=v&&!strcmp(v,"1");
+        if(read_oracle)fprintf(stderr,"[read-oracle] comparing owner reads with checked reads\n");}
+    if(!read_oracle)return hle_vm_read_owned(address,out,size);
+    static uint8_t a[65536],b[65536];
+    if(size>sizeof a)return hle_vm_read(address,out,size);
+    memset(a,0xA5,size);memset(b,0x5A,size);
+    int x=hle_vm_read_owned(address,a,size),y=hle_vm_read(address,b,size);
+    if(x!=y||(x&&memcmp(a,b,size))){
+        fprintf(stderr,"[read-oracle] MISMATCH address=%08x size=%zu owner=%d checked=%d\n",address,size,x,y);abort();
+    }
+    if(x)memcpy(out,a,size);
+    return x;
+}
 static int write_memory(void *context,uint32_t address,const void *data,size_t size){
     (void)context;uint8_t prior[256];
-    if(size>sizeof prior || !hle_vm_read(address,prior,size))return 0;
+    if(size>sizeof prior || !(gp_owned_reads()?hle_vm_read_owned(address,prior,size):hle_vm_read(address,prior,size)))return 0;
     /* The resource owner and render calls share the native engine thread;
      * the checked reservation and the engine lease own this data write. */
     memcpy(hle_ptr(address),data,size);return 1;

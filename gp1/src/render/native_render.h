@@ -55,6 +55,7 @@ typedef struct {
     uint64_t triangles;
     uint64_t smoke_runs, smoke_draws; /* Ordered single-sample groups and source draws. */
     uint64_t smoke_edge_replays; /* MSAA draws restricted to sample/primitive edges. */
+    uint64_t shadow_casters, shadow_groups, shadow_batches; /* Stencil casters drawn, screen-disjoint groups, batch calls. */
     uint64_t frontend_reused_frames; /* Identical native command streams; swaps still counted separately. */
     uint64_t frontend_skipped_presentations; /* Exact repeats; bounded idle refresh. */
     uint64_t last_present_ns; /* Monotonic SDL ticks, millisecond resolution; window-system submission, not scanout. */

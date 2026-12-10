@@ -1,0 +1,222 @@
+diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
+--- a/runtime/win32hle/guest_mem.c
++++ b/runtime/win32hle/guest_mem.c
+@@ -35,6 +35,76 @@
+ #define MAGIC 0x48454150u    /* 'HEAP' */
+ #define GRAN  0x10000u       /* the reservation unit */
+ 
++/* Owner reads (hle_vm_read_owned, 9 December 2026). Every release of a range
++ * bumps this generation, under the range lock, before the range leaves the
++ * table. A thread that holds the machine keeps a few ranges it has already
++ * validated, tagged with the generation they were validated in, and copies
++ * from them without the lock while the generation is unchanged. Every release
++ * runs with the machine held (guest imports and their shims; no host thread
++ * frees guest memory), so none can fall between that check and the copy.
++ * Generation 0 is never used: it marks a pinned range that is never released. */
++static _Atomic unsigned g_vm_release_gen = 1;
++static void release_gen_bump(void) {
++    if (atomic_fetch_add_explicit(&g_vm_release_gen, 1u, memory_order_acq_rel) + 1u == 0u)
++        atomic_fetch_add_explicit(&g_vm_release_gen, 1u, memory_order_acq_rel);
++}
++/* Weak: a program that links this file without host_lite.c (unit tests of the
++ * range tables) has no machine, and every owner read takes hle_vm_read. */
++extern int hle_machine_held(void) __attribute__((weak));
++static int machine_held(void) { return hle_machine_held && hle_machine_held(); }
++#define OWNED_SPANS 4u
++typedef struct { uint64_t lo, hi; unsigned gen; } owned_span;
++static __thread owned_span t_owned[OWNED_SPANS];
++static __thread unsigned t_owned_next;
++static int owned_hit(uint32_t va, uint64_t end) {
++    const unsigned gen = atomic_load_explicit(&g_vm_release_gen, memory_order_acquire);
++    for (unsigned i = 0; i < OWNED_SPANS; i++) {
++        const owned_span *s = &t_owned[i];
++        if ((s->gen == 0u || s->gen == gen) && va >= s->lo && end <= s->hi) return 1;
++    }
++    return 0;
++}
++/* Owner reads are mostly 2-, 4- and 8-byte words and records of up to 32
++ * bytes whose size is known only at run time. On 32-bit hosts a memcpy call
++ * for so few bytes costs much more than the copy, so the flat path copies
++ * them inline (i686 owner copy, 9 December 2026): each pair of loads covers
++ * [in, in + size) exactly, its second load overlapping the first when size is
++ * not a power of two, and nothing outside it is read or written. Larger
++ * copies use memcpy. The 64-bit path keeps memcpy: there the gain was too
++ * small to tell apart from code placement (gp1/docs/FRAMERATE-REWRITES.md). */
++#ifdef HLE_FLAT
++static inline void owned_copy(void *out, const void *in, size_t size) {
++    unsigned char *o = out;
++    const unsigned char *i = in;
++    if (size >= 16 && size <= 32) {
++        uint64_t a, b, c, d;
++        memcpy(&a, i, 8), memcpy(&b, i + 8, 8), memcpy(&c, i + size - 16, 8), memcpy(&d, i + size - 8, 8);
++        memcpy(o, &a, 8), memcpy(o + 8, &b, 8), memcpy(o + size - 16, &c, 8), memcpy(o + size - 8, &d, 8);
++    } else if (size >= 8 && size < 16) {
++        uint64_t a, b;
++        memcpy(&a, i, 8), memcpy(&b, i + size - 8, 8);
++        memcpy(o, &a, 8), memcpy(o + size - 8, &b, 8);
++    } else if (size >= 4 && size < 8) {
++        uint32_t a, b;
++        memcpy(&a, i, 4), memcpy(&b, i + size - 4, 4);
++        memcpy(o, &a, 4), memcpy(o + size - 4, &b, 4);
++    } else if (size >= 2 && size < 4) {
++        uint16_t a, b;
++        memcpy(&a, i, 2), memcpy(&b, i + size - 2, 2);
++        memcpy(o, &a, 2), memcpy(o + size - 2, &b, 2);
++    } else if (size == 1) {
++        *o = *i;
++    } else {
++        memcpy(out, in, size);
++    }
++}
++#endif
++static void owned_keep(uint64_t lo, uint64_t hi, int pinned) {
++    owned_span *s = &t_owned[t_owned_next++ % OWNED_SPANS];
++    s->lo = lo, s->hi = hi;
++    s->gen = pinned ? 0u : atomic_load_explicit(&g_vm_release_gen, memory_order_relaxed);
++}
++
+ #ifdef HLE_FLAT
+ /* ================================================================ flat */
+ 
+@@ -81,6 +151,7 @@
+         pthread_mutex_unlock(&flat_lock);return;
+     }
+     if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
++        release_gen_bump();
+         if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0)flat_remove(at);}
+         else {flat_remove(at);free(p);}
+     }
+@@ -89,6 +160,7 @@
+ static void *flat_resize(void *p,size_t size) {
+     pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);void *next=NULL;
+     if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
++        release_gen_bump();
+         next=realloc(p,size);
+         if(next){flat_remove(at);flat_insert(next,size);}
+     }
+@@ -333,6 +405,7 @@
+             fprintf(stderr, "[win32hle] refusing to release pinned reservation 0x%08X\n", va);
+             return;
+         }
++        release_gen_bump();
+         remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
+         memmove(&g_rng[i], &g_rng[i + 1], sizeof g_rng[0] * (size_t)(g_nrng - i - 1));
+         g_nrng--;
+@@ -382,6 +455,36 @@
+     pthread_mutex_unlock(&g_mem_lock);
+     return found;
+ }
++/* The same acceptance and bytes as hle_vm_read. On the thread that holds the
++ * machine, a read inside a range it validated since the last release copies
++ * without the lock; a miss validates under the lock and keeps the range. */
++int hle_vm_read_owned(uint32_t va, void *out, size_t size) {
++    if (!size) return 1;
++    if (!out || size > SPAN - (uint64_t)va) return 0;
++    if (!machine_held()) return hle_vm_read(va, out, size);
++    const uint64_t end = (uint64_t)va + size;
++    if (owned_hit(va, end)) { memcpy(out, host(va), size); return 1; }
++    hle_mem_init();
++    int found = 0;
++    pthread_mutex_lock(&g_mem_lock);
++    int lo = 0, hi = g_nrng;
++    while (lo < hi) { int mid = lo + (hi - lo) / 2; if (g_rng[mid].lo <= va) lo = mid + 1; else hi = mid; }
++    if (lo > 0 && end <= g_rng[lo - 1].hi) {
++        memcpy(out, host(va), size); found = 1;
++        owned_keep(g_rng[lo - 1].lo, g_rng[lo - 1].hi, pinned_locked(g_rng[lo - 1].lo));
++    }
++    pthread_mutex_unlock(&g_mem_lock);
++    return found;
++}
++size_t hle_vm_ranges(uint32_t *start, uint32_t *size, size_t max) {
++    hle_mem_init();
++    pthread_mutex_lock(&g_mem_lock);
++    size_t n = 0;
++    for (int i = 0; i < g_nrng; i++, n++)
++        if (n < max) start[n] = (uint32_t)g_rng[i].lo, size[n] = (uint32_t)(g_rng[i].hi - g_rng[i].lo);
++    pthread_mutex_unlock(&g_mem_lock);
++    return n;
++}
+ void hle_vm_pin(uint32_t va, uint32_t size) {
+     hle_mem_init();
+     pthread_mutex_lock(&g_mem_lock);
+@@ -639,6 +742,41 @@
+     pthread_mutex_unlock(&flat_lock);return ok;
+ #endif
+ }
++int hle_vm_read_owned(uint32_t va, void *out, size_t size) {
++#ifdef __EMSCRIPTEN__
++    return hle_vm_read(va,out,size);
++#else
++    if(!size)return 1;
++    if(!va||!out||(uint64_t)va+size>UINT64_C(0x100000000))return 0;
++    if(!machine_held())return hle_vm_read(va,out,size);
++    const uint64_t end=(uint64_t)va+size;
++    if(owned_hit(va,end)){owned_copy(out,(const void *)(uintptr_t)va,size);return 1;}
++    const uintptr_t pin_end=atomic_load_explicit(&flat_pin_end,memory_order_acquire);
++    const uintptr_t pin_start=atomic_load_explicit(&flat_pin_start,memory_order_relaxed);
++    if(pin_end&&va>=pin_start&&end<=pin_end){
++        owned_copy(out,(const void *)(uintptr_t)va,size);owned_keep(pin_start,pin_end,1);return 1;
++    }
++    int ok=0;pthread_mutex_lock(&flat_lock);
++    size_t at=flat_lower(va);
++    if(at==flat_count||flat_ranges[at].start!=va){if(!at)goto done;--at;}
++    size_t offset=(uintptr_t)va-flat_ranges[at].start;
++    if(offset<=flat_ranges[at].size && size<=flat_ranges[at].size-offset){
++        memcpy(out,(const void *)(uintptr_t)va,size);ok=1;
++        owned_keep(flat_ranges[at].start,(uint64_t)flat_ranges[at].start+flat_ranges[at].size,0);
++    }
++done:
++    pthread_mutex_unlock(&flat_lock);return ok;
++#endif
++}
++size_t hle_vm_ranges(uint32_t *start, uint32_t *size, size_t max) {
++#ifdef __EMSCRIPTEN__
++    (void)start;(void)size;(void)max;return 0;
++#else
++    pthread_mutex_lock(&flat_lock);size_t n=flat_count;
++    for(size_t i=0;i<flat_count&&i<max;i++){start[i]=(uint32_t)flat_ranges[i].start;size[i]=(uint32_t)flat_ranges[i].size;}
++    pthread_mutex_unlock(&flat_lock);return n;
++#endif
++}
+ void hle_vm_pin(uint32_t va, uint32_t size) {
+ #ifdef __EMSCRIPTEN__
+     (void)va;(void)size;
+diff -ru a/runtime/win32hle/host_lite.c b/runtime/win32hle/host_lite.c
+--- a/runtime/win32hle/host_lite.c
++++ b/runtime/win32hle/host_lite.c
+@@ -172,6 +172,13 @@
+  * section). The registers go with it; nothing between begin and end may touch
+  * the register file or guest-shared host state. */
+ static __thread unsigned g_block_gen;
++/* A thread with depth > 0 holds the machine everywhere except between
++ * hle_block_begin and hle_block_end, where (above) it may touch no guest-shared
++ * state, so nothing that asks can be running there. The block and yield bodies
++ * are deliberately left as they were before 9 December 2026: owner reads and
++ * the model oracle need nothing from them, so the hand-over code stays the code
++ * every earlier verification used (GP1 docs/FRAMERATE-REWRITES.md). */
++int hle_machine_held(void) { return g_ms.depth > 0; }
+ void hle_block_begin(void) {
+     if (!g_ms.depth) return;
+     regs_save(&g_ms.r);
+diff -ru a/runtime/win32hle/win32hle.h b/runtime/win32hle/win32hle.h
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -86,6 +86,18 @@
+  * of a pinned range is refused. Only reservations made by this runtime that it
+  * never frees qualify (the fixed main image, based-host heap carve chunks). */
+ void     hle_vm_pin(uint32_t va, uint32_t size);
++/* hle_vm_read for the thread that holds the machine: the same acceptance and
++ * bytes, but a read inside a range this thread validated since the last release
++ * of any range copies without the reservation lock. Any other thread takes the
++ * hle_vm_read path. Rewrite 1, 9 December 2026. */
++int      hle_vm_read_owned(uint32_t va, void *out, size_t size);
++/* 1 when the calling thread holds the machine: it is inside lifted code or a
++ * call from it (depth > 0). Between hle_block_begin and hle_block_end a thread
++ * has given the machine up, and may not touch guest-shared state there. */
++int      hle_machine_held(void);
++/* Every tracked guest range, in address order: fills up to max entries and
++ * returns how many there are. For diagnostic oracles (docs/FRAMERATE-REWRITES.md). */
++size_t   hle_vm_ranges(uint32_t *start, uint32_t *size, size_t max);
+ void     hle_vm_zero(uint32_t va, uint32_t size);       /* decommit: reads as zero again */
+ /* The heap every Heap/Local/Global block comes from: a 16-byte header before
+  * each block holds its size. */

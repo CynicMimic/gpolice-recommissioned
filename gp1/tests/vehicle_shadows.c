@@ -39,15 +39,37 @@ static void scene(gp_vehicle_shadows *s){
     const uint32_t indices[]={0,1,2,0,2,3};gp_vehicle_shadows_surface(s,v,4,indices,6);
     submissions=0;
 }
+/* 100 x 100 flat quads: 20,000 receiving triangles under a very wide caster. */
+static void dense_scene(gp_vehicle_shadows *s){
+    gp_native_shadow_camera c={.position={0,10000,0},.matrix={16384,0,0,0,0,-16384,0,16384,0},
+        .view={.origin_x=100,.origin_y=100},.focal_x=200,.focal_y=200};
+    gp_vehicle_shadows_begin(s);gp_vehicle_shadows_camera(s,&c);
+    const uint32_t indices[]={0,1,2,0,2,3};
+    for(int z=0;z<100;z++)for(int x=0;x<100;x++){
+        float x0=-900+20.f*x,y0=-900+20.f*z;
+        gp_render_vertex v[]={{.x=x0,.y=y0+20,.reciprocal_w=.0016f},{.x=x0+20,.y=y0+20,.reciprocal_w=.0016f},
+            {.x=x0+20,.y=y0,.reciprocal_w=.0016f},{.x=x0,.y=y0,.reciprocal_w=.0016f}};
+        gp_vehicle_shadows_surface(s,v,4,indices,6);
+    }
+}
 static unsigned stencil_calls,stencil_faces,expected_opacity=250;
 static double stencil_ceiling;
-static int stencil_draw(const gp_native_shadow_camera *c,const gp_vehicle_source *source,
-    const int32_t origin[3],const int16_t basis[9],uint16_t scale,double ceiling,const double footprint[4],
-    const gp_shadow_stencil_receiver *r,size_t count,unsigned opacity){
-    assert(footprint && footprint[0]<=footprint[1] && footprint[2]<=footprint[3]);
-    assert(c&&source&&origin&&basis&&scale&&opacity==expected_opacity);
-    stencil_calls++;stencil_faces=(unsigned)count;stencil_ceiling=ceiling;
-    for(size_t i=0;i<count;i++)for(unsigned j=0;j<3;j++)assert(isfinite(r[i].v[j].world[0])&&r[i].v[j].screen[3]>0);
+static unsigned stencil_batches,batch_casters;
+/* Counts casters, so per-caster assertions read as before; batches separately. */
+static int stencil_draw(const gp_native_shadow_camera *c,const gp_shadow_stencil_caster *casters,size_t n,
+    const gp_shadow_stencil_receiver *r,size_t total){
+    assert(c&&casters&&n&&r&&total);stencil_batches++;batch_casters=(unsigned)n;
+    size_t next=0;
+    for(size_t k=0;k<n;k++){
+        const gp_shadow_stencil_caster *a=casters+k;const double *footprint=a->footprint;
+        assert(footprint[0]<=footprint[1] && footprint[2]<=footprint[3]);
+        assert(a->source&&a->scale&&a->opacity==expected_opacity);
+        /* Ranges are consecutive and inside the uploaded array. */
+        assert(a->count&&a->first==next&&a->first+a->count<=total);next=a->first+a->count;
+        stencil_calls++;stencil_faces=(unsigned)a->count;stencil_ceiling=a->ceiling;
+        for(size_t i=a->first;i<a->first+a->count;i++)for(unsigned j=0;j<3;j++)assert(isfinite(r[i].v[j].world[0])&&r[i].v[j].screen[3]>0);
+    }
+    assert(next==total);
     return 1;
 }
 int main(void){
@@ -182,5 +204,25 @@ int main(void){
         assert(alpha<=previous&&alpha>=0);previous=alpha;
     }
     gp_vehicle_shadows_destroy(s);
+    /* Casters reach the renderer together, in caster order, with consecutive
+     * receiver ranges in one array. */
+    s=gp_vehicle_shadows_create();assert(s&&gp_vehicle_shadows_stencil(s,stencil_draw));
+    scene(s);expected_opacity=250;
+    const int32_t first[3]={0,1500,0},second[3]={200,1500,0},third[3]={-200,1500,0};
+    assert(gp_vehicle_shadows_add(s,30,&source,first,identity,256)&&gp_vehicle_shadows_add(s,31,&source,second,identity,256)&&
+        gp_vehicle_shadows_add(s,32,&source,third,identity,256));
+    unsigned batches=stencil_batches;calls=stencil_calls;
+    assert(gp_vehicle_shadows_submit(s,250,0)&&stencil_batches==batches+1&&batch_casters==3&&stencil_calls==calls+3);
+    /* Each caster keeps its own 32,768-receiver limit. A second 20,000-triangle
+     * selection does not fit beside the first, so the first batch is drawn
+     * and the second caster is selected again into an empty array. */
+    static const double wide[4][3]={{-4000000,0,-4000000},{4000000,0,-4000000},{4000000,0,4000000},{-4000000,0,4000000}};
+    gp_vehicle_source huge=source;huge.vertices=wide;
+    dense_scene(s);
+    assert(gp_vehicle_shadows_add(s,40,&huge,first,identity,256)&&gp_vehicle_shadows_add(s,41,&huge,second,identity,256));
+    batches=stencil_batches;calls=stencil_calls;
+    assert(gp_vehicle_shadows_submit(s,250,0)&&stencil_batches==batches+2&&batch_casters==1&&stencil_calls==calls+2&&stencil_faces==20000);
+    gp_vehicle_shadows_destroy(s);
+    puts("Stencil casters share batches in order; each keeps its own receiver limit");
     printf("%u distinct vehicle meshes: aliases, banked poses, independent distant/contact casters, deduplication, translation, scale and expiry pass\n",unique);
 }

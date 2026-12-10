@@ -34,20 +34,25 @@ static int same_dimensions(const gp_engine_texture_record *r,unsigned w,unsigned
     return rw==(float)w && rh==(float)h;
 }
 
+/* Fixtures that link this file without engine_texture.c have no texture memo
+ * to invalidate; the real counter there overrides this (Rewrite 1). */
+__attribute__((weak)) void gp_engine_resource_changed(void){}
 gp_engine_registration_owner *gp_engine_registration_owner_create(
     gp_engine_textures *cache,const gp_engine_resources *resources,
     gp_engine_registration_mirror mirror,void *mirror_context){
+    gp_engine_resource_changed();
     if(!cache||!resources||!resources->acquire||!resources->release||!mirror)return NULL;
     gp_engine_registration_owner *o=calloc(1,sizeof *o);
     if(o){o->cache=cache;o->resources=*resources;o->mirror=mirror;
         o->mirror_context=mirror_context;o->next_token=0x71000000u;}
     return o;
 }
-void gp_engine_registration_owner_destroy(gp_engine_registration_owner *o){free(o);}
+void gp_engine_registration_owner_destroy(gp_engine_registration_owner *o){gp_engine_resource_changed();free(o);}
 
 int gp_engine_registration_owner_register(gp_engine_registration_owner *o,
     uint32_t handle,uint32_t force_flag,uint8_t mode_flags,
     char *error,size_t error_size){
+    gp_engine_resource_changed();
     if(!o||!handle||handle&3u)return fail(error,error_size,"Invalid untagged owner handle cell");
     gp_engine_blob blob={0};
     if(!o->resources.acquire(o->resources.context,handle,&blob))
@@ -160,6 +165,7 @@ int gp_engine_registration_owner_resolve_image(const gp_engine_registration_owne
     return 0;
 }
 int gp_engine_registration_owner_reset(gp_engine_registration_owner *o){
+    gp_engine_resource_changed();
     if(!o)return 0;
     gp_engine_registration_mirror_event event={.kind=GP_REGISTRATION_MIRROR_RESET,
         .previous_last_index=o->last_index};

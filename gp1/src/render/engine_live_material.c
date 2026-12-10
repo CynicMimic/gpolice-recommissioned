@@ -58,9 +58,12 @@ void gp_native_material_commit(void){
 static gp_render_material resolved(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n){
     if(!bound||!bound->initialized)reject("Draw without initialized material owner");
     if(gp_engine_material_owner_missing(bound))reject("Incomplete native material state");
-    int uniform=1;for(size_t i=1;i<n;i++)if(memcmp(v[0].rgba,v[i].rgba,4)){uniform=0;break;}
+    (void)v;(void)n;
+    /* gp_engine_material_resolve ignores its vertex-colour argument (the
+     * native flat varying uses the first vertex), so the former per-vertex
+     * colour scan is not repeated for every face (Rewrite 1, 9 December 2026). */
     gp_render_material material;char error[256];
-    if(!gp_engine_material_resolve(&bound->state,!!texture,keyed_texture,uniform,&material,error,sizeof error))reject(error);
+    if(!gp_engine_material_resolve(&bound->state,!!texture,keyed_texture,1,&material,error,sizeof error))reject(error);
     return material;
 }
 static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float visibility,const uint8_t fog[3],int projected,float emission){

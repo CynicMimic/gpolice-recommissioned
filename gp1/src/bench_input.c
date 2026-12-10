@@ -9,13 +9,14 @@
 #include "bench_input.h"
 #include "render/native_render.h"
 #include "render/movie_frame.h"
+#include "win32hle.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum { MAX_STEPS=512, NAME=40 };
-typedef enum { S_MENU, S_TAP, S_DOWN, S_UP, S_SLEEP, S_UNTIL_GAME, S_SECTION, S_QUIT } step_kind;
+typedef enum { S_MENU, S_TAP, S_DOWN, S_UP, S_SLEEP, S_UNTIL_GAME, S_UNTIL_NO_WORLD, S_UNTIL_WORLD, S_SECTION, S_CAPTURE, S_QUIT } step_kind;
 typedef struct { step_kind kind; SDL_Scancode key; unsigned ms, every, timeout; char name[NAME]; } step;
 
 static step steps[MAX_STEPS];
@@ -23,9 +24,33 @@ static unsigned step_count;
 static FILE *frames;
 static SDL_atomic_t section_index,movie_seen,game_frames,menu_frames,window_id,started,failed;
 static SDL_atomic_t last_movie_ms,last_menu_ms;
+/* World waits (until-no-world, until-world): a game frame "draws the world"
+ * when it issues at least world_threshold draw calls. The presentation side
+ * records when the last frame below the threshold was presented and when the
+ * current run of frames at or above it began (0: no such frame). */
+static SDL_atomic_t world_threshold,below_ms,above_since_ms;
 static uint64_t first_present,previous_end,frequency,frame_number;
-static unsigned long long previous_draws,previous_triangles,previous_packets;
+static unsigned long long previous_draws,previous_triangles,previous_packets,previous_casters,previous_groups;
 static char sections[MAX_STEPS][NAME];
+/* Experimental fixed time step (GP_BENCH_STEP_MS, 9 December 2026; see
+ * docs/BENCH-DETERMINISM-20261209.md). The game's only clock import,
+ * timeGetTime, returns a virtual time that advances by step_ms at every
+ * presented frame. Reads without a present advance it by 1 ms per
+ * STALL_READS, so a loop waiting for time to pass still ends. */
+enum { STALL_READS=4096, VIRTUAL_START=0x100000 };
+static unsigned step_ms;
+static SDL_atomic_t virtual_ms,reads_since_present,stall_advances;
+/* With a fixed step, the steps after the first until-game run in the
+ * presentation hook, timed in game milliseconds, so every key reaches the same
+ * frame in every run. handoff holds that step's index + 1 once the input
+ * thread has passed it on. */
+static SDL_atomic_t handoff;
+/* capture NAME (10 December 2026): write the frame just presented to
+ * GP_BENCH_CAPTURE_DIR/NAME.ppm. With a fixed step it runs in the
+ * presentation hook, so every player saves the same game frame; without one
+ * the input thread asks for the next presented frame (capture_pending holds
+ * that step's index + 1). Reading back stalls the frame: not for timing. */
+static SDL_atomic_t capture_pending;
 static unsigned section_count=1; /* 0 is "-" */
 
 static double ms(uint64_t ticks){return frequency?(double)ticks*1000.0/(double)frequency:0;}
@@ -58,6 +83,7 @@ static int script_thread(void *unused){
         case S_DOWN:push_key(s->key,1);break;
         case S_UP:push_key(s->key,0);break;
         case S_SLEEP:SDL_Delay(s->ms);break;
+        case S_CAPTURE:SDL_AtomicSet(&capture_pending,(int)i+1);break;
         case S_QUIT:quit_game();return 0;
         case S_MENU:{
             /* Skip the start-up films with Escape and continue once the menu has
@@ -73,6 +99,32 @@ static int script_thread(void *unused){
             }
             break;
         }
+        case S_UNTIL_NO_WORLD:
+            /* Wait for a game frame that does not draw the world, such as the
+             * frames between Mission 1's start view and its flight. */
+            SDL_AtomicSet(&world_threshold,(int)s->ms);SDL_AtomicSet(&below_ms,0);
+            for(;;){
+                if(now_ms()-begin>s->timeout)goto timeout;
+                if(SDL_AtomicGet(&below_ms))break;
+                SDL_Delay(5);
+            }
+            fprintf(stderr,"[bench] a game frame drew fewer than %u draws after %.3f s\n",s->ms,(now_ms()-begin)/1000.0);
+            break;
+        case S_UNTIL_WORLD:{
+            /* Wait until consecutive game frames have drawn the world for the
+             * hold time. A frame that takes longer than the hold (a load) only
+             * starts the run; the hold is counted from that frame on. */
+            SDL_AtomicSet(&world_threshold,(int)s->ms);SDL_AtomicSet(&above_since_ms,0);
+            for(;;){
+                unsigned t=now_ms();
+                if(t-begin>s->timeout)goto timeout;
+                unsigned since=(unsigned)SDL_AtomicGet(&above_since_ms);
+                if(since && t-since>=s->every)break;
+                SDL_Delay(5);
+            }
+            fprintf(stderr,"[bench] the world has been drawn for %u ms; waited %.3f s\n",s->every,(now_ms()-begin)/1000.0);
+            break;
+        }
         case S_UNTIL_GAME:{
             unsigned last=0;
             for(;;){
@@ -81,6 +133,10 @@ static int script_thread(void *unused){
                 if(SDL_AtomicGet(&game_frames)>=10)break;
                 if(!last || t-last>=s->every){tap(s->key,100);last=now_ms();}
                 SDL_Delay(20);
+            }
+            if(step_ms && i+1<step_count){
+                fprintf(stderr,"[bench] fixed time step: steps %u-%u run at presented frames, timed in game milliseconds\n",i+2,step_count);
+                SDL_AtomicSet(&handoff,(int)i+2);return 0;
             }
             break;
         }
@@ -93,7 +149,86 @@ timeout:
     return 0;
 }
 
+static void capture(const step *s){
+    const char *dir=getenv("GP_BENCH_CAPTURE_DIR");
+    if(!dir||!*dir){fprintf(stderr,"[bench] capture %s skipped: GP_BENCH_CAPTURE_DIR is not set\n",s->name);return;}
+    gp_render_info info;
+    if(!gp_render_get_info(&info)||info.drawable_width<=0||info.drawable_height<=0){
+        fprintf(stderr,"[bench] capture %s failed: no presented frame\n",s->name);return;
+    }
+    size_t bytes=(size_t)info.drawable_width*(size_t)info.drawable_height*3;
+    uint8_t *pixels=malloc(bytes);
+    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback\n",s->name);return;}
+    char path[1024];FILE *f=NULL;
+    if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=fopen(path,"wb");
+    int ok=f&&fprintf(f,"P6\n%d %d\n255\n",info.drawable_width,info.drawable_height)>0&&fwrite(pixels,1,bytes,f)==bytes;
+    if(f&&fclose(f))ok=0;
+    free(pixels);
+    if(step_ms)fprintf(stderr,"[bench] capture %s %s at game clock %u ms (%dx%d)\n",s->name,ok?"written":"FAILED",
+                       (unsigned)SDL_AtomicGet(&virtual_ms)-VIRTUAL_START,info.drawable_width,info.drawable_height);
+    else fprintf(stderr,"[bench] capture %s %s (%dx%d)\n",s->name,ok?"written":"FAILED",info.drawable_width,info.drawable_height);
+}
+
+/* Fixed-step script steps, run by the presentation hook on the main thread. */
+static unsigned hook_step,hook_due,hook_since,hook_begin;
+static int hook_on,hook_entered,hook_pressed;
+static void hook_fail(const char *why){
+    fprintf(stderr,"[bench] step %u %s; closing the game\n",hook_step+1,why);
+    SDL_AtomicSet(&failed,1);quit_game();hook_step=step_count;
+}
+static void hook_script(int game,unsigned long long frame_draws,unsigned wall){
+    if(!hook_on){int h=SDL_AtomicGet(&handoff);if(!h)return;hook_on=1;hook_step=(unsigned)h-1;hook_entered=0;}
+    const unsigned now=(unsigned)SDL_AtomicGet(&virtual_ms);
+    while(hook_step<step_count){
+        const step *s=&steps[hook_step];
+        if(!hook_entered){
+            hook_entered=1;hook_begin=wall;hook_since=0;hook_pressed=0;hook_due=now+s->ms;
+            fprintf(stderr,"[bench] game clock %u ms: step %u\n",now-VIRTUAL_START,hook_step+1);
+        }
+        int done=1;
+        switch(s->kind){
+        case S_SECTION:SDL_AtomicSet(&section_index,(int)s->ms);fprintf(stderr,"[bench] section %s\n",sections[s->ms]);break;
+        case S_DOWN:push_key(s->key,1);break;
+        case S_UP:push_key(s->key,0);break;
+        case S_TAP:
+            if(!hook_pressed){push_key(s->key,1);hook_pressed=1;hook_due=now+(s->ms?s->ms:100);done=0;}
+            else if(now>=hook_due)push_key(s->key,0);else done=0;
+            break;
+        case S_SLEEP:done=now>=hook_due;break;
+        case S_UNTIL_NO_WORLD:done=game&&frame_draws<s->ms;break;
+        case S_UNTIL_WORLD:
+            if(game&&frame_draws>=s->ms){if(!hook_since)hook_since=now;done=now-hook_since>=s->every;}
+            else{hook_since=0;done=0;}
+            break;
+        case S_CAPTURE:capture(s);break;
+        case S_QUIT:quit_game();hook_step=step_count;return;
+        default:hook_fail("cannot run once the mission has started");return;
+        }
+        if(!done){
+            if((s->kind==S_UNTIL_NO_WORLD||s->kind==S_UNTIL_WORLD)&&wall-hook_begin>s->timeout)hook_fail("timed out");
+            return;
+        }
+        hook_step++;hook_entered=0;
+    }
+}
+
+static void bench_timeGetTime(void){
+    if(SDL_AtomicAdd(&reads_since_present,1)+1>=STALL_READS){
+        SDL_AtomicSet(&reads_since_present,0);SDL_AtomicAdd(&virtual_ms,1);
+        if(SDL_AtomicAdd(&stall_advances,1)==0)
+            fprintf(stderr,"[bench] timeGetTime read %d times without a presented frame; advancing 1 ms per %d reads\n",STALL_READS,STALL_READS);
+    }
+    RET((uint32_t)SDL_AtomicGet(&virtual_ms),0);
+}
+static const win32hle_shim bench_shims[]={{"GPBench.timeGetTime",bench_timeGetTime},{NULL,NULL}};
+uint32_t gp_bench_import(const char *name){
+    return step_ms&&!strcmp(name,"timeGetTime")?hle_resolve("GPBench.timeGetTime"):0;
+}
+
 static void presented(const gp_render_present_sample *p){
+    {int pending=SDL_AtomicSet(&capture_pending,0);if(pending&&!p->startup)capture(&steps[pending-1]);
+     else if(pending)SDL_AtomicSet(&capture_pending,pending);}
+    if(step_ms){SDL_AtomicAdd(&virtual_ms,(int)step_ms);SDL_AtomicSet(&reads_since_present,0);}
     const int movie=gp_native_movie_active();
     gp_render_info info;const int have=gp_render_get_info(&info);
     unsigned t=now_ms();
@@ -110,9 +245,18 @@ static void presented(const gp_render_present_sample *p){
         SDL_Thread *thread=SDL_CreateThread(script_thread,"gp-bench-input",NULL);
         if(thread)SDL_DetachThread(thread);else fprintf(stderr,"[bench] cannot start the input thread: %s\n",SDL_GetError());
     }
-    if(!frames)return;
-    if(!first_present){first_present=p->swap_end;previous_end=p->swap_end;}
     unsigned long long draws=have?info.draw_calls:0,triangles=have?info.triangles:0,packets=have?info.submitted_packets:0;
+    unsigned long long casters=have?info.shadow_casters:0,groups=have?info.shadow_groups:0;
+    if(!p->startup&&!movie&&p->phase==GP_RENDER_GAME&&draws-previous_draws>=(unsigned long long)(unsigned)SDL_AtomicGet(&world_threshold)){
+        if(!SDL_AtomicGet(&above_since_ms))SDL_AtomicSet(&above_since_ms,(int)(t?t:1));
+    } else {
+        SDL_AtomicSet(&above_since_ms,0);
+        if(!p->startup&&!movie&&p->phase==GP_RENDER_GAME)SDL_AtomicSet(&below_ms,(int)(t?t:1));
+    }
+    const int game=!p->startup&&!movie&&p->phase==GP_RENDER_GAME;
+    const unsigned long long frame_draws=draws-previous_draws;
+    if(!frames){previous_draws=draws;if(step_ms)hook_script(game,frame_draws,t);return;}
+    if(!first_present){first_present=p->swap_end;previous_end=p->swap_end;}
     fprintf(frames,"%llu,%s,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%llu",(unsigned long long)frame_number++,
             p->phase==GP_RENDER_GAME?"game":"frontend",movie,sections[SDL_AtomicGet(&section_index)],
             ms(p->swap_end-first_present),ms(p->swap_end-previous_end),
@@ -124,10 +268,14 @@ static void presented(const gp_render_present_sample *p){
         uint64_t part[GP_PART_COUNT],known=0;gp_render_parts_last(part);
         for(int i=0;i<GP_PART_COUNT;i++){fprintf(frames,",%.3f",ms(part[i]));known+=part[i];}
         uint64_t work=p->ready>previous_end?p->ready-previous_end:0;
-        fprintf(frames,",%.3f,%.3f\n",work>known?ms(work-known):0.0,gp_render_parts_clock_ms());
-    } else fputs(",,,,,,,,\n",frames);
+        fprintf(frames,",%.3f,%.3f",work>known?ms(work-known):0.0,gp_render_parts_clock_ms());
+    } else fputs(",,,,,,,,",frames);
+    /* GPU stencil casters drawn and the screen-disjoint groups they formed. */
+    fprintf(frames,",%llu,%llu\n",casters-previous_casters,groups-previous_groups);
     previous_end=p->swap_end;previous_draws=draws;previous_triangles=triangles;previous_packets=packets;
+    previous_casters=casters;previous_groups=groups;
     if(!(frame_number%32))fflush(frames); /* keep most rows if the run is interrupted */
+    if(step_ms)hook_script(game,frame_draws,t); /* after the row: a new section starts with the next frame */
 }
 
 static int parse(const char *path){
@@ -145,6 +293,12 @@ static int parse(const char *path){
         if(!strcmp(word,"menu")){s->kind=S_MENU;s->timeout=n>=2?(unsigned)atoi(arg):240000;}
         else if(!strcmp(word,"sleep")&&n>=2){s->kind=S_SLEEP;s->ms=(unsigned)atoi(arg);}
         else if(!strcmp(word,"quit"))s->kind=S_QUIT;
+        else if(!strcmp(word,"capture")&&n>=2){
+            s->kind=S_CAPTURE;snprintf(s->name,NAME,"%s",arg);
+            for(const char *c=s->name;*c;c++)if(!((*c>='a'&&*c<='z')||(*c>='A'&&*c<='Z')||(*c>='0'&&*c<='9')||*c=='-'||*c=='_'))ok=0;
+        }
+        else if(!strcmp(word,"until-no-world")&&n>=2){s->kind=S_UNTIL_NO_WORLD;s->ms=(unsigned)atoi(arg);s->timeout=n>=3?a:120000;}
+        else if(!strcmp(word,"until-world")&&n>=2){s->kind=S_UNTIL_WORLD;s->ms=(unsigned)atoi(arg);s->every=n>=3?a:1000;s->timeout=n>=4?b:120000;}
         else if(!strcmp(word,"section")&&n>=2){
             s->kind=S_SECTION;s->ms=section_count;snprintf(sections[section_count++],NAME,"%s",arg);
         }else if((!strcmp(word,"tap")||!strcmp(word,"down")||!strcmp(word,"up")||!strcmp(word,"until-game"))&&n>=2){
@@ -162,7 +316,7 @@ static int parse(const char *path){
 }
 
 void gp_bench_configure(void){
-    const char *log=getenv("GP_FRAME_LOG"),*script=getenv("GP_BENCH_INPUT");
+    const char *log=getenv("GP_FRAME_LOG"),*script=getenv("GP_BENCH_INPUT"),*step=getenv("GP_BENCH_STEP_MS");
     snprintf(sections[0],NAME,"-");
     frequency=SDL_GetPerformanceFrequency();
     if(log&&*log){
@@ -171,7 +325,8 @@ void gp_bench_configure(void){
         else{
             setvbuf(frames,NULL,_IOFBF,1<<16);
             fprintf(frames,"frame,phase,movie,section,present_ms,interval_ms,work_ms,throttle_ms,swap_ms,draws,triangles,packets,"
-                   "part_begin_ms,part_bridge_ms,part_draw_ms,part_shadows_ms,part_overlay_ms,part_gpu_ms,part_engine_ms,timing_clock_ms\n");
+                   "part_begin_ms,part_bridge_ms,part_draw_ms,part_shadows_ms,part_overlay_ms,part_gpu_ms,part_engine_ms,timing_clock_ms,"
+                   "shadow_casters,shadow_groups\n");
             atexit(close_log);
             fprintf(stderr,"[bench] frame log: %s\n",log);
         }
@@ -180,5 +335,11 @@ void gp_bench_configure(void){
         if(parse(script))fprintf(stderr,"[bench] input script: %s (%u steps)\n",script,step_count);
         else step_count=0;
     }
-    if(frames||step_count)gp_render_present_hook(presented);
+    if(step&&*step){
+        char *end=NULL;long v=strtol(step,&end,10);
+        if(*end||v<1||v>100){fprintf(stderr,"GP_BENCH_STEP_MS must be a whole number of milliseconds from 1 to 100\n");exit(2);}
+        step_ms=(unsigned)v;SDL_AtomicSet(&virtual_ms,VIRTUAL_START);win32hle_register(bench_shims);
+        fprintf(stderr,"[bench] fixed time step: %u ms of game time per presented frame (experimental)\n",step_ms);
+    }
+    if(frames||step_count||step_ms)gp_render_present_hook(presented);
 }

@@ -70,6 +70,10 @@ int main(void){
  assert(gp_config_int(&c,"Controller","Enabled") && gp_config_int(&reread,"Controller","Enabled"));
  assert(!strcmp(gp_config_string(&reread,"Controller","Profile"),"modern"));
  assert(gp_config_int(&reread,"Controller","StickDeadzone")==5120);
+ /* The attract diagnostic key is written explicitly, switched off. */
+ {char text[4096];file=fopen(name,"r");assert(file);size_t got=fread(text,1,sizeof text-1,file);fclose(file);text[got]=0;
+  assert(strstr(text,"[Diagnostics]\n")&&strstr(text,"\nAttractLog = false\n"));}
+ assert(!gp_config_int(&c,"Diagnostics","AttractLog") && !gp_config_int(&reread,"Diagnostics","AttractLog"));
  assert(!gp_graphics_first_run(name,&c,error,sizeof error));unlink(name);
  for(int degrees=91;degrees<=100;degrees++){
   file=fopen(name,"w");assert(file);fprintf(file,"[Native]\nConfigVersion=2\n[Camera]\nFOVDegrees=%d\n",degrees);fclose(file);

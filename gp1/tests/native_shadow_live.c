@@ -24,6 +24,8 @@ static size_t received_faces;
 static double received_area;
 static void put32(uint32_t a,uint32_t v){assert(a+4<=sizeof guest);memcpy(guest+a,&v,4);}
 int hle_vm_read(uint32_t a,void *out,size_t n){if(a+n>sizeof guest)return 0;memcpy(out,guest+a,n);return 1;}
+/* The shadow source reads through the owner path (Rewrite 1, 9 December 2026). */
+int hle_vm_read_owned(uint32_t address,void *out,size_t size){return hle_vm_read(address,out,size);}
 uint32_t hle_call_guest(uint32_t address,int nargs,const uint32_t *args){
     if(address==0x47a59c){
         assert(nargs==0&&args==NULL&&g_eax==0x10000&&g_edx==77);
@@ -405,12 +407,17 @@ int gp_render_world_effects_end(void){
     if(effects_pending){assert(gpu_calls>effects_replays);effects_replays++;}
     effects_pending=0;return 1;
 }
-int gp_render_shadow_stencil(const gp_native_shadow_camera *c,const gp_vehicle_source *s,
-    const int32_t o[3],const int16_t b[9],uint16_t scale,double ceiling,const double footprint[4],
-    const gp_shadow_stencil_receiver *r,size_t n,unsigned opacity){
-    assert(footprint && footprint[0]<=footprint[1] && footprint[2]<=footprint[3]);
-    assert(effects_pending);
-    assert(c&&s&&o&&b&&scale==256&&ceiling<o[1]&&r&&n&&opacity==210);gpu_calls++;return 1;
+/* Counts casters, not batches, so the dispatcher assertions are unchanged. */
+int gp_render_shadow_stencil(const gp_native_shadow_camera *c,const gp_shadow_stencil_caster *casters,size_t n,
+    const gp_shadow_stencil_receiver *r,size_t total){
+    assert(effects_pending&&c&&casters&&n&&r&&total);
+    for(size_t i=0;i<n;i++){
+        const gp_shadow_stencil_caster *k=casters+i;const double *footprint=k->footprint;
+        assert(footprint[0]<=footprint[1] && footprint[2]<=footprint[3]);
+        assert(k->source&&k->scale==256&&k->ceiling<k->origin[1]&&k->count&&k->first+k->count<=total&&k->opacity==210);
+        gpu_calls++;
+    }
+    return 1;
 }
 
 int gp_render_bloom_active(void){return 0;}

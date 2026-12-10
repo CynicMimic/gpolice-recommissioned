@@ -46,6 +46,12 @@ void gp_engine_image_free(gp_engine_image *image);
 /* Explicit, bounded texture owner. The callbacks are fixed while resources
  * are registered; destroying a cache releases its native GPU objects. */
 typedef struct gp_engine_textures gp_engine_textures;
+/* Process-wide resource generation (Rewrite 1, 9 December 2026). Every call
+ * that can change a texture cache, a registration owner or the native session
+ * that owns them bumps it first, so a draw-time memo of a texture's identity
+ * stays exact while the generation is unchanged. */
+uint64_t gp_engine_resource_generation(void);
+void gp_engine_resource_changed(void);
 typedef struct {
     uint32_t texture;
     unsigned width,height,flags;

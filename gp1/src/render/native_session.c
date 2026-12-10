@@ -71,6 +71,9 @@ int gp_native_session_texture_for_token(uint32_t token,gp_engine_texture *out){
     gp_engine_texture_slot_link link;
     return s.enabled&&out&&gp_engine_registration_owner_lookup_token(s.registrations,token,&link)&&gp_native_session_texture(link.owner_handle,out);
 }
+/* Fixtures that link this file without engine_texture.c have no texture memo
+ * to invalidate; the real counter there overrides this (Rewrite 1). */
+__attribute__((weak)) void gp_engine_resource_changed(void){}
 int gp_native_session_texture_link(uint32_t handle,uint32_t index,gp_engine_texture_slot_link *out){
     if(!s.enabled)return 0;
     if(index)return gp_engine_registration_owner_resolve(s.registrations,index,handle,out);
@@ -94,11 +97,12 @@ static void reset_resources(int evict_images){
 int gp_native_session_attach(const gp_oem_memory *memory,const gp_native_session_options *options){
     if(s.enabled || !memory || !memory->read || !memory->write || !memory->call || !options || !isfinite(options->near_depth) || !isfinite(options->far_depth) || options->near_depth<=0 || options->far_depth<=options->near_depth || options->game_width<0 || options->game_height<0 || options->game_width>8192 || options->game_height>8192 || (!!options->game_width!=!!options->game_height))return 0;
     gp_render_info info;if(!gp_render_get_info(&info))return 0;
-    s.memory=*memory;s.options=*options;s.enabled=1;reset_resources(1);
+    gp_engine_resource_changed();s.memory=*memory;s.options=*options;s.enabled=1;reset_resources(1);
     fprintf(stderr,"[native-render] direct native engine session attached; depth domain %.6g..%.6g, game viewport %dx%d (0=original request)\n",options->near_depth,options->far_depth,options->game_width,options->game_height);return 1;
 }
 void gp_native_session_detach(void){
     if(!s.enabled)return;
+    gp_engine_resource_changed();
     if(gp_native_engine_active())gp_native_engine_end();
     gp_native_material_bind(NULL,NULL);gp_engine_registration_owner_destroy(s.registrations);
     gp_native_engine_textures(NULL);gp_engine_textures_destroy(s.textures);

@@ -55,6 +55,8 @@ static void engine_perf_frame_end(void){
 static gp_engine_overlay frame_overlay;
 static void (*after_frame)(void);
 void gp_native_engine_after_frame(void (*callback)(void)){after_frame=callback;}
+static void (*game_pass_observer)(void);
+void gp_native_engine_game_pass_observer(void (*callback)(void)){game_pass_observer=callback;}
 void gp_native_engine_overlay(gp_engine_overlay overlay){frame_overlay=overlay;}
 static gp_engine_textures *textures;
 static uint8_t fog_colour[3];static int fog_bound;
@@ -148,7 +150,7 @@ int gp_native_engine_end(void){
     gp_native_material_depth_layer(0);
     int ok=gp_render_end();
     gp_render_part_close(GP_PART_OVERLAY,span);
-    if(ok){engine_perf_frame_end();if(after_frame)after_frame();}
+    if(ok){engine_perf_frame_end();if(game_pass_observer&&active_phase==GP_RENDER_GAME)game_pass_observer();if(after_frame)after_frame();}
     return ok;
 }
 int gp_native_engine_active(void){return active;}
@@ -374,6 +376,56 @@ int gp_native_direct_quad_entry(uint32_t handle,uint32_t sx,uint32_t sy,uint32_t
     return 1;
 }
 static int textured_variant(uint32_t entry,uint32_t address);
+/* Texture identity memo (Rewrite 1, 9 December 2026). A face's GPU texture
+ * and slot link depend only on its owning handle, registration index and
+ * device binding, the texture cache and the registration owner. Every change to
+ * those bumps gp_engine_resource_generation, so a memo entry made in the same
+ * generation is the result the full lookup would return. GP_MATERIAL_ORACLE=1
+ * repeats the full lookup for every hit and stops on any difference. */
+typedef struct {
+    uint64_t generation;const gp_engine_textures *cache;
+    uint32_t handle,index,binding;
+    gp_engine_texture texture;gp_engine_texture_slot_link link;
+} identity_memo;
+static identity_memo identity_memos[256];
+/* Fixtures that link the bridge without engine_texture.c get a generation that
+ * changes on every call, so the memo never hits and every lookup is full. */
+__attribute__((weak)) uint64_t gp_engine_resource_generation(void){static uint64_t g;return ++g;}
+static int identity_oracle=-1,identity_memo_on=-1;
+static void indexed_identity_full(uint32_t entry,uint32_t address,const gp_engine_textured_variant *decoded,
+    uint32_t index,gp_engine_texture *texture,gp_engine_texture_slot_link *link){
+    if(!texture_for_draw(textures,decoded->resource_handle,texture)){fprintf(stderr,"[native-render] indexed entry=%08x input=%08x index=%u owner=%08x binding=%08x registrations=%u\n",entry,address,index,decoded->resource_handle,decoded->legacy_texture_binding,engine_word(0x57964c));reject("Indexed polygon native texture unavailable");}
+    if(!gp_native_session_texture_link(decoded->resource_handle,index,link)||link->device_token!=decoded->legacy_texture_binding)reject("Indexed polygon texture identity mismatch");
+}
+static void indexed_identity(uint32_t entry,uint32_t address,const gp_engine_textured_variant *decoded,
+    gp_engine_texture *texture,gp_engine_texture_slot_link *link){
+    const uint32_t index=(decoded->texture_record_address-0x5429e0)/72;
+    if(identity_oracle<0){const char *v=getenv("GP_MATERIAL_ORACLE");identity_oracle=v&&!strcmp(v,"1");
+        if(identity_oracle)fprintf(stderr,"[material-oracle] comparing memoised texture identities with full lookups\n");}
+    /* GP_TEXTURE_MEMO=0 makes every lookup full, so one player can compare. */
+    if(identity_memo_on<0){const char *v=getenv("GP_TEXTURE_MEMO");identity_memo_on=!(v&&!strcmp(v,"0"));
+        if(!identity_memo_on)fprintf(stderr,"[texture-memo] off: every indexed face takes the full lookup (GP_TEXTURE_MEMO=0)\n");}
+    if(!identity_memo_on){indexed_identity_full(entry,address,decoded,index,texture,link);return;}
+    identity_memo *m=&identity_memos[(decoded->resource_handle^(decoded->resource_handle>>9)^index*0x9e37u)&255u];
+    if(m->generation==gp_engine_resource_generation()&&m->cache==textures&&m->handle==decoded->resource_handle&&
+       m->index==index&&m->binding==decoded->legacy_texture_binding){
+        *texture=m->texture;*link=m->link;
+        if(identity_oracle){
+            gp_engine_texture t;gp_engine_texture_slot_link l;
+            indexed_identity_full(entry,address,decoded,index,&t,&l);
+            if(t.texture!=texture->texture||t.width!=texture->width||t.height!=texture->height||t.flags!=texture->flags||
+               t.revision!=texture->revision||l.owner_handle!=link->owner_handle||l.registration_index!=link->registration_index||
+               l.slot_index!=link->slot_index||l.device_token!=link->device_token){
+                fprintf(stderr,"[material-oracle] MISMATCH handle=%08x index=%u memo gpu=%u full gpu=%u\n",decoded->resource_handle,index,texture->texture,t.texture);abort();
+            }
+        }
+        return;
+    }
+    indexed_identity_full(entry,address,decoded,index,texture,link);
+    /* Read the generation after the lookup: a first upload bumps it. */
+    *m=(identity_memo){gp_engine_resource_generation(),textures,decoded->resource_handle,index,
+        decoded->legacy_texture_binding,*texture,*link};
+}
 /* Engine-bridge polygon work (decode, texture and material) is a frame part;
  * renderer submission inside it is counted separately (docs/FRAME-PARTS.md). */
 int gp_native_textured_variant_entry(uint32_t entry,uint32_t address){
@@ -389,11 +441,8 @@ static int textured_variant(uint32_t entry,uint32_t address){
     if(!gp_engine_decode_textured_variant_for_gpu(&view,entry,address,&decoded,error,sizeof error))reject(error);
     uint64_t perf_b=perf_a?engine_perf_now():0;
     if(!decoded.face.index_count){engine_perf_record(perf_a,perf_b,perf_b,perf_b,perf_b);return 1;}
-    gp_engine_texture texture;
-    if(!texture_for_draw(textures,decoded.resource_handle,&texture)){fprintf(stderr,"[native-render] indexed entry=%08x input=%08x index=%u owner=%08x binding=%08x registrations=%u\n",entry,address,(decoded.texture_record_address-0x5429e0)/72,decoded.resource_handle,decoded.legacy_texture_binding,engine_word(0x57964c));reject("Indexed polygon native texture unavailable");}
-    gp_engine_texture_slot_link link;
-    uint32_t index=(decoded.texture_record_address-0x5429e0)/72;
-    if(!gp_native_session_texture_link(decoded.resource_handle,index,&link)||link.device_token!=decoded.legacy_texture_binding)reject("Indexed polygon texture identity mismatch");
+    gp_engine_texture texture;gp_engine_texture_slot_link link;
+    indexed_identity(entry,address,&decoded,&texture,&link);
     uint64_t perf_c=perf_a?engine_perf_now():0;
     gp_engine_material_owner *owner=gp_native_material_owner();if(!owner)reject("Indexed polygon material owner absent");
     /* Read adjacent live OEM words together. This is a per-draw snapshot,

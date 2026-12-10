@@ -45,6 +45,9 @@ int gp_native_engine_end(void);
 typedef int (*gp_engine_overlay)(const gp_render_info *info,gp_render_phase phase);
 /* Completed-frame GL owner callback; scene ownership is already released. */
 void gp_native_engine_after_frame(void (*callback)(void));
+/* Called after each completed game-phase engine pass; for diagnostic surveys
+ * (docs/FRAMERATE-REWRITES.md). One observer; NULL removes it. */
+void gp_native_engine_game_pass_observer(void (*callback)(void));
 void gp_native_engine_overlay(gp_engine_overlay overlay);
 int gp_native_engine_flat_face(uint32_t face_address);
 int gp_native_engine_textured_face(uint32_t face_address,uint32_t descriptor_address,int fullbright);

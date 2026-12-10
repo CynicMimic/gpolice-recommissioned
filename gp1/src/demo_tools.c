@@ -1,5 +1,6 @@
 /* Native input journals. Original action dispatch, events and mission restart
  * reconstruct state; native files never serialize process pointers/host handles. */
+#include "attract_log.h"
 #include "win32hle.h"
 #include "demo_tools.h"
 #include "demo_bar.h"
@@ -491,6 +492,7 @@ static void guest_call2(uint32_t fn,uint32_t arg,uint32_t second){
     uint32_t saved_eax=g_eax,saved_edx=g_edx;g_eax=arg;g_edx=second;hle_call_guest(fn,0,NULL);g_eax=saved_eax;g_edx=saved_edx;
 }
 int gp_demo_tools_frame(void){
+    gp_attract_log_frame();
     if(mode!=2)return 0;
     if(restarting)return 1;
     /* The original keyboard/mouse poll runs once, with modern aircraft writes
@@ -612,11 +614,11 @@ int gp_demo_tools_frame(void){
     return 1;
 }
 /* Retained original shipped-demo cursor bounds; native files stream in frame(). */
-int gp_demo_tools_next(uint32_t buffer){(void)buffer;unsigned offset=MEM32(0x5324b0);
+int gp_demo_tools_next(uint32_t buffer){gp_attract_log_buffer(buffer);unsigned offset=MEM32(0x5324b0);
     if(offset>32760||(offset&7)){MEM32(0x5324b4)=1;MEM32(0x531940)=12;return 0;}return 1;
 }
-void gp_demo_tools_replay_step(void){}
-void gp_demo_tools_after_step(void){}
+void gp_demo_tools_replay_step(void){gp_attract_log_record();}
+void gp_demo_tools_after_step(void){gp_attract_log_step();}
 void gp_demo_tools_play_end(void){
     if(mode!=2)return;
     mode=0;virtual_clock=0;MEM32(0x509e68)=0;free_playback();gp_controls_strafe_menu();gp_demo_bar_reset();gp_camera_tools_playback(0);

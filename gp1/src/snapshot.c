@@ -1,4 +1,5 @@
 #include "win32hle.h"
+#include "bench_input.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -32,8 +33,10 @@ uint32_t gp_load_snapshot(const char *path) {
         if(va<base || va>base+size-4 || !len || len>=sizeof name) hle_fatal("Invalid import record");
         if(fread(name,1,len,f)!=len) hle_fatal("Truncated import"); name[len]=0;
         if (!hle_resolve(name)) fprintf(stderr,"[gpolice] Missing import: %s\n",name);
-        /* Unknown-shim diagnostics retain the string for the process lifetime. */
-        MEM32(va)=hle_resolve_or_stub(strdup(name));
+        /* Unknown-shim diagnostics retain the string for the process lifetime.
+         * A benchmark clock may replace timeGetTime (GP_BENCH_STEP_MS). */
+        uint32_t bench=gp_bench_import(name);
+        MEM32(va)=bench?bench:hle_resolve_or_stub(strdup(name));
     }
     if(fgetc(f)!=EOF) hle_fatal("Unexpected trailing state bytes");
     fclose(f);

@@ -12,6 +12,9 @@ typedef struct {
     void (*emit)(void *,uint32_t,const gp_vehicle_source *,const int32_t [3],const int16_t [9],uint16_t);
     void *context;
     int (*allowed)(uint32_t model,const gp_vehicle_source *);
+    /* Optional: nonzero when allowed() would reject the model whatever its
+     * source, so the source need not be read (9 December 2026). */
+    int (*excluded)(uint32_t model);
 } gp_native_shadow_caster_io;
 /* Collapse model-parent chains to the vehicle entity, without grouping every
  * entity under a shared world/manager. Zero signals an unreadable/cyclic chain. */
@@ -24,6 +27,11 @@ const gp_vehicle_source *gp_native_shadow_caster_shape(int (*read)(uint32_t,void
 /* The non-player policy uses runtime ownership, not a model-name guess. */
 int gp_native_shadow_caster_allowed(int (*read)(uint32_t,void *,size_t),
     uint32_t model,const gp_vehicle_source *,unsigned setting);
+/* Nonzero when gp_native_shadow_caster_allowed rejects the model for every
+ * source at this setting: outside 3..5, and ambient traffic at setting 3. */
+int gp_native_shadow_caster_excluded(int (*read)(uint32_t,void *,size_t),uint32_t model,unsigned setting);
+/* Zero when GP_CASTER_INDEX=0 restores the linear lookups for comparisons. */
+int gp_native_shadow_caster_index_enabled(void);
 size_t gp_native_shadow_casters_collect(const gp_native_shadow_caster_io *,uint32_t player,uint32_t tick);
 size_t gp_native_shadow_casters_count(void);
 /* Animation-only visibility: a catalogued live caster within selected draw

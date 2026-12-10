@@ -314,6 +314,10 @@
     "abi": "arguments",
     "source": "src/dinput.c"
   },
+  "gp_model_oracle_enter": {
+    "abi": "publish",
+    "source": "src/model_oracle.c"
+  },
   "gp_mouse_menu_available": {
     "abi": "arguments",
     "source": "src/mouse_menu.c"

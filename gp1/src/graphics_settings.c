@@ -158,6 +158,9 @@ int gp_graphics_first_run(const char *path,GPConfig *c,char *error,size_t size){
  fputs("[Controller]\nEnabled = true\nProfile = modern\nInvertPitch = true\nStickDeadzone = 5120\n",f);
  fputs("[PadMap]\nFireSecondary = 73\nWeaponSelectUp = 15\nWeaponSelectDown = 14\n",f);
  fputs("[Shadows]\nDrawDistancePercent = 75\n",f);
+ /* Present but off, so a player can switch it on without adding the section. */
+ fputs("[Diagnostics]\n; true writes a step-by-step log of each menu-idle attract demo beside the\n"
+       "; launcher run.log (or in attract-logs beside this INI). Off by default.\nAttractLog = false\n",f);
  int bad=fflush(f)||fsync(fileno(f));if(fclose(f))bad=1;
  if(bad){unlink(path);if(size)snprintf(error,size,"Cannot write first-run INI");return 0;}
  next.loaded=1;*c=next;return 1;

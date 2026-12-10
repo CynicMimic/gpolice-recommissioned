@@ -20,6 +20,12 @@ void gp_native_shadow_surfaces_add(gp_native_shadow_surfaces *s,
 void gp_native_shadow_surfaces_add_pair(gp_native_shadow_surfaces *a,
     gp_native_shadow_surfaces *b,const gp_render_vertex *v,size_t n,
     const uint32_t *indices,size_t count);
+/* Tests: 1 when vertices are unprojected two at a time; and the number of
+ * vertices whose paired and one-at-a-time unprojection differ bit for bit,
+ * or SIZE_MAX for a camera the collector rejects. kept, when given, gains
+ * the number of usable vertices. */
+int gp_native_shadow_surfaces_unproject_paired(void);
+size_t gp_native_shadow_surfaces_unproject_check(const gp_native_shadow_camera *,const gp_render_vertex *,size_t n,size_t *kept);
 /* Build an exact broad phase after collection; failure falls back to scanning. */
 void gp_native_shadow_surfaces_index(gp_native_shadow_surfaces *s);
 size_t gp_native_shadow_surfaces_count(const gp_native_shadow_surfaces *s);
