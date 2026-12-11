@@ -48,6 +48,7 @@ evidence/overlap-original-*/
 /src/render/bloom_gamma_catalog.h
 /src/render/bloom_plain_catalog.h
 /src/render/smoke_catalog.h
+/src/render/cockpit_lit_catalog.h
 /evidence/*
 !/evidence/pcrecomp-commit.txt
 /assets/**/*.bin

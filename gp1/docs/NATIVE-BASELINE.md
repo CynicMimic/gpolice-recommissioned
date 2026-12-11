@@ -454,7 +454,10 @@ resolution, preserving the interior's configured opacity (currently 179/255).
 The later [custom-width update](SHADOW-WIDTHS-20261103.md) exposes
 `[Shadows] SoftnessPixels`: any whole number 0–512, with 0 selecting hard edges.
 Hard edges are now the chosen appearance: parser, template and checked live
-file use 0. Positive widths remain experimental/debug only.
+file use 0. Positive widths remain experimental/debug only. *(10 December 2026:
+soft shadows are retired. `SoftnessPixels` applies only with the hidden
+`EnableAbandonedSoftShadows=true`, and the templates no longer list it.
+[Retired soft shadows](SHADOWS.md#retired-soft-shadows).)*
 Restart to apply. `GP_SHADOW_FEATHER=0` also forces hard GPU edges. Mask resolution,
 normal AA, opacity and draw distance remain unchanged. Widths other than 6 use
 separable full-resolution GPU filtering. Correctness was checked without new

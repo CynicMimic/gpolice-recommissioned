@@ -22,21 +22,6 @@ int main(int argc,char** argv) {
   int checks=0;auto check=[&](bool v,const char* text){if(!v)throw std::runtime_error(text);++checks;};
   auto pixel=[&](Pixel expected,const char* text){auto got=read();for(int i=0;i<3;++i)check(std::abs(int(expected[i])-int(got[i]))<=1,text);};
   {
-   using Shutter=woj::frontend::FlightExposure;
-   Shutter shutter;
-   check(shutter.prepare(64,48),"shutter storage ready");
-   auto expose=[&](Pixel near,Pixel early,Pixel middle,Pixel present) {
-       clear(near);shutter.compose(Shutter::Sample::near,0,0,64,48);
-       clear(early);shutter.compose(Shutter::Sample::highlights,0,0,64,48);
-       clear(middle);shutter.compose(Shutter::Sample::middle,0,0,64,48);
-       clear(present);shutter.compose(Shutter::Sample::present,0,0,64,48);
-   };
-   const Pixel night{10,53,143};
-   expose(night,night,night,night);pixel(night,"stationary exposure retains brightness");
-   expose({0,0,0},{255,128,16},{0,0,0},{0,0,0});
-   pixel({31,8,0},"bright colours persist longer than dark colours");
-   expose({255,255,255},{0,0,0},{0,0,0},{0,0,0});pixel({58,58,58},"near motion sample weight");
-   expose({0,0,0},{0,0,0},{0,0,0},{255,255,255});pixel({166,166,166},"sharp leading pose weight");
    woj::frontend::Blur blur;
    clear({64,32,16});blur.composite(0,0,64,48,10,true);pixel({64,32,16},"first frame has black history");
    clear({100,120,140});if(argc>1)capture(argv[1]);
@@ -59,16 +44,6 @@ int main(int argc,char** argv) {
    blur.composite(0,0,40,30,4,true);
    GLint unit=0,binding=0;GLfloat matrix[16];glGetIntegerv(GL_ACTIVE_TEXTURE,&unit);glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);glGetFloatv(GL_TEXTURE_MATRIX,matrix);
    check(unit==GL_TEXTURE1 && binding==GLint(probe),"active texture and binding restored");check(glIsEnabled(GL_TEXTURE_2D),"secondary texture enable restored");check(matrix[12]==.25f,"secondary texture matrix restored");
-   check(shutter.prepare(39,29),"resize shutter to odd dimensions");
-   GLint read_buffer=0;glGetIntegerv(GL_READ_BUFFER,&read_buffer);
-   glReadBuffer(GL_NONE);
-   for(const auto sample:{Shutter::Sample::near,Shutter::Sample::highlights}) {
-       shutter.compose(sample,1,1,39,29);
-       GLint read=0;glGetIntegerv(GL_READ_BUFFER,&read);
-       glGetIntegerv(GL_ACTIVE_TEXTURE,&unit);glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
-       check(read==GL_NONE && unit==GL_TEXTURE1 && binding==GLint(probe),"copy-only tap restores read buffer and texture binding");
-   }
-   glReadBuffer(GLenum(read_buffer));
    glLoadIdentity();glDeleteTextures(1,&probe);glDisable(GL_TEXTURE_2D);active(GL_TEXTURE0);
    if(reinterpret_cast<const char*>(glGetString(GL_VERSION))[0]>='2') {
     auto create_shader=reinterpret_cast<PFNGLCREATESHADERPROC>(SDL_GL_GetProcAddress("glCreateShader"));

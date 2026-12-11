@@ -4,6 +4,8 @@
  * Reuses the validated engine packets, texture registry and adjacent batching.
  * See docs/LEGACY-HARDWARE.md. */
 static int legacy_mode,legacy_glsl,legacy_effects,legacy_hud,requested_version;
+/* Cockpit shadows need a stencil buffer (docs/SHADOWS.md#cockpit-shadows). */
+static int legacy_stencil_requested,legacy_stencil_bits;
 /* Atmospheric haze and the radial fade need about 320 native fragment
  * instructions (R500, Mesa 22.3). Drivers link longer programs and substitute
  * a dummy shader without reporting it, so the native limit decides. */
@@ -35,6 +37,7 @@ static void version_report(const char *actual,const char *vendor,const char *gpu
 }
 void gp_render_version_configure(int version){requested_version=version;version_report("not-created",NULL,NULL);}
 void gp_render_legacy_effects_configure(int enabled){legacy_effects=!!enabled;}
+void gp_render_legacy_stencil_configure(int enabled){legacy_stencil_requested=!!enabled;}
 int gp_render_legacy_effects_available(void){return legacy_mode&&legacy_glsl&&legacy_full_shaders&&legacy_effects;}
 int gp_render_is_legacy(void){return legacy_mode;}
 void gp_render_legacy_configure(int enabled){legacy_mode=!!enabled;}
@@ -43,7 +46,8 @@ void gp_render_legacy_configure(int enabled){legacy_mode=!!enabled;}
  X(void,Color4ubv,(const GLubyte *)) X(void,TexCoord4f,(GLfloat,GLfloat,GLfloat,GLfloat)) \
  X(void,MatrixMode,(GLenum)) X(void,LoadIdentity,(void)) X(void,TexEnvi,(GLenum,GLenum,GLint)) \
  X(void,AlphaFunc,(GLenum,GLclampf)) X(void,Fogi,(GLenum,GLint)) X(void,Fogf,(GLenum,GLfloat)) \
- X(void,Fogfv,(GLenum,const GLfloat *)) X(void,FogCoordf,(GLfloat)) X(void,ShadeModel,(GLenum))
+ X(void,Fogfv,(GLenum,const GLfloat *)) X(void,FogCoordf,(GLfloat)) X(void,ShadeModel,(GLenum)) \
+ X(void,StencilOp,(GLenum,GLenum,GLenum))
 #define DECLARE(result,name,args) static result (APIENTRY *legacy_##name) args;
 LEGACY_FUNCTIONS(DECLARE)
 #undef DECLARE
@@ -220,6 +224,7 @@ static int legacy_open(void){
     if(r.options.anisotropy>r.max_anisotropy){
         fprintf(stderr,"[native-render] Requested anisotropy unavailable; using trilinear\n");r.options.anisotropy=1;
     }
+    {GLint bits=0;gl_GetIntegerv(GL_STENCIL_BITS,&bits);legacy_stencil_bits=bits>0?bits:0;}
     GLint samples=0;gl_GetIntegerv(GL_SAMPLES,&samples);r.info.samples=samples;
     if(r.options.msaa && samples!=(int)r.options.msaa)return fail("Requested legacy MSAA %u, driver supplied %d; select AA off or another supported count",r.options.msaa,samples);
     if(samples)gl_Enable(GL_MULTISAMPLE);

@@ -50,4 +50,8 @@ int gp_native_shadow_surfaces_overlap(gp_native_shadow_surfaces *,double minx,do
 /* Coarse whole-triangle selection; GPU does coverage and first-hit work. */
 int gp_native_shadow_surfaces_stencil(gp_native_shadow_surfaces *,double,double,
     double,double,double,gp_shadow_stencil_receiver *,size_t,size_t *);
+/* Cockpit shadows: world triangles that can catch a shadow above the cockpit. */
+int gp_native_shadow_surfaces_blockers(gp_native_shadow_surfaces *,double minx,double maxx,
+    double minz,double maxz,double floor,double ceiling,uint32_t a,uint32_t b,
+    double (*out)[3][3],size_t capacity,size_t *count);
 #endif

@@ -1,5 +1,7 @@
 # Selective bloom — updated 2026-11-07
 
+**10 December 2026 · Cockpit screens and lamps glow.** The Havoc and Venom cockpit's animated displays and indicator lamps now glow in the interface bloom, and they stay bright inside the new [cockpit shadows](SHADOWS.md#cockpit-shadows). Only their coloured texels glow: the text, graphs, symbols and lamps, not the dark glass or grey panels. [Selection and checks](#cockpit-screens-and-lamps--10-december-2026)
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 The native OpenGL renderer adds a restrained halo to selected original effect,
@@ -475,7 +477,8 @@ The original low-resolution HUD/menu artwork is not newly classified when its
 optional replacement pack is absent. Vector HUD messages still have their
 explicit tags. Cockpit/instrument textures, target faction logos, menu artwork,
 FMVs, the external FPS counter and unclassified graphics receive no new source
-gain. Existing CRT scene glow and authored phosphor remain as previously
+gain. *(10 December 2026: the reviewed cockpit screens and
+lamps now glow; see [cockpit screens and lamps](#cockpit-screens-and-lamps--10-december-2026).)* Existing CRT scene glow and authored phosphor remain as previously
 configured; Bloom strength zero removes this added halo, not those independent
 effects. HUD visibility also prevents its source draws, so hidden elements
 leave no glow. No bitmap masters, source archives or save formats change.
@@ -515,6 +518,34 @@ precede the final dim-analytic-HUD cutoff only; their path is unchanged by that
 last adjustment. The final HUD capture and GPU fixtures use the final binary.
 See the [on/off viewer (text)](design-reviews/ui-bloom-20261106/comparison.txt). These are
 bounded examples, not every menu or full-campaign visual acceptance.
+
+<a id="cockpit-screens-and-lamps--10-december-2026"></a>
+
+## Cockpit screens and lamps — 10 December 2026
+
+Requested by the user on 10 December 2026, with the [cockpit shadows](SHADOWS.md#cockpit-shadows): the cockpit's screens and other lights should not darken, and they may glow. The sequel made the same change at the same time with the same rule ([WOJ bloom (reference)](HISTORICAL-REFERENCES.md#ref-56d7acdcd735)).
+
+**What glows.** The Havoc and Venom share one interior ([cockpit completion](COCKPIT-COMPLETION.md)). Every texture beside its resources was reviewed from a contact sheet on 10 December 2026. These are selected:
+
+| Images | TEX ids | What they show |
+| --- | --- | --- |
+| `cpmapx0`–`cpmapx7` | 6429–6436 | Animated map display |
+| `cpmapz0`–`cpmapz6` | 6448–6454 | Animated text display |
+| `ncpmap0`–`ncpmap5` | 6465–6470 | Button panel |
+| `cpmapy0`–`cpmapy7` | 6480–6487 | Animated gauge display |
+| `cpmap8`, `cpmap7` | 6423, 6425 | Panels with indicator lamps |
+
+Left out: `cpmap9` (6394, a single white canopy glint), and `cpmap10` (6397) and `cpmap15` (6399), which have only three stray coloured texels each.
+
+**Which texels.** A texel is lit when its brightest channel is at least 64 and at least 16 above its dimmest: the sequel's `chromatic` rule at threshold 64. The green text and graphs and the red, blue and magenta lamps pass. The dark screen backgrounds, grey bezels and panel greys do not. The same mask decides both what glows and what the [cockpit shadows](SHADOWS.md#cockpit-shadows) leave bright.
+
+**Identity.** Each image is recognised as the runtime decodes it: the existing FNV-64 identity of the RGBA with RGB bytes 0–4 read as 0, for the raw palette and for each of the 15 original gamma palettes. That gives 465 identities, all sharing their reviewed image's mask. [catalog_cockpit_lit.py](../scripts/catalog_cockpit_lit.py) reads the original archives without changing them, and writes [cockpit_lit_catalog.h (reference)](HISTORICAL-REFERENCES.md#ref-ea6816ff5ea7) and the [evidence (reference)](HISTORICAL-REFERENCES.md#ref-a3fab9686354). `--check` compares instead of writing (`cockpit catalogue matches (465 identities)` on 10 December 2026).
+
+**How it glows.** [engine_texture.c](../src/render/engine_texture.c) matches each newly registered texture, other than HUD art and fonts, against the catalogue. A match gets a texel mask, through `gp_render_texture_cockpit_lit`, and an interface gain of **0.35**, the sequel's gain for the same images. The world pass is unchanged: these images have no world gain, and the cockpit draws without depth test, so they belong to the interface pass. In the interface pass, `bloom_mask` in [bloom_pass.inc](../src/render/bloom_pass.inc) samples the lit mask, so only lit texels emit. Interface emitters without a lit mask stay unmasked as before. The interface pass's brightness and coverage gates and the `min(blur × Strength / 100, 0.20)` composite apply as for the HUD. Everything that switches interface bloom switches this: `[Bloom] Enabled`, `Strength` and **Toggle bloom**. The legacy renderer has no bloom; there, the mask only keeps the lit texels out of the cockpit shadows.
+
+`GP_BLOOM_TRACE=1` prints `[cockpit-lit] handle=… gpu=… size=…` for each registration. A Mission 1 flight on 10 December 2026 registered 31 images; the installed player, `d6406c1e…`, registered none.
+
+**Checks.** Mission 1 at 1920 × 1080, Strength 35, on the installed player and the new build. With anti-aliasing off, 15,898 pixels of the cockpit brighten and none darken. With the default SMAA, 36 edge pixels came out one or two levels darker: SMAA detects edges again around the new glow and blends them slightly differently. This is part of the added glow, not a change to the cockpit art. The commands and captures are in the [development record](DEVELOPMENT.md#cockpit-shadows).
 
 ## Global G toggle — 2026-11-06
 

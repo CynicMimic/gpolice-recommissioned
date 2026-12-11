@@ -15,6 +15,8 @@ typedef struct {
     uint8_t opacity;
     int fullbright;
 } gp_engine_textured_variant;
+int gp_engine_textured_corner(const gp_engine_view *view,const uint8_t record[32],uint16_t u,uint16_t v,
+                              const uint8_t colour[4],gp_render_vertex *out);
 
 int gp_engine_decode_textured_variant(const gp_engine_view *view,uint32_t entry,
     uint32_t face_address,gp_engine_textured_variant *out,

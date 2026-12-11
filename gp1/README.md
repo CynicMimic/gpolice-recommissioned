@@ -1,5 +1,34 @@
 # G-Police: Recommissioned
 
+**City drawing on a new path, as a test switch · 11 December 2026.** Rewrite 3 is the first step towards keeping the city's geometry on the graphics card. Its first stages add `GP_RESIDENT_WORLD=1`, which draws the city blocks through a new native path instead of the translated original loop. The game's default is unchanged: off.
+- **What you see:** the same pictures, pixel for pixel, and the same game state. Captures, frame logs and memory comparisons were checked with the switch off and on, and two built-in checkers compare the new path with the original (`GP_RESIDENT_ORACLE=1`, `GP_MATERIAL_ORACLE=1`).
+- **Speed:** on the development workstation, the switch cut the work of a busy Max city frame by about a quarter on the 64-bit build.
+- **Settings:** none in the menu. Set the environment variable to try it.
+
+[Plan, stages and checks](docs/GPU-RESIDENT-GEOMETRY.md)
+
+**What costs frame rate · 11 December 2026 (measurements only).** The game was timed at 1920 × 1080 and 3840 × 2160, from every option at maximum down to the Original preset, beside Weapons of Justice. In the city the frame rate follows how many faces the original engine handles on the processor, not the resolution. The options that cost most are:
+  - **Unlocked** draw distance;
+  - **View Depth** (Further against Very Far nearly halves the city frame rate);
+  - **Full Detail**;
+  - `GroundDetail = full`.
+
+[Measurements, causes and what could be made faster](docs/FRAMERATE-4K-1080P-20261211.md)
+
+**Remastered flight blur grows with speed, with a Blur Intensity slider · 10–11 December 2026.** **Options → Graphics Setup → Blur Mode → Remastered (Beta)** now uses the speed-scaled flight blur shared with Weapons of Justice. The world blurs more the faster you fly, and the cockpit, HUD and your own craft stay sharp.
+- **Blur Intensity**, directly below Blur Mode, sets the length of the trails from 10 % to 100 % (`[Graphics] BlurIntensity`, default 100). 100 % is twice the 10 December blur, which is now 50 %. Presets do not change it.
+- **Which systems:** the modern renderer. The slider is greyed out on the legacy renderer and while Blur Mode is Off.
+
+[Graphics Setup](docs/GRAPHICS-MENU.md) · [Configuration](docs/NATIVE-CONFIG.md)
+
+**Shadows inside the cockpit · 10 December 2026.** At **Medium**, **High** and **Extreme** shadows (`[Shadows] Setting` 3–5), a craft or vehicle flying above you now shades the inside of your cockpit too. The cockpit's screens and lamps stay lit and glow in the interface bloom. On the legacy renderer, restart after raising Shadows to Medium or above from a lower setting.
+
+[How it works and how it was checked](docs/SHADOWS.md#cockpit-shadows-10-december-2026) · [The screens' glow](docs/SELECTIVE-BLOOM.md#cockpit-screens-and-lamps--10-december-2026)
+
+**Soft shadows retired · 10 December 2026.** Vehicle shadows always have hard edges now. The unfinished soft-edge option (`[Shadows] SoftnessPixels`) has been abandoned, because hard shadows suit G-Police's look and its technical limits better. It applies only with the hidden `EnableAbandonedSoftShadows = true`, and the configuration templates no longer list it.
+
+[Retired soft shadows](docs/SHADOWS.md#retired-soft-shadows-10-december-2026)
+
 **Lighter vehicle shadows · 10 December 2026.** With enhanced shadows (`[Shadows] Setting` 2–5), the game spends less processor time on vehicle shadows in busy city views.
 - **What you see:** the same pictures, pixel for pixel. On the development workstation, city views with shadows ran about 3–5 % faster on 64-bit builds and 2–4 % faster on 32-bit builds. With shadows off nothing changes. The older laptop has not been measured yet.
 - **Which systems:** finding the surfaces that receive shadows is cheaper on every renderer with enhanced shadows, including OpenGL 1.4–3.1. Drawing the shadows is cheaper on the full OpenGL 3.2 renderer.

@@ -224,5 +224,29 @@ int main(void){
     assert(gp_vehicle_shadows_submit(s,250,0)&&stencil_batches==batches+2&&batch_casters==1&&stencil_calls==calls+2&&stencil_faces==20000);
     gp_vehicle_shadows_destroy(s);
     puts("Stencil casters share batches in order; each keeps its own receiver limit");
+    /* Cockpit reach (docs/SHADOWS.md#cockpit-shadows): the same answer from the
+     * CPU backend, which computes the footprint, and the GPU backend's cached
+     * pose bounds. The fixture's footprint is +-100 by +-200 and its ceiling
+     * 32 above the origin. The eye is the scene camera's. */
+    const int32_t cockpit_eye[3]={0,10000,0};
+    for(int gpu=0;gpu<2;gpu++){
+        s=gp_vehicle_shadows_create();assert(s);
+        if(gpu)assert(gp_vehicle_shadows_stencil(s,stencil_draw));
+        static const struct {int32_t origin[3];int banked;uint32_t player;unsigned opacity;int near;} cases[]={
+            {{2149,10500,0},0,0,250,0},{{2148,10500,0},0,0,250,1},      /* footprint edge at 2,049 and 2,048 */
+            {{-2149,10500,0},0,0,250,0},{{0,10500,2249},0,0,250,0},{{0,10500,-2248},0,0,250,1},
+            {{0,7919,0},0,0,250,0},{{0,7921,0},0,0,250,1},              /* ceiling 2,049 and 2,047 below */
+            {{0,10500,0},0,3,250,0},{{0,10500,0},0,0,0,0},              /* the player's own; no opacity */
+            {{2000,10500,0},1,0,250,1},{{2400,10500,0},1,0,250,0},      /* banked: rotated footprint */
+        };
+        for(size_t i=0;i<sizeof cases/sizeof *cases;i++){
+            scene(s);
+            assert(gp_vehicle_shadows_add(s,3,&source,cases[i].origin,cases[i].banked?banked:identity,256));
+            assert(gp_vehicle_shadows_cockpit_near(s,cases[i].opacity,cases[i].player,cockpit_eye,2048)==cases[i].near);
+        }
+        scene(s);assert(!gp_vehicle_shadows_cockpit_near(s,250,0,cockpit_eye,2048)); /* no caster this frame */
+        gp_vehicle_shadows_destroy(s);
+    }
+    puts("Cockpit reach: both backends agree at the footprint and ceiling edges");
     printf("%u distinct vehicle meshes: aliases, banked poses, independent distant/contact casters, deduplication, translation, scale and expiry pass\n",unique);
 }

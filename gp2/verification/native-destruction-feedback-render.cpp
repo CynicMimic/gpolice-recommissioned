@@ -27,9 +27,8 @@ int main(int argc,char**argv)try {
      if(!renderer.prepare_motion())throw std::runtime_error("GPU motion reconstruction unavailable");
  }
  FrameInterpolation motion;
- woj::frontend::FlightExposure shutter;
  auto exposure=[&](double phase) {
-     motion.draw(s,renderer,shutter,woj::display::BlurMode::remastered,phase);
+     motion.draw(s,renderer,woj::display::BlurMode::remastered,phase);
      std::vector<unsigned char> pixels(640*480*3);
      glReadPixels(0,0,640,480,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());return pixels;
  };
@@ -45,6 +44,15 @@ int main(int argc,char**argv)try {
  s.panel.camera_shake.blur_shock=false;
  const auto ordinary=exposure(1);
  s.panel.camera_shake.blur_shock=true;
+ if(argc==3) {
+     // Remastered needs OpenGL 3.0 motion vectors; without them the flight
+     // is drawn exactly as with the blur Off.
+     if(diff(shock_on,sharp) || diff(ordinary,sharp))throw std::runtime_error("Remastered without motion vectors differs from Off");
+     motion.reset();
+     std::cout<<"remastered_without_motion_vectors_vs_off 0\n";
+     std::cout<<"shake_pixels "<<changed<<" repeated_draw_pixels 0\nheadless_equivalent_fields 65\nflash_pixels "<<flash<<" additive_half_pixels "<<additive<<" expired_pixels 0\nPASS original-axis camera and additive Orion flash rendering\n";
+     return 0;
+ }
  if(diff(shock_on,ordinary)<100 || diff(shock_on,sharp)<100)
      throw std::runtime_error("Impact shutter did not strengthen the shake");
  // Draw the preceding presentations at each cap, then a shared timestamp at

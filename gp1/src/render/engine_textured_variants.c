@@ -61,6 +61,13 @@ static int checked_vertex(const gp_engine_view *view,uint32_t address,int clamp,
     if(out->depth<0)out->depth=0;else if(out->depth>1)out->depth=1;
     memcpy(out->rgba,colour,4);return 1;
 }
+/* One corner from a 32-byte projected vertex record, exactly as the GPU
+ * decode converts it (grouped read: no clamp, depth scaled). Rewrite 3's
+ * resident path and its oracle use it so positions come from the same code. */
+int gp_engine_textured_corner(const gp_engine_view *view,const uint8_t record[32],uint16_t u,uint16_t v,
+                              const uint8_t colour[4],gp_render_vertex *out){
+    return checked_vertex(view,0,0,1,record,u,v,colour,out);
+}
 static int decode(const gp_engine_view *view,uint32_t entry,uint32_t face_address,
         int preserve_projected_xy,gp_engine_textured_variant *out,char *error,size_t error_size){
     if(!view||!view->read||!out||view->width<1||view->height<1||view->width>16384||

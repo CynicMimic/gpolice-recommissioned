@@ -40,6 +40,26 @@ static char sections[MAX_STEPS][NAME];
 enum { STALL_READS=4096, VIRTUAL_START=0x100000 };
 static unsigned step_ms;
 static SDL_atomic_t virtual_ms,reads_since_present,stall_advances;
+/* Wall-clock pace (GP_BENCH_PACE_MS, 11 December 2026, Rewrite 3; see
+ * docs/GPU-RESIDENT-GEOMETRY.md#guest-dumps-at-an-equal-pace). The audio,
+ * speech and 10 ms timer threads run in real time, so two builds of
+ * different speed leave different guest memory even on the fixed clock. With
+ * a pace, each gameplay frame's presentation waits until pace_ms of wall time
+ * have passed since the previous one, so both builds show those threads the
+ * same time per frame. The wait falls in the next frame's work_ms: not for
+ * timing. Needs GP_BENCH_STEP_MS. */
+static unsigned pace_ms;
+static uint64_t pace_last;
+static void pace(int game){
+    if(!pace_ms||!game)return;
+    const uint64_t now=SDL_GetPerformanceCounter(),span=frequency*pace_ms/1000u;
+    if(pace_last&&now-pace_last<span){
+        const uint64_t until=pace_last+span;
+        for(uint64_t left=until-now;left*1000u/frequency>=2u;left=until-SDL_GetPerformanceCounter())SDL_Delay(1);
+        while(SDL_GetPerformanceCounter()<until){}
+        pace_last=until;
+    } else pace_last=now;
+}
 /* With a fixed step, the steps after the first until-game run in the
  * presentation hook, timed in game milliseconds, so every key reaches the same
  * frame in every run. handoff holds that step's index + 1 once the input
@@ -52,6 +72,8 @@ static SDL_atomic_t handoff;
  * that step's index + 1). Reading back stalls the frame: not for timing. */
 static SDL_atomic_t capture_pending;
 static unsigned section_count=1; /* 0 is "-" */
+/* The route section of the frame now being drawn ("-" before the first). */
+const char *gp_bench_section(void){return sections[SDL_AtomicGet(&section_index)];}
 
 static double ms(uint64_t ticks){return frequency?(double)ticks*1000.0/(double)frequency:0;}
 static unsigned now_ms(void){return (unsigned)SDL_GetTicks64();}
@@ -254,6 +276,7 @@ static void presented(const gp_render_present_sample *p){
         if(!p->startup&&!movie&&p->phase==GP_RENDER_GAME)SDL_AtomicSet(&below_ms,(int)(t?t:1));
     }
     const int game=!p->startup&&!movie&&p->phase==GP_RENDER_GAME;
+    pace(game);
     const unsigned long long frame_draws=draws-previous_draws;
     if(!frames){previous_draws=draws;if(step_ms)hook_script(game,frame_draws,t);return;}
     if(!first_present){first_present=p->swap_end;previous_end=p->swap_end;}
@@ -316,7 +339,7 @@ static int parse(const char *path){
 }
 
 void gp_bench_configure(void){
-    const char *log=getenv("GP_FRAME_LOG"),*script=getenv("GP_BENCH_INPUT"),*step=getenv("GP_BENCH_STEP_MS");
+    const char *log=getenv("GP_FRAME_LOG"),*script=getenv("GP_BENCH_INPUT"),*step=getenv("GP_BENCH_STEP_MS"),*pace_env=getenv("GP_BENCH_PACE_MS");
     snprintf(sections[0],NAME,"-");
     frequency=SDL_GetPerformanceFrequency();
     if(log&&*log){
@@ -340,6 +363,12 @@ void gp_bench_configure(void){
         if(*end||v<1||v>100){fprintf(stderr,"GP_BENCH_STEP_MS must be a whole number of milliseconds from 1 to 100\n");exit(2);}
         step_ms=(unsigned)v;SDL_AtomicSet(&virtual_ms,VIRTUAL_START);win32hle_register(bench_shims);
         fprintf(stderr,"[bench] fixed time step: %u ms of game time per presented frame (experimental)\n",step_ms);
+    }
+    if(pace_env&&*pace_env){
+        char *end=NULL;long v=strtol(pace_env,&end,10);
+        if(*end||v<1||v>1000||!step_ms){fprintf(stderr,"GP_BENCH_PACE_MS must be a whole number of milliseconds from 1 to 1000, with GP_BENCH_STEP_MS\n");exit(2);}
+        pace_ms=(unsigned)v;
+        fprintf(stderr,"[bench] wall-clock pace: each gameplay frame presented %u ms after the previous one at the earliest (not for timing)\n",pace_ms);
     }
     if(frames||step_count||step_ms)gp_render_present_hook(presented);
 }

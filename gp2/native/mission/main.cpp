@@ -90,6 +90,7 @@ std::vector<std::string> parse_options(int argc,char** argv,LaunchOptions& o) {
         else if(a=="--menu-assets")o.menu_assets=fs::absolute(value(a));
         else if(a=="--campaign-state")o.campaign_state=value(a);
         else if(a=="--blur-mode")check(display::parse_blur_mode(value(a),o.overrides));
+        else if(a=="--blur-intensity")check(display::parse_blur_intensity(value(a),o.overrides));
         else if(a=="--difficulty") {o.difficulty=std::stoi(value(a));if(o.difficulty<0 || o.difficulty>2)throw std::runtime_error("Difficulty must be 0..2");}
         else if(a=="--replay-to-menu")o.replay_to_menu=true;
         else if(a=="--no-config") {o.no_config=true;o.config.reset();}
@@ -324,7 +325,7 @@ int list_modes(const LaunchOptions& o) {
 
 int set_display(const LaunchOptions& o) {
     if(o.no_config)throw std::runtime_error("--set-display needs a configuration file");
-    if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --bloom, --bloom-strength, --shadows, --shadow-distance, --shadow-opacity or --shadow-softness");
+    if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --blur-mode, --blur-intensity, --bloom, --bloom-strength, --shadows, --shadow-distance or --shadow-opacity");
     const auto loaded=display::load(o.config,true);
     report_problems(loaded);
     if(!loaded.parsed.supported)throw std::runtime_error(loaded.path.string()+" uses a newer schema; it was not changed");
@@ -367,7 +368,7 @@ void forward_launch_options(const LaunchOptions& options,const fs::path& config,
         {"Cockpit","--cockpit"},{"FOVDegrees","--fov"},{"ViewDepth","--view-depth"},
         {"UnlockedDrawDistance","--unlocked-draw-distance"},{"UnlockedDistanceUnits","--unlocked-distance-units"},
         {"ExtendCivilianRange","--extend-civilian-range"},{"LineWidth","--hud-lines"},{"PhosphorIntensity","--phosphor-intensity"},
-        {"BlurMode","--blur-mode"},{"VSyncMode","--vsync"},{"AntiAliasing","--anti-aliasing"},{"TextureFilteringMode","--texture-filtering"},
+        {"BlurMode","--blur-mode"},{"BlurIntensity","--blur-intensity"},{"VSyncMode","--vsync"},{"AntiAliasing","--anti-aliasing"},{"TextureFilteringMode","--texture-filtering"},
         {"FrameRate","--frame-rate"},{"FrameQueue","--frame-queue"},{"FullDetail","--full-detail"},
         {"TrafficDensity","--traffic-density"},{"GammaCorrection","--gamma"},{"Haze","--haze"},
         {"HazeStrength","--haze-strength"},{"ShowFPS","--show-fps"},{"Setting","--shadows"},
@@ -486,13 +487,13 @@ void mission_activity(const Session& s,const std::string& mode,unsigned pad) {
 void replay(const fs::path& path,const fs::path& captures,Session& s,Renderer& renderer,display::Window& window,const display::Settings& settings) {
     woj::frontend::Blur feedback;
     FrameInterpolation blend;
-    woj::frontend::FlightExposure shutter;
     auto last_screen=s.panel.screen;int last_view=s.flight.view_mode;
     auto draw=[&](double alpha=1.) {
         if(last_screen!=s.panel.screen || last_view!=s.flight.view_mode){feedback.reset();last_screen=s.panel.screen;last_view=s.flight.view_mode;}
         const auto radio=s.panel.radio;if(!settings.comms_text)s.panel.radio.clear();
         crash_operation("replay rendering");
-        blend.draw(s,renderer,shutter,settings.blur_mode,alpha);s.panel.radio=radio;
+        renderer.set_blur_intensity(settings.blur_intensity);
+        blend.draw(s,renderer,settings.blur_mode,alpha);s.panel.radio=radio;
         const auto rect=renderer.layout_for(s.scenario.cinematic).output;
         feedback.composite(rect.x,rect.y,rect.w,rect.h,s.fields,settings.blur_mode==display::BlurMode::original && s.panel.screen==Screen::flight && !s.scenario.cinematic,s.panel.camera_shake.blur_shock);
     };
@@ -1076,7 +1077,17 @@ int run(int argc,char** argv) {
     renderer.set_haze_strength(settings.haze_strength);
     for(const auto& note:renderer.graphics_notes())std::cerr<<"[graphics] "<<note<<'\n';
     {
-        renderer.set_shadows(settings);
+        // Soft shadows were retired on 10 December 2026. SoftnessPixels reaches
+        // the renderer only with the hidden EnableAbandonedSoftShadows flag;
+        // otherwise every shadow keeps its hard edge. docs/SHADOWS.md#retired-soft-shadows.
+        auto shadow_settings=settings;
+        shadow_settings.shadow_softness=display::effective_shadow_softness(settings);
+        if(settings.shadow_softness && !shadow_settings.shadow_softness)
+            std::cerr<<"[shadows] SoftnessPixels "<<settings.shadow_softness<<" ignored: soft shadows were retired on 10 December 2026 "
+                       "and need [Shadows] EnableAbandonedSoftShadows = true (docs/SHADOWS.md#retired-soft-shadows)\n";
+        else if(shadow_settings.shadow_softness)
+            std::cerr<<"[shadows] abandoned soft shadows unlocked by [Shadows] EnableAbandonedSoftShadows; this unfinished feature is unsupported\n";
+        renderer.set_shadows(shadow_settings);
         const auto caps=query_caps();
         std::cerr<<"[graphics] Detected features: scene-shaders="<<caps.scene_shaders<<" atmosphere-shaders="<<caps.atmosphere_shaders<<" (fragment limit "<<caps.fragment_alu<<")"<<" crisp-sampling="<<caps.crisp_sampling<<" framebuffers="<<caps.framebuffers<<" post-processing="<<caps.post_processing<<" full-effects="<<caps.geometry_shaders<<'\n';
         std::cerr<<"[graphics] OpenGL "<<caps.version<<", "<<caps.renderer<<"; anti-aliasing "
@@ -1278,13 +1289,13 @@ int run(int argc,char** argv) {
     woj::debug::DebugTools tools(control_config.settings,s,audio,mission_key,settings.fov_degrees,debug_host);
     if(!from_review)mission_input=MissionInput::open(options.mission_inputs,debug_host.kind,debug_host.number);
     FrameInterpolation blend;
-    woj::frontend::FlightExposure shutter;
     auto mission_snap=[&](const std::string& name) {
         std::cout<<name<<' ';s.report(std::cout);std::cout.flush();
         if(!options.mission_captures)return;
         std::error_code ec;fs::create_directories(*options.mission_captures,ec);
         char prefix[40];std::snprintf(prefix,sizeof prefix,"%s-%02d-",debug_host.kind.c_str(),debug_host.number);
-        blend.draw(s,renderer,shutter,settings.blur_mode,1);
+        renderer.set_blur_intensity(settings.blur_intensity);
+        blend.draw(s,renderer,settings.blur_mode,1);
         renderer.capture(*options.mission_captures/(std::string(prefix)+name+".ppm"));
     };
     auto start_flight=[&] {
@@ -1622,7 +1633,7 @@ int run(int argc,char** argv) {
         }
         const SDL_Point cursor{pointer_x,pointer_y};
         crash_operation("mission rendering");
-        blended=blend.draw(s,renderer,shutter,tools.time_stopped()?display::BlurMode::off:settings.blur_mode,alpha,
+        blended=blend.draw(s,renderer,tools.time_stopped()?display::BlurMode::off:settings.blur_mode,alpha,
                                   !moving && pointer_visible?&cursor:nullptr);
         s.panel.radio=radio_text;
         if(s.panel.screen!=blur_screen || s.flight.view_mode!=blur_view || tools.camera_active()!=blur_free_camera) {frontend_blur.reset();blur_screen=s.panel.screen;blur_view=s.flight.view_mode;blur_free_camera=tools.camera_active();}

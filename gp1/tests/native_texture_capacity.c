@@ -63,6 +63,8 @@ int main(void){
 int gp_render_texture_hud_glyphs(uint32_t t,const gp_hud_glyph *g,unsigned n){(void)t;(void)g;(void)n;return 1;}
 
 int gp_render_texture_emission(uint32_t h,float g,const uint8_t *m,size_t n){(void)h;(void)g;(void)m;(void)n;return 1;}
+/* Cockpit screen lit masks (docs/SHADOWS.md#cockpit-shadows): no staged image here is a reviewed cockpit screen. */
+int gp_render_texture_cockpit_lit(uint32_t h,const uint8_t *m,size_t n,float g){(void)h;(void)m;(void)n;(void)g;return 1;}
 
 int gp_render_texture_ui_emission(uint32_t h,float g){(void)h;(void)g;return 1;}
 

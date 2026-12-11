@@ -56,6 +56,9 @@ inline constexpr int min_haze_strength=50, max_haze_strength=400, default_haze_s
 // [Bloom] Enabled and Strength (docs/BLOOM.md): the first game's selective
 // bloom. Strength 0..100 scales the halo; 35 is that game's default.
 inline constexpr int min_bloom_strength=0, max_bloom_strength=100, default_bloom_strength=35;
+// [Graphics] BlurIntensity: how long the Remastered blur's trails are, in
+// percent. 100 doubles the 10 December 2026 trails; 50 matches them.
+inline constexpr int min_blur_intensity=10, max_blur_intensity=100, default_blur_intensity=100;
 inline constexpr int min_unlocked_distance=1048576, max_unlocked_distance=8388608;
 
 inline constexpr int min_width=640, min_height=480, max_dimension=8192, max_monitor=15;
@@ -86,6 +89,7 @@ struct Settings {
     int music_volume=5,sfx_volume=6,speech_volume=5,sound_mode=1;
     bool crt=true, hd_menu_fonts=true, hd_hud_fonts=true;
     BlurMode blur_mode=BlurMode::remastered;
+    int blur_intensity=default_blur_intensity;
     bool comms_text=true;
     bool civilian_ship_collisions=true;
     int screen_x=0,screen_y=0;
@@ -133,6 +137,10 @@ struct Settings {
     // effects. docs/BLOOM.md.
     // [Shadows]: GP1 coverage levels; 1 aliases 2 (no native flat projection).
     int shadows=5, shadow_distance=100, shadow_opacity=70, shadow_softness=0;
+    // Hidden [Shadows] EnableAbandonedSoftShadows. Soft shadows were retired on
+    // 10 December 2026: SoftnessPixels only reaches the renderer when this is
+    // true. Absent from the template on purpose. docs/SHADOWS.md#retired-soft-shadows.
+    bool abandoned_soft_shadows=false;
     bool bloom=true;
     int bloom_strength=default_bloom_strength;
     // [Overlay] ShowFPS: the first game's gameplay counter (its NATIVE-FPS.md),
@@ -181,6 +189,7 @@ struct Overrides {
     std::optional<int> fov_degrees;
     std::optional<bool> vsync;
     std::optional<BlurMode> blur_mode;
+    std::optional<int> blur_intensity;
     std::optional<AntiAliasing> antialiasing;
     std::optional<TextureFiltering> filtering;
     std::optional<int> frame_rate;
@@ -214,6 +223,7 @@ std::optional<std::string> parse_cockpit(std::string_view, Overrides&);
 std::optional<std::string> parse_fov(std::string_view, Overrides&);
 std::optional<std::string> parse_vsync(std::string_view, Overrides&);
 std::optional<std::string> parse_blur_mode(std::string_view, Overrides&);
+std::optional<std::string> parse_blur_intensity(std::string_view, Overrides&);
 std::optional<std::string> parse_antialiasing(std::string_view, Overrides&);
 std::optional<std::string> parse_filtering(std::string_view, Overrides&);
 std::optional<std::string> parse_frame_rate(std::string_view, Overrides&);
@@ -233,6 +243,9 @@ std::optional<std::string> parse_shadows(std::string_view, Overrides&);
 std::optional<std::string> parse_shadow_distance(std::string_view, Overrides&);
 std::optional<std::string> parse_shadow_opacity(std::string_view, Overrides&);
 std::optional<std::string> parse_shadow_softness(std::string_view, Overrides&);
+// The feather radius the renderer receives: SoftnessPixels when the hidden
+// EnableAbandonedSoftShadows flag is set, otherwise 0 (hard edges).
+int effective_shadow_softness(const Settings&);
 std::optional<std::string> parse_crt(std::string_view, Overrides&);
 std::optional<std::string> parse_bloom(std::string_view, Overrides&);
 std::optional<std::string> parse_bloom_strength(std::string_view, Overrides&);

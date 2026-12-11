@@ -134,8 +134,13 @@ int gp_engine_decode_polygon_variant_for_gpu(const gp_engine_view *view,uint32_t
 static void reject(uint32_t entry,const char *message) {
     fprintf(stderr,"[native-polygon] OEM %08x: %s; refusing legacy graphics fallback\n",entry,message);abort();
 }
+/* Rewrite 3 survey and draw oracle (resident_world.c) see every polygon-variant
+ * face. Off unless one of them is enabled. */
+static void (*face_observer)(uint32_t entry,uint32_t address);
+void gp_native_polygon_face_observer(void (*observer)(uint32_t,uint32_t)){face_observer=observer;}
 int gp_native_polygon_variant_entry(uint32_t entry,uint32_t face_address) {
     gp_engine_view view;if(!gp_native_engine_view(&view))return 0;
+    if(face_observer)face_observer(entry,face_address);
     view.palette=0x5419cc;
     /*48DFA9 restores depth bias for each queued object. The frame-begin view
      * owns the projection domain, not a frozen copy of mutable draw state. */

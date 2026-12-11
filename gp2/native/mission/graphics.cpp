@@ -220,28 +220,16 @@ struct SceneTarget::Impl {
         GLuint framebuffer=0, colour_texture=0, colour_buffer=0, depth=0, motion_attachment=0;
         int w=0, h=0, samples=0;
     };
-    Target scene, resolved, edges, weights, velocity, quarter_max, tile_max, neighbour_max;
-    struct HistoryFrame {Target image; double time=-1;};
-    static constexpr int history_count=12;
-    std::array<HistoryFrame,history_count> history{};
-    Target history_scratch;
-    std::array<int,12> history_view{};
-    std::array<GLuint,6> history_taps{};
-    std::array<float,3> history_fraction{};
-    PFNGLBINDIMAGETEXTUREPROC BindImageTexture=nullptr;
-    PFNGLMEMORYBARRIERPROC MemoryBarrier=nullptr;
-    bool direct_history=false;
-    GLint leading_tap=-1,history_metrics=-1;
-    GLuint history_program=0;
-    GLint fraction_location=-1;
-    int newest=-1,write_slot=-1,dense_frames=0;
-    bool history_ready=false,history_failed=false;
-    double last_present=-1;
-    Target& sharp_target(){return write_slot==history_count?history_scratch:history[write_slot].image;}
+    Target scene, resolved, edges, weights, velocity, block_max, tile_max, neighbour_max;
+    // Flight blur (docs/FRONTEND-BLUR.md): the first reduction takes 8 x 8
+    // pixel blocks, the second `tile_block` x `tile_block` blocks.
+    static constexpr int block=8;
     GLuint shutter=0,maximum=0,velocity_ms=0;
     bool recording_motion=false;
-    int motion_w=0,motion_h=0;
-    GLint shutter_metrics=-1,scene_rect=-1,middle_time=-1,viewport_scale=-1,reduction_stage=-1,viewport_pixels=-1;
+    int motion_w=0,motion_h=0,tile_block=1;
+    float longest=0;   // the longest trail, in pixels
+    GLint shutter_metrics=-1,scene_rect=-1,gather_pixels=-1,gather_longest=-1,tile_size=-1;
+    GLint reduction_stage=-1,reduction_block=-1,viewport_pixels=-1,reduction_longest=-1;
     GLuint program[3]{}, vao=0, area=0, search=0;
     GLint metrics[3]{};
     int width=0, height=0;
@@ -330,14 +318,14 @@ struct SceneTarget::Impl {
         }
         return shader;
     }
-    GLuint link(const char* fragment,std::string& error,bool include_smaa=true,bool direct=false) {
+    GLuint link(const char* fragment,std::string& error,bool include_smaa=true) {
         // A full-drawable triangle from gl_VertexID; no vertex arrays are read.
         static const char* vertex="#version 130\nout vec2 texcoord;\n"
             "void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);texcoord=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
         static const char* prefix="#define SMAA_GLSL_3 1\n#define SMAA_PRESET_HIGH 1\n"
             "#define SMAA_RT_METRICS metrics\nuniform vec4 metrics;\nin vec2 texcoord;\n";
         const GLuint vs=compile(GL_VERTEX_SHADER,{vertex},error);
-        const char* version=direct?"#version 420 core\n#define DIRECT_HISTORY 1\n":"#version 130\n";
+        const char* version="#version 130\n";
         const GLuint fs=!vs?0:include_smaa?compile(GL_FRAGMENT_SHADER,{version,prefix,smaa_shader_source,fragment},error):
             compile(GL_FRAGMENT_SHADER,{version,fragment},error);
         if(!vs || !fs) {if(vs)DeleteShader(vs);if(fs)DeleteShader(fs);return 0;}
@@ -525,11 +513,7 @@ struct SceneTarget::Impl {
         if(BindFramebuffer)BindFramebuffer(GL_FRAMEBUFFER,0);
         if(DeleteFramebuffers) {drop_bloom_targets();if(blur && DeleteProgram)DeleteProgram(blur);blur=0;}
         if(DeleteFramebuffers) {
-            for(auto& frame:history)drop(frame.image);
-            drop(history_scratch);
-            if(history_program)DeleteProgram(history_program);
-            history_program=0;
-            drop(velocity);drop(quarter_max);drop(tile_max);drop(neighbour_max);
+            drop(velocity);drop(block_max);drop(tile_max);drop(neighbour_max);
             if(maximum)DeleteProgram(maximum);
             maximum=0;
             if(velocity_ms)DeleteRenderbuffers(1,&velocity_ms);
@@ -1047,10 +1031,8 @@ void legacy_hud_phosphor(GLuint& list,GLuint white,int intensity,const std::func
 
 SceneTarget::SceneTarget(AntiAliasing requested,const GraphicsCaps& caps,bool bloom) : impl_(std::make_unique<Impl>()) {
     motion_capable_=caps.post_processing && caps.framebuffers && impl_->load(true);
-    if(caps.major*10+caps.minor>=42) {
-        impl_->BindImageTexture=reinterpret_cast<PFNGLBINDIMAGETEXTUREPROC>(SDL_GL_GetProcAddress("glBindImageTexture"));
-        impl_->MemoryBarrier=reinterpret_cast<PFNGLMEMORYBARRIERPROC>(SDL_GL_GetProcAddress("glMemoryBarrier"));
-    }
+    if(!motion_capable_)motion_unavailable_=caps.post_processing && caps.framebuffers?"motion vector functions are missing":
+        "it needs OpenGL 3.0 and GLSL 1.30; this context is "+caps.version;
     if(bloom) {
         // Bloom first: it needs the same framebuffers and GLSL 1.30 programs.
         auto no_bloom=[&](const std::string& why) {notes_.push_back("bloom is unavailable: "+why+"; the game runs without it");};
@@ -1094,12 +1076,17 @@ SceneTarget::SceneTarget(AntiAliasing requested,const GraphicsCaps& caps,bool bl
 SceneTarget::~SceneTarget() {if(impl_)impl_->close();}
 
 bool SceneTarget::prepare_motion(int w,int h) {
-    if(!motion_capable_ || w<=0 || h<=0)return false;
+    if(!motion_capable_) {
+        // Graphics Setup greys Remastered out here; a settings file that still
+        // asks for it draws as Off, and the log says why once.
+        if(!motion_reported_)std::fprintf(stderr,"[graphics] Remastered flight blur is unavailable (%s); flight is drawn without blur\n",
+                                          motion_unavailable_.c_str());
+        motion_reported_=true;
+        return false;
+    }
+    if(w<=0 || h<=0)return false;
     auto& m=*impl_;
     if(m.shutter && m.motion_w==w && m.motion_h==h)return true;
-    reset_history();
-    for(auto& frame:m.history)m.drop(frame.image);
-    m.drop(m.history_scratch);m.history_failed=false;
     std::string error;
     if(!m.shutter) {
         m.shutter=m.link(shutter_shader::gather,error,m.smaa);
@@ -1107,26 +1094,36 @@ bool SceneTarget::prepare_motion(int w,int h) {
         if(m.maximum) {
             m.UseProgram(m.maximum);m.Uniform1i(m.GetUniformLocation(m.maximum,"vectors"),0);
             m.reduction_stage=m.GetUniformLocation(m.maximum,"stage");
+            m.reduction_block=m.GetUniformLocation(m.maximum,"block");
             m.viewport_pixels=m.GetUniformLocation(m.maximum,"viewportPixels");
+            m.reduction_longest=m.GetUniformLocation(m.maximum,"maximumLength");
             m.UseProgram(m.shutter);
+            m.Uniform1i(m.GetUniformLocation(m.shutter,"sceneImage"),0);
+            m.Uniform1i(m.GetUniformLocation(m.shutter,"motionImage"),1);
             m.Uniform1i(m.GetUniformLocation(m.shutter,"tileImage"),2);
             if(m.smaa){
                 m.Uniform1i(m.GetUniformLocation(m.shutter,"blendWeights"),3);
                 m.shutter_metrics=m.GetUniformLocation(m.shutter,"metrics");
             }
-            m.viewport_scale=m.GetUniformLocation(m.shutter,"viewportScale");
-            m.Uniform1i(m.GetUniformLocation(m.shutter,"sceneImage"),0);
-            m.Uniform1i(m.GetUniformLocation(m.shutter,"motionImage"),1);
             m.scene_rect=m.GetUniformLocation(m.shutter,"sceneRect");
-            m.middle_time=m.GetUniformLocation(m.shutter,"middleTime");
+            m.gather_pixels=m.GetUniformLocation(m.shutter,"viewportPixels");
+            m.gather_longest=m.GetUniformLocation(m.shutter,"maximumLength");
+            m.tile_size=m.GetUniformLocation(m.shutter,"tileSize");
             m.UseProgram(0);
             if(!m.vao)m.GenVertexArrays(1,&m.vao);
         }
     }
+    // The longest trail is a fixed share of the drawable height, so the blur
+    // looks the same at every resolution. A tile is at least as long as the
+    // trail at full intensity: the 3 x 3 tiles around a pixel hold every
+    // surface whose trail can reach it, at any Blur Intensity.
+    m.longest=std::max(4.f,shutter_shader::longest_trail*h);
+    m.tile_block=std::max(1,int(std::ceil(m.longest/Impl::block)));
+    const int tile=Impl::block*m.tile_block;
     if(error.empty())error=m.make(m.velocity,w,h,0,false,GL_RGBA16F);
-    if(error.empty())error=m.make(m.quarter_max,(w+3)/4,(h+3)/4,0,false,GL_RGBA16F);
-    if(error.empty())error=m.make(m.tile_max,(w+15)/16,(h+15)/16,0,false,GL_RGBA16F);
-    if(error.empty())error=m.make(m.neighbour_max,(w+15)/16,(h+15)/16,0,false,GL_RGBA16F);
+    if(error.empty())error=m.make(m.block_max,(w+Impl::block-1)/Impl::block,(h+Impl::block-1)/Impl::block,0,false,GL_RGBA16F);
+    if(error.empty())error=m.make(m.tile_max,(w+tile-1)/tile,(h+tile-1)/tile,0,false,GL_RGBA16F);
+    if(error.empty())error=m.make(m.neighbour_max,(w+tile-1)/tile,(h+tile-1)/tile,0,false,GL_RGBA16F);
     if(error.empty() && samples_) {
         if(!m.velocity_ms)m.GenRenderbuffers(1,&m.velocity_ms);
         m.BindRenderbuffer(GL_RENDERBUFFER,m.velocity_ms);
@@ -1135,87 +1132,18 @@ bool SceneTarget::prepare_motion(int w,int h) {
     }
     if(error.empty() && begin(w,h,true)){
         m.BindFramebuffer(GL_FRAMEBUFFER,0);m.motion_w=w;m.motion_h=h;
-        std::fprintf(stderr,"[graphics] Remastered blur: full-resolution motion vectors %dx%d\n",w,h);
+        std::fprintf(stderr,"[graphics] Remastered flight blur: motion vectors %dx%d, trails up to %.0f px at full intensity, %d px tiles\n",
+                     w,h,double(m.longest),tile);
         return true;
     }
-    motion_capable_=false;
-    std::fprintf(stderr,"[graphics] motion target unavailable (%s); using temporal scene samples\n",error.c_str());
+    motion_capable_=false;motion_reported_=true;
+    if(error.empty())error="the motion-vector attachment is incomplete";
+    std::fprintf(stderr,"[graphics] Remastered flight blur is unavailable (%s); flight is drawn without blur\n",error.c_str());
     return false;
 }
 
-void SceneTarget::reset_history() {
-    auto& m=*impl_;
-    m.newest=m.write_slot=-1;m.dense_frames=0;m.last_present=-1;m.history_ready=false;
-    for(auto& frame:m.history)frame.time=-1;
-}
-
-bool SceneTarget::plan_history(double now,double middle,double early,const std::array<int,12>& view) {
-    auto& m=*impl_;
-    // At least six samples across ordinary flight's 14 ms shutter is common on
-    // fast GPUs. A missing bracket or a long frame immediately selects vectors.
-    constexpr double max_gap=5.0,min_capture_gap=2.0;
-    if(view!=m.history_view || now<=m.last_present || now-m.last_present>20.){
-        reset_history();m.history_view=view;
-    }
-    const double interval=now-m.last_present;
-    m.last_present=now;m.write_slot=-1;m.history_ready=false;
-    m.dense_frames=interval<=max_gap?std::min(3,m.dense_frames+1):0;
-    if(m.dense_frames<3 || m.history_failed)return false;
-    // Budget the optional colour history independently of the full-resolution
-    // motion buffers. Individual surfaces are allocated only as needed.
-    const auto bytes=4ll*m.width*m.height;
-    const int count=int(std::min<long long>(Impl::history_count,128ll*1024*1024/bytes-1));
-    if(count<5)return false;
-    if(!m.history_program) {
-        std::string error;
-        if(m.BindImageTexture && m.MemoryBarrier){
-            m.history_program=m.link(shutter_shader::history,error,m.smaa,true);
-            m.direct_history=m.history_program!=0;
-        }
-        if(!m.history_program){error.clear();m.history_program=m.link(shutter_shader::history,error,false);}
-        if(!m.history_program){
-            std::fprintf(stderr,"[graphics] temporal colour history unavailable (%s); using motion vectors\n",error.c_str());
-            m.history_failed=true;return false;
-        }
-        std::fprintf(stderr,"[graphics] dense shutter samples: %s\n",m.direct_history?"combined resolve and history write":"resolved colour history");
-        m.UseProgram(m.history_program);
-        const char* names[]={"leading","nearA","nearB","middleA","middleB","earlyA","earlyB","coverage"};
-        for(int i=0;i<8;++i)m.Uniform1i(m.GetUniformLocation(m.history_program,names[i]),i);
-        if(m.direct_history){
-            m.Uniform1i(m.GetUniformLocation(m.history_program,"saveSharp"),0);
-            m.Uniform1i(m.GetUniformLocation(m.history_program,"blendWeights"),8);
-            m.leading_tap=m.GetUniformLocation(m.history_program,"leadingTap");
-            m.history_metrics=m.GetUniformLocation(m.history_program,"metrics");
-        }
-        m.fraction_location=m.GetUniformLocation(m.history_program,"fraction");m.UseProgram(0);
-    }
-    const bool store=m.newest<0 || now-m.history[m.newest].time>=min_capture_gap;
-    m.write_slot=store?(m.newest+1)%count:Impl::history_count;
-    auto& sharp=m.sharp_target();
-    if(const auto error=m.make(sharp,m.width,m.height,0,false);!error.empty()) {
-        std::fprintf(stderr,"[graphics] temporal colour history unavailable (%s); using motion vectors\n",error.c_str());
-        reset_history();m.history_failed=true;return false;
-    }
-    if(store){m.newest=m.write_slot;m.history[m.newest].time=now;}
-    const double times[]={now-middle*.4,now-middle,now-early};
-    for(int i=0;i<3;++i) {
-        double lo=-1,hi=now;
-        GLuint low=0,high=sharp.colour_texture;
-        for(int j=0;j<count;++j){
-            const auto& slot=m.history[j];
-            if(slot.time<0)continue;
-            if(slot.time<=times[i] && slot.time>lo){lo=slot.time;low=slot.image.colour_texture;}
-            if(slot.time>=times[i] && slot.time<hi){hi=slot.time;high=slot.image.colour_texture;}
-        }
-        if(!low || hi-lo>max_gap)return false;
-        m.history_taps[2*i]=low;m.history_taps[2*i+1]=high;
-        m.history_fraction[i]=hi>lo?float((times[i]-lo)/(hi-lo)):0.f;
-    }
-    return m.history_ready=true;
-}
-
 bool SceneTarget::begin(int w,int h,bool motion) {
-    if(!active() && !motion && !impl_->history_ready)return false;
+    if(!active() && !motion)return false;
     auto& m=*impl_;
     std::string why;
     if(samples_)why=m.make(m.scene,w,h,samples_,true);
@@ -1271,12 +1199,11 @@ bool SceneTarget::begin(int w,int h,bool motion) {
     return true;
 }
 
-void SceneTarget::finish(float shutter_middle,const int* rect) {
+void SceneTarget::finish(const int* rect) {
     auto& m=*impl_;
     const int w=m.width, h=m.height;
     if(!m.resolved.framebuffer)return;
     const bool expose=m.recording_motion && rect;
-    const bool direct=m.history_ready && m.direct_history;
     if(m.recording_motion) {
         if(samples_) {
             m.BindFramebuffer(GL_READ_FRAMEBUFFER,m.scene.framebuffer);glReadBuffer(GL_COLOR_ATTACHMENT2);
@@ -1296,82 +1223,61 @@ void SceneTarget::finish(float shutter_middle,const int* rect) {
         m.BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     }
     // Submit the world while the CPU prepares the postprocess and instruments.
-    if(m.history_ready || expose)glFlush();
+    if(expose)glFlush();
     if(m.bloom_on) {m.bloom_composite(bloom_strength_);glViewport(0,0,w,h);}
     if(m.smaa) {
         glViewport(0,0,w,h);
         m.BindVertexArray(m.vao);
         m.smaa_pass(0,m.edges.framebuffer,{m.resolved.colour_texture});
         m.smaa_pass(1,m.weights.framebuffer,{m.edges.colour_texture,m.area,m.search});
-        if(m.write_slot>=0 && !direct)m.smaa_pass(2,m.sharp_target().framebuffer,{m.resolved.colour_texture,m.weights.colour_texture});
-        else if(!expose && !direct)m.smaa_pass(2,0,{m.resolved.colour_texture,m.weights.colour_texture});
+        // With the flight blur the gather applies the neighbourhood blend.
+        if(!expose)m.smaa_pass(2,0,{m.resolved.colour_texture,m.weights.colour_texture});
         // Clear units 2, 1 and 0 and leave unit 0 active for the fixed-function HUD.
         for(int unit=2;unit>=0;--unit) {m.ActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,0);}
         m.UseProgram(0);m.BindVertexArray(0);
-    } else if(!direct && (m.write_slot>=0 || !expose)) {
+    } else if(!expose) {
         m.BindFramebuffer(GL_READ_FRAMEBUFFER,m.resolved.framebuffer);
-        m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,m.write_slot>=0?m.sharp_target().framebuffer:0);
+        m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
         m.BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     }
     m.BindFramebuffer(GL_FRAMEBUFFER,0);
-    if(m.history_ready) {
-        glViewport(0,0,w,h);m.BindVertexArray(m.vao);m.UseProgram(m.history_program);
-        m.Uniform4f(m.fraction_location,m.history_fraction[0],m.history_fraction[1],m.history_fraction[2],0);
-        const GLuint sharp=m.sharp_target().colour_texture;
-        GLuint inputs[]={direct?m.resolved.colour_texture:sharp,m.history_taps[0],m.history_taps[1],
-            m.history_taps[2],m.history_taps[3],m.history_taps[4],m.history_taps[5],m.velocity.colour_texture,m.weights.colour_texture};
-        bool store=direct && m.write_slot!=Impl::history_count;
-        if(direct){
-            m.Uniform4f(m.leading_tap,inputs[2]==sharp,inputs[4]==sharp,inputs[6]==sharp,store);
-            if(m.smaa)m.Uniform4f(m.history_metrics,1.f/w,1.f/h,float(w),float(h));
-            // A tap bracketed by this presentation reads the register holding
-            // the current colour. Never sample an image bound for writing.
-            for(int i:{2,4,6})if(inputs[i]==sharp)inputs[i]=0;
-            if(store)m.BindImageTexture(0,sharp,0,GL_FALSE,0,GL_WRITE_ONLY,GL_RGBA8);
-        }
-        const int units=direct && m.smaa?9:8;
-        for(int i=0;i<units;++i){m.ActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,inputs[i]);}
-        glDrawArrays(GL_TRIANGLES,0,3);
-        // The HUD can submit while this full-screen pass runs.
-        glFlush();
-        if(store){
-            m.MemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT|GL_FRAMEBUFFER_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
-            m.BindImageTexture(0,0,0,GL_FALSE,0,GL_WRITE_ONLY,GL_RGBA8);
-        }
-        for(int i=units-1;i>=0;--i){m.ActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,0);}
-        m.UseProgram(0);m.BindVertexArray(0);
-    }
     if(expose) {
+        // Reduce the motion field to the fastest and second motions of each
+        // 8 x 8 block, then of each tile, then of each tile's neighbourhood.
+        // Blur Intensity scales every displacement and the longest trail.
+        const float gain=shutter_shader::full_intensity_gain*blur_share_,longest=m.longest*blur_share_;
         m.BindVertexArray(m.vao);m.UseProgram(m.maximum);
-        m.Uniform2f(m.viewport_pixels,float(rect[2]),float(rect[3]));
+        m.Uniform2f(m.viewport_pixels,gain*rect[2],gain*rect[3]);
+        m.Uniform1f(m.reduction_longest,longest);
         m.ActiveTexture(GL_TEXTURE0);
-        auto reduce=[&](const Impl::Target& source,const Impl::Target& dest,int stage) {
-            m.Uniform1i(m.reduction_stage,stage);
+        auto reduce=[&](const Impl::Target& source,const Impl::Target& dest,int stage,int block) {
+            m.Uniform1i(m.reduction_stage,stage);m.Uniform1i(m.reduction_block,block);
             m.BindFramebuffer(GL_FRAMEBUFFER,dest.framebuffer);
             glViewport(0,0,dest.w,dest.h);glBindTexture(GL_TEXTURE_2D,source.colour_texture);
             glDrawArrays(GL_TRIANGLES,0,3);
         };
-        reduce(m.velocity,m.quarter_max,0);reduce(m.quarter_max,m.tile_max,1);
-        reduce(m.tile_max,m.neighbour_max,2);
+        reduce(m.velocity,m.block_max,0,Impl::block);
+        reduce(m.block_max,m.tile_max,1,m.tile_block);
+        reduce(m.tile_max,m.neighbour_max,2,3);
         m.BindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,w,h);m.UseProgram(m.shutter);
-        m.Uniform2f(m.viewport_scale,float(rect[2])/w,float(rect[3])/h);
+        m.Uniform2f(m.gather_pixels,gain*rect[2],gain*rect[3]);
+        m.Uniform1f(m.gather_longest,longest);
+        m.Uniform1i(m.tile_size,Impl::block*m.tile_block);
         if(m.smaa) {
             m.Uniform4f(m.shutter_metrics,1.f/w,1.f/h,float(w),float(h));
             m.ActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,m.weights.colour_texture);
         }
         m.ActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,m.neighbour_max.colour_texture);
         // Screen Adjust can shift part of the viewport outside the drawable.
-        // Integer silhouette reads must stay inside the allocated colour image.
+        // Integer reads must stay inside the allocated colour image.
         m.Uniform4f(m.scene_rect,(std::max(0,rect[0])+.5f)/w,(std::max(0,rect[1])+.5f)/h,
                     (std::min(w,rect[0]+rect[2])-.5f)/w,(std::min(h,rect[1]+rect[3])-.5f)/h);
-        m.Uniform1f(m.middle_time,shutter_middle);
         m.ActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,m.velocity.colour_texture);
         m.ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,m.resolved.colour_texture);
         glDrawArrays(GL_TRIANGLES,0,3);
         for(int i=m.smaa?3:2;i>=0;--i){m.ActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,0);}
         m.UseProgram(0);m.BindVertexArray(0);
     }
-    m.write_slot=-1;m.history_ready=false;
 }
 
 bool SceneTarget::begin_interface(int x,int y,int w,int h) {

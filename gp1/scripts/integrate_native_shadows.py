@@ -50,6 +50,16 @@ SITES={
          'L_00458A44:\n'
          '    gp_native_shadow_live_world_complete();\n'
          '    SET_HI8(ecx, MEM8(0x5324AD)); /* 0x00458A44: mov ch, byte ptr [0x5324ad] */\n',36),
+        # Cockpit shadows (docs/SHADOWS.md#cockpit-shadows) bracket the original
+        # cockpit draw, around the camera tools' free-camera guard.
+        ('    if (!gp_camera_tools_hide_cockpit()) {\n'
+         '    RECOMP_CALL(sub_00450400); /* 0x00458A85: call 0x450400 */\n'
+         '    } else { RECOMP_FLAGS_OUT(); }\n',
+         '    gp_native_shadow_live_cockpit_begin();\n'
+         '    if (!gp_camera_tools_hide_cockpit()) {\n'
+         '    RECOMP_CALL(sub_00450400); /* 0x00458A85: call 0x450400 */\n'
+         '    } else { RECOMP_FLAGS_OUT(); }\n'
+         '    gp_native_shadow_live_cockpit_finish();\n',36),
     ),
 }
 # Seven lifted queue-drain copies have two shape paths each; five direct

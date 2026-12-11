@@ -23,6 +23,10 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t error_si
 int gp_config_validate_opengl(const GPConfig *config,char *error,size_t error_size);
 const char *gp_config_string(const GPConfig *config,const char *section,const char *key);
 int gp_config_int(const GPConfig *config,const char *section,const char *key);
+/* The feather radius the renderer receives. Soft shadows were retired on
+ * 10 December 2026: [Shadows] SoftnessPixels applies only when the hidden
+ * EnableAbandonedSoftShadows flag is true; otherwise 0 (hard edges). */
+int gp_config_shadow_softness(const GPConfig *config);
 /* Validate and change one in-memory option; no file writes. */
 int gp_config_set(GPConfig *config,const char *section,const char *key,
                   const char *value,char *error,size_t error_size);

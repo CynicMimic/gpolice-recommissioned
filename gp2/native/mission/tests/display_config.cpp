@@ -39,7 +39,7 @@ void graphics_menu_checks() {
     for(int row=G::preset;row<G::cancel;++row) {
         const auto r=G::Row(row);
         menu.begin(initial,list);
-        for(int i=0;i<=menu.maximum(r);++i) {
+        for(int i=menu.minimum(r);i<=menu.maximum(r);++i) {
             menu.select(r,i);
             const auto text=display::apply_changes(display::default_template(),menu.changes());
             auto saved=display::parse(text);
@@ -69,7 +69,7 @@ void graphics_menu_checks() {
     menu.begin(personal,list);
     expect(menu.value(G::resolution)=="897 x 623" && menu.changes().empty(),"windowed resolution outside the monitor list survives opening");
     personal.shadows=1;menu.begin(personal,list);
-    expect(menu.value(G::shadows)=="Player" && menu.changes().empty(),"legacy shadow alias is lossless on open");
+    expect(menu.value(G::shadows)=="Low" && menu.changes().empty(),"legacy shadow alias is lossless on open");
     // A 1.4 window can offer 4x with no exact 2x pixel format.
     menu.support={false,false,false,false,true,1};
     menu.begin(initial,list);
@@ -86,11 +86,47 @@ void graphics_menu_checks() {
     menu.step(G::aa,-1);
     expect(menu.index(G::aa)==0 && !menu.available(G::haze,2) && !menu.available(G::menus,2),
            "legacy choices are bounded in both directions");
+    const auto blur_before=menu.index(G::blur);
     menu.select(G::blur,2);
-    expect(menu.index(G::blur)==2 && menu.value(G::blur)=="Remastered (Beta)","compatibility flight accumulation remains available");
+    expect(!menu.available(G::blur,2) && menu.index(G::blur)==blur_before,
+           "Remastered flight blur is greyed out without OpenGL 3.0 post-processing");
     menu.support={true,false,true,true,true,4};
-    expect(menu.enabled(G::bloom) && !menu.enabled(G::shadows) && menu.available(G::menus,2),
+    expect(menu.enabled(G::bloom) && !menu.enabled(G::shadows) && menu.available(G::menus,2) && menu.available(G::blur,2),
            "OpenGL 3.0 post-processing is independent of geometry shadows");
+    // Blur Intensity: 10..100 %, 100 the strongest and the default; it sets
+    // Remastered's trails only, so Off and Original grey it out.
+    menu.begin(initial,list);
+    expect(initial.blur_intensity==100 && menu.enabled(G::blur_intensity) && G::slider(G::blur_intensity) &&
+           menu.value(G::blur_intensity)=="100%" && !menu.can_step(G::blur_intensity,1),"Blur Intensity starts at its strongest");
+    menu.step(G::blur_intensity,-1);menu.select(G::blur_intensity,9);menu.select(G::blur_intensity,101);
+    expect(menu.candidate.blur_intensity==99,"Blur Intensity refuses values outside 10..100");
+    menu.select(G::blur_intensity,10);menu.step(G::blur_intensity,-1);
+    expect(menu.candidate.blur_intensity==10 && !menu.can_step(G::blur_intensity,-1),"Blur Intensity stops at 10 %");
+    for(const int mode:{0,1}) {
+        menu.select(G::blur,mode);menu.select(G::blur_intensity,60);menu.step(G::blur_intensity,1);
+        expect(!menu.enabled(G::blur_intensity) && !menu.can_step(G::blur_intensity,1) && menu.candidate.blur_intensity==10,
+               std::string("Blur Intensity is greyed out with Blur Mode ")+(mode?"Original":"Off")+" and keeps its value");
+    }
+    menu.select(G::blur,2);menu.select(G::blur_intensity,55);
+    {
+        const auto saved=display::parse(display::apply_changes(display::default_template(),menu.changes()));
+        expect(saved.problems.empty() && saved.settings.blur_intensity==55,"Blur Intensity is saved as [Graphics] BlurIntensity");
+    }
+    menu.support.post=false;
+    expect(!menu.enabled(G::blur_intensity),"Blur Intensity is greyed out without OpenGL 3.0 post-processing");
+    menu.support.post=true;
+    for(const char* bad:{"9","101","strong"}) {
+        const auto p=display::parse(std::string("[Graphics]\nBlurIntensity=")+bad+"\n");
+        display::Overrides o;
+        expect(!p.problems.empty() && p.settings.blur_intensity==100 && display::parse_blur_intensity(bad,o),
+               std::string("invalid Blur Intensity diagnosed with the default: ")+bad);
+    }
+    {
+        display::Overrides o;
+        expect(!display::parse_blur_intensity("40",o) && o.blur_intensity==40 && o.any(),"--blur-intensity accepted");
+        auto s=initial;display::apply(s,o);
+        expect(s.blur_intensity==40 && display::describe(s).find("blur remastered 40%")!=std::string::npos,"Blur Intensity reaches the settings line");
+    }
     mission::SpaceScenery distant;distant.center={0,0,30000000};distant.radius=100;
     const auto locked=mission::orbital_draw_limit({distant},{},false);
     const auto open=mission::orbital_draw_limit({distant},{},true);
@@ -234,6 +270,31 @@ int main(int argc,char** argv) {
         const auto p=display::parse(display::apply_changes(display::default_template(),display::changes_for(o)));
         expect(p.problems.empty() && settings==p.settings && p.settings.shadows==3 && p.settings.shadow_distance==0 && p.settings.shadow_opacity==100 && p.settings.shadow_softness==6,"shadow overrides save and roundtrip");
         expect(display::parse_shadow_softness("513",o).has_value() && display::parse_shadow_opacity("101",o).has_value() && display::parse_shadow_distance("-1",o).has_value(),"bad shadow CLI values rejected");
+    }
+    // Soft shadows were retired on 10 December 2026: SoftnessPixels needs the
+    // hidden EnableAbandonedSoftShadows flag, which the template never shows.
+    {
+        const auto text=std::string(display::default_template());
+        expect(text.find("SoftnessPixels")==std::string::npos && text.find("EnableAbandonedSoftShadows")==std::string::npos,
+               "template hides the retired soft-shadow keys");
+        expect(!tpl.settings.abandoned_soft_shadows && display::effective_shadow_softness(tpl.settings)==0,"soft shadows locked by default");
+        const auto locked=display::parse("[Config]\nVersion = 1\n[Shadows]\nSoftnessPixels = 6\n");
+        expect(locked.problems.empty() && locked.settings.shadow_softness==6 && display::effective_shadow_softness(locked.settings)==0,
+               "SoftnessPixels alone keeps hard edges");
+        const auto open=display::parse("[Config]\nVersion = 1\n[Shadows]\nEnableAbandonedSoftShadows = true\nSoftnessPixels = 6\n");
+        expect(open.problems.empty() && open.settings.abandoned_soft_shadows && display::effective_shadow_softness(open.settings)==6,
+               "hidden flag unlocks the abandoned feather");
+        const auto flag_only=display::parse("[Config]\nVersion = 1\n[Shadows]\nEnableAbandonedSoftShadows = true\n");
+        expect(flag_only.problems.empty() && display::effective_shadow_softness(flag_only.settings)==0,"flag without a radius stays hard");
+        const auto bad_flag=display::parse("[Config]\nVersion = 1\n[Shadows]\nEnableAbandonedSoftShadows = maybe\nSoftnessPixels = 6\n");
+        expect(bad_flag.problems.size()==1 && !bad_flag.settings.abandoned_soft_shadows && display::effective_shadow_softness(bad_flag.settings)==0,
+               "invalid flag reported and left locked");
+        display::Overrides cli;expect(!display::parse_shadow_softness("6",cli),"retired CLI radius still accepted");
+        auto s=display::Settings{};display::apply(s,cli);
+        expect(s.shadow_softness==6 && display::effective_shadow_softness(s)==0,"CLI radius alone stays hard");
+        s.abandoned_soft_shadows=true;expect(display::effective_shadow_softness(s)==6,"CLI radius applies once unlocked");
+        expect(display::describe(display::Settings{}).find("hard edges")!=std::string::npos &&
+               display::describe(open.settings).find("abandoned soft edges 6 px")!=std::string::npos,"summary reports the effective edge");
     }
     // Accepted spellings, BOM, CRLF, case and inline comments.
     {

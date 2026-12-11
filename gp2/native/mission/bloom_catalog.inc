@@ -23,6 +23,7 @@
 {1951,64,64,UINT64_C(0x67b5e1e348bc4a2e),Kind::billboards,0.35f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // first game: ckrgoa0
 {2003,64,32,UINT64_C(0x852b55a3d02dc6d5),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: towrd0
 {2005,32,16,UINT64_C(0x2f9446717144ed50),Kind::lights,0.65f,Rule::cool,80,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{2056,64,16,UINT64_C(0x7e0cfc4131120bf1),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: cbik1e0
 {2182,32,32,UINT64_C(0x7deed052dcfac6a9),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: tskgbtv2
 {2197,32,16,UINT64_C(0x3302c61ab38fedcd),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
 {2198,64,16,UINT64_C(0xc47927f74b5f83f5),Kind::lights,0.65f,Rule::bright,128,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
@@ -59,8 +60,82 @@
 {2973,32,32,UINT64_C(0xa80a75e29fc66915),Kind::effects,1.0f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // first game: flash1
 {3111,64,32,UINT64_C(0xaaddaa5af79b5e9a),Kind::billboards,0.35f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
 {3132,64,64,UINT64_C(0x35f307cbf6196391),Kind::effects,1.0f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // first game: gcruise1
+{3140,32,32,UINT64_C(0x97cc8bcad053e95e),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3142,32,32,UINT64_C(0x79793fa62f2ac4ce),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3144,64,64,UINT64_C(0x0cc209c5e653dbfb),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3145,32,32,UINT64_C(0xf18accda7b553754),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3146,64,64,UINT64_C(0x4e420598fcb5bf14),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3173,32,32,UINT64_C(0x97cc8bcad053e95e),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3140
+{3174,32,32,UINT64_C(0xd6fc66445d2ebf91),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3140
+{3175,32,32,UINT64_C(0x185c186aaeccfe19),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3140
+{3176,32,32,UINT64_C(0xcd2d58a7e8a128b1),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3140
+{3177,32,32,UINT64_C(0xbc3d61ddeabd5569),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3140
+{3186,32,32,UINT64_C(0x79793fa62f2ac4ce),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3142
+{3187,32,32,UINT64_C(0xd47d4b2eb08986a3),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3142
+{3188,32,32,UINT64_C(0xe677cad7228c392f),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3142
+{3189,32,32,UINT64_C(0x7b9ab5ed14492aaa),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3142
+{3190,32,32,UINT64_C(0x1a5902659a5d756a),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3142
+{3201,32,32,UINT64_C(0xf18accda7b553754),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
+{3202,32,32,UINT64_C(0x9e3403974d12fafe),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
+{3203,32,32,UINT64_C(0x7868a58d9ec93ece),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
+{3204,32,32,UINT64_C(0x3629e2a8043a42de),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
+{3205,32,32,UINT64_C(0x198aa94d7649cae4),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
+{3206,32,32,UINT64_C(0x60daf94a2db054de),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
+{3207,32,32,UINT64_C(0xd77dff3fde756e16),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3145
 {3400,64,32,UINT64_C(0x098f6b5dca26889a),Kind::billboards,0.35f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
 {3401,64,16,UINT64_C(0xdfb2ac293e31a821),Kind::billboards,0.35f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3471,32,32,UINT64_C(0x55c8638735ba58e9),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3509,64,64,UINT64_C(0x4e20895c3da196d6),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3511,32,16,UINT64_C(0xec10dc379a94960a),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3512,64,64,UINT64_C(0x8c1c15035b367ba5),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3513,64,64,UINT64_C(0xec1dae964bbc61d0),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3514,32,32,UINT64_C(0x3ec7a77f820dbe7c),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3555,64,64,UINT64_C(0x8c1c15035b367ba5),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3512
+{3556,64,64,UINT64_C(0xc6b0af80fdbf6435),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3512
+{3557,64,64,UINT64_C(0xb97ca7403649367d),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3512
+{3558,64,64,UINT64_C(0x07397f1c5643c1fd),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3512
+{3559,64,64,UINT64_C(0xaf2465865f77f525),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3512
+{3560,64,64,UINT64_C(0x3c981a533802c785),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3512
+{3568,64,64,UINT64_C(0xec1dae964bbc61d0),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3569,64,64,UINT64_C(0x03f27967f83d5004),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3570,64,64,UINT64_C(0x2b2205fef0a275d0),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3571,64,64,UINT64_C(0x4e7f5cb6dfc9d554),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3572,64,64,UINT64_C(0x458c33472cfac0d0),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3573,64,64,UINT64_C(0x4b8657ff8271fb94),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3574,64,64,UINT64_C(0x70fdae84a0fbd934),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3575,64,64,UINT64_C(0xcb4d66380f467d34),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3576,64,64,UINT64_C(0xb6d4d2a25b2918b8),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3577,64,64,UINT64_C(0xcf812dfa66e6f37c),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3513
+{3677,32,32,UINT64_C(0x989bd9fbf114de35),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3678,32,32,UINT64_C(0xaaa99b7050e7ad01),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3679,32,32,UINT64_C(0xc153f5c4121d0445),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3680,32,32,UINT64_C(0xe890a27ddf8e4531),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3681,32,32,UINT64_C(0x4005ba9c4bb570b5),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3682,32,32,UINT64_C(0x7af38241c7e410f1),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3683,32,32,UINT64_C(0x617eee73a90972f1),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3684,32,32,UINT64_C(0xcd34498d2faefa51),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3736
+{3735,64,64,UINT64_C(0x3d18d9132710f155),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3736,32,32,UINT64_C(0x989bd9fbf114de35),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3747,64,64,UINT64_C(0x3d18d9132710f155),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3748,64,64,UINT64_C(0x01a02d9cd84d06cd),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3749,64,64,UINT64_C(0x703ae65a48f850dd),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3750,64,64,UINT64_C(0x05f90cf75797a5fd),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3751,64,64,UINT64_C(0xa5a67b7935c70c1d),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3752,64,64,UINT64_C(0xaea3960933488ebd),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3753,64,64,UINT64_C(0xd082c1171c7d2d9d),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3754,64,64,UINT64_C(0x5a8311535d16cd1d),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3755,64,64,UINT64_C(0x1b1798073a6684c1),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3756,64,64,UINT64_C(0x88151e98aa150801),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3757,64,64,UINT64_C(0x4c9705b4c670bbad),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3758,64,64,UINT64_C(0x0e2c5d2b1d8aa3dd),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3759,64,64,UINT64_C(0x6eff1117b59817c9),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3760,64,64,UINT64_C(0xa5303944d89b34ed),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3761,64,64,UINT64_C(0x167db0265bd93d75),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3735
+{3874,32,32,UINT64_C(0x6ad5203860bf2712),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{3885,32,32,UINT64_C(0x6ad5203860bf2712),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3874
+{3886,32,32,UINT64_C(0xbcfbd492c35d36fe),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3874
+{3887,32,32,UINT64_C(0xda7e2637689d0602),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3874
+{3888,32,32,UINT64_C(0xe6a13d699d7612be),Kind::cockpit,0.35f,Rule::chromatic,64,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review: frame of 3874
 {4019,32,32,UINT64_C(0xd9f74fe5220a199d),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: infytrh0
 {4068,64,32,UINT64_C(0x191e463b76992155),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: hrogh0
 {4112,32,32,UINT64_C(0x3296e8264bc8bec5),Kind::lights,0.65f,Rule::bright,128,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
@@ -618,3 +693,4 @@
 {9880,64,32,UINT64_C(0xe79eea389b9a2529),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: ilita6
 {9881,64,32,UINT64_C(0x65aa7e1d3269d6d1),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: ilita7
 {9915,64,32,UINT64_C(0xbc7fcaca6b2eb0e7),Kind::billboards,0.35f,Rule::full,0,0,{{0,0,0,0},{0,0,0,0}}}, // sequel review
+{9958,32,16,UINT64_C(0x0b35ea96f26bf1c4),Kind::lights,0.65f,Rule::bright,160,0,{{0,0,0,0},{0,0,0,0}}}, // first game: cgpbmg0

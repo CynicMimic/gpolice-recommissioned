@@ -145,7 +145,7 @@ static int graphics_settings_apply(const GPConfig *next,char *error,size_t size)
     gp_render_options options={.msaa=!strcmp(aa,"msaa")?gp_config_int(next,"Graphics","MSAASamples"):0,
       .vsync=gp_config_int(next,"Graphics","VSync"),.filter=!strcmp(filter,"crisp-anisotropic")?GP_RENDER_CRISP:!strcmp(filter,"bilinear")?GP_RENDER_BILINEAR:!strcmp(filter,"bilinear-sharp")?GP_RENDER_SHARP_BILINEAR:GP_RENDER_NEAREST,
       .anisotropy=gp_config_int(next,"Graphics","Anisotropy"),.mipmaps=gp_config_int(next,"Graphics","MipmappedFiltering"),.smaa=!legacy&&!strcmp(aa,"smaa"),.aspect=GP_RENDER_ASPECT_AUTO,
-      .shadow_softness=gp_config_int(next,"Shadows","SoftnessPixels"),.bloom_strength=gp_config_int(next,"Bloom","Strength")};
+      .shadow_softness=gp_config_shadow_softness(next),.bloom_strength=gp_config_int(next,"Bloom","Strength")};
     if(!gp_render_update(&options)){if(size)snprintf(error,size,"%s",gp_render_error());return 0;}
     int style=resources_dirty||strcmp(gp_config_string(next,"Frontend","Style"),gp_config_string(&config,"Frontend","Style"));
     int hud=resources_dirty||strcmp(gp_config_string(next,"HUD","Style"),gp_config_string(&config,"HUD","Style"));
@@ -161,6 +161,7 @@ static int graphics_settings_apply(const GPConfig *next,char *error,size_t size)
     if(resources_dirty&&!gp_native_session_refresh(error,size))return 0;
     gp_render_bloom_set_enabled(!legacy && gp_config_int(next,"Bloom","Enabled"));
     gp_render_shutter_enable(!strcmp(gp_config_string(next,"Graphics","BlurMode"),"remastered"));
+    gp_render_shutter_intensity(gp_config_int(next,"Graphics","BlurIntensity"));
     const char *haze=gp_config_string(next,"Graphics","Haze");gp_native_haze_configure(!strcmp(haze,"original")?1:!strcmp(haze,"atmospheric")?2:0);gp_render_haze_original(!strcmp(haze,"original"));
     gp_projection_configure_degrees(gp_config_int(next,"Camera","FOVDegrees"));
     const char *mode=gp_config_string(next,"Camera","DrawDistanceMode");
@@ -273,6 +274,8 @@ static int run_game(int argc, char **argv) {
         gp_render_version_configure(gp_gl_version_parse(gp_config_string(&config,"Native","OpenGLVersion")));
     }else gp_crash_context_graphics("renderer=reference OpenGLVersion=auto actual=not-created feature_level=not-applicable");
     gp_render_legacy_effects_configure(!strcmp(gp_config_string(&config,"Graphics","Haze"),"atmospheric") || gp_config_int(&config,"Camera","UnlockedDrawDistance") || strcmp(gp_config_string(&config,"Camera","DrawDistanceMode"),"original"));
+    /* Cockpit shadows need a stencil buffer in the legacy window (docs/SHADOWS.md#cockpit-shadows). */
+    gp_render_legacy_stencil_configure(gp_config_int(&config,"Shadows","Setting")>=3);
     if(native_renderer&&gp_config_validate_opengl(&config,error,sizeof error)){
         fprintf(stderr,"[config] %s\n",error);return 64;
     }
@@ -375,11 +378,19 @@ static int run_game(int argc, char **argv) {
             !legacy_renderer && !strcmp(aa,"smaa"),
             !strcmp(aspect,"4:3")?GP_RENDER_ASPECT_4_3:!strcmp(aspect,"16:10")?GP_RENDER_ASPECT_16_10:
                 !strcmp(aspect,"16:9")?GP_RENDER_ASPECT_16_9:GP_RENDER_ASPECT_AUTO,
-            gp_config_int(&config,"Shadows","SoftnessPixels"),
+            gp_config_shadow_softness(&config),
             gp_config_int(&config,"Bloom","Strength")};
+        /* Soft shadows were retired on 10 December 2026; docs/SHADOWS.md#retired-soft-shadows. */
+        if(gp_config_int(&config,"Shadows","SoftnessPixels") && !gp_config_shadow_softness(&config))
+            fprintf(stderr,"[native-render] [Shadows] SoftnessPixels=%d ignored: soft shadows were retired on 10 December 2026 "
+                           "and need [Shadows] EnableAbandonedSoftShadows=true (docs/SHADOWS.md#retired-soft-shadows)\n",
+                    gp_config_int(&config,"Shadows","SoftnessPixels"));
+        else if(gp_config_shadow_softness(&config))
+            fprintf(stderr,"[native-render] Abandoned soft shadows unlocked by [Shadows] EnableAbandonedSoftShadows; this unfinished feature is unsupported\n");
         if(!gp_render_configure(&options)){fprintf(stderr,"[native-render] %s\n",gp_render_error());return 64;}
         gp_render_bloom_set_enabled(!legacy_renderer && gp_config_int(&config,"Bloom","Enabled"));
         gp_render_shutter_enable(!strcmp(gp_config_string(&config,"Graphics","BlurMode"),"remastered"));
+        gp_render_shutter_intensity(gp_config_int(&config,"Graphics","BlurIntensity"));
         const char *haze=gp_config_string(&config,"Graphics","Haze");
         gp_native_haze_configure(gp_config_int(&config,"Native","ConfigVersion")<2?2:!strcmp(haze,"original")?1:!strcmp(haze,"atmospheric")?2:0);
         gp_render_haze_original(gp_config_int(&config,"Native","ConfigVersion")>=2&&!strcmp(haze,"original"));

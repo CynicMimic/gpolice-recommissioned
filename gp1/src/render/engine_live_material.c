@@ -33,6 +33,11 @@ void gp_native_material_shape_begin(uint32_t location,size_t bytes,uint32_t payl
 void gp_native_material_shape_end(void){if(!plain_depth)abort();--plain_depth;}
 static gp_world_surface_observer world_observer;
 void gp_native_material_world_observer(gp_world_surface_observer observer){world_observer=observer;}
+static gp_cockpit_surface_observer cockpit_observer;
+void gp_native_material_cockpit_observer(gp_cockpit_surface_observer observer){cockpit_observer=observer;}
+void gp_native_material_cockpit_draw(uint32_t texture,int cutout,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni){
+    if(cockpit_observer)cockpit_observer(texture,cutout,v,n,idx,ni);
+}
 void gp_native_material_depth_layer(unsigned layer){depth_layer=layer;}
 void gp_native_material_bind(gp_engine_material_owner *owner,const gp_oem_memory *m){
     if(owner && !bound)effect_seen_count=0;
@@ -80,6 +85,9 @@ static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,siz
     if(projected&&depth_layer==1&&!texture)material.emission_gain=emission;
     if(projected&&depth_layer==1&&material.depth_write&&(!material.cutout||!keyed_texture)&&world_observer)
         world_observer(v,n,idx,ni);
+    /* Opaque cockpit triangles, in drawing order (docs/SHADOWS.md#cockpit-shadows). */
+    if(projected&&depth_layer==2&&material.blend==GP_BLEND_OFF&&!material.hud_width&&cockpit_observer)
+        cockpit_observer(texture,material.cutout,v,n,idx,ni);
     if(effect_trace&&texture&&material.blend!=GP_BLEND_OFF&&n){
         unsigned i=0;
         for(;i<effect_seen_count;i++)if(effect_seen[i].texture==texture&&effect_seen[i].blend==material.blend&&effect_seen[i].cutout==material.cutout)break;

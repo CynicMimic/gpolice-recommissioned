@@ -67,6 +67,7 @@ struct StencilShadows::Impl {
     display::Settings config;
     bool cpu=false,post=false,fbo_context=false,shader_context=false,buffer_context=false;
     bool available=false,enabled=false,collecting=false,deferred=false;
+    bool finished=false; // finish() ended this frame's collection: its casters are current
     bool view_culling=true; // WOJ_VIEW_CULLING=off keeps every caster to the receiver test
     std::string note;
     Matrix view{},view_inverse{},projection{},view_projection{};
@@ -148,6 +149,7 @@ struct StencilShadows::Impl {
             else if(w=="on" || w=="1")index.enabled=true;
         }
         if(const char* v=std::getenv("WOJ_SHADOW_BATCH"); v && (std::string(v)=="off" || std::string(v)=="0"))batching=false;
+        if(const char* v=std::getenv("WOJ_COCKPIT_SHADOWS"); v && (std::string(v)=="off" || std::string(v)=="0"))cockpit_off=true;
         if(!enabled){deferred=true;note="off (no shadow resources)";return;}
         const auto caps=query_caps();
         cpu=!caps.geometry_shaders || caps.stencil_bits<8;
@@ -399,6 +401,12 @@ struct StencilShadows::Impl {
                 int left,low,right,top;bool horizontal;};
     std::vector<Job> jobs;
     bool batching=true; // WOJ_SHADOW_BATCH=off draws each caster as its own group
+    bool cockpit_off=false; // WOJ_COCKPIT_SHADOWS=off: diagnostic, world shadows only
+    // The cockpit's reach (docs/SHADOWS.md#cockpit-shadows): the farthest
+    // captured point of the cockpit whose fixed geometry reach_layout names,
+    // in world units from the eye, plus one; 0 until measured. cockpit_layout: this
+    // frame's layout, or -1 for a cockpit that moves about the eye.
+    int reach_layout=-1,cockpit_layout=-1;double reach_scale=0,reach=0;
     // A volume-count round: up to 127 caster or 63 blocker triangles of one part.
     struct Round {const Part* part;const std::vector<unsigned>* indices;unsigned first,count;bool subtract;};
     std::vector<Round> rounds;std::vector<unsigned> round_start;
@@ -655,7 +663,7 @@ struct StencilShadows::Impl {
         return ix.candidates;
     }
     void finish(){
-        collecting=false;if(casters.empty())return;
+        finished=collecting;collecting=false;if(casters.empty())return;
         // The check at the end must see only this pass's errors. Drawing earlier
         // in the session can leave one pending (the loading screen's
         // glDrawBuffer on an EGL pbuffer), and it is not a shadow failure.
@@ -771,6 +779,319 @@ struct StencilShadows::Impl {
         }
         if(const auto error=glGetError();error!=GL_NO_ERROR)throw std::runtime_error("OpenGL shadow error "+std::to_string(error));
     }
+
+    // Cockpit shadows (docs/SHADOWS.md#cockpit-shadows). The cockpit is drawn
+    // in eye space many times larger than the craft it sits in. Dividing its
+    // eye-space position by the scale about the eye gives the same picture
+    // and the cockpit's place in the world, where the frame's casters are
+    // tested. Coordinates are kept relative to the eye, so they stay small.
+    // lit: the alpha mask of a screen or lamp texture, with the face's texture
+    // coordinates; its lit texels are left out of every shade.
+    struct CockpitFace {std::array<Vec3,3> rel,eye;Bounds bounds;bool painter;GLuint lit=0;std::array<std::array<double,2>,3> uv{};};
+    std::vector<CockpitFace> cockpit_faces;
+    // cockpit_failed: a cockpit pass failed; the world shadows carry on.
+    bool cockpit_active=false,cockpit_failed=false;double cockpit_scale=1;
+    static Vec3 linear(const Matrix& m,Vec3 v){return {m[0]*v.x+m[4]*v.y+m[8]*v.z,m[1]*v.x+m[5]*v.y+m[9]*v.z,m[2]*v.x+m[6]*v.y+m[10]*v.z};}
+    double ceiling_of(const Caster& c) const {return c.category==5?c.bounds.lo.y-2:std::max(c.origin.y,c.bounds.lo.y)+32;}
+    double alpha_of(const Caster& c) const {
+        double alpha=((config.shadow_opacity*255+50)/100)/255.;
+        if(config.shadow_distance<100){const auto d=c.origin;const double distance=std::sqrt((d.x-eye.x)*(d.x-eye.x)+(d.y-eye.y)*(d.y-eye.y)+(d.z-eye.z)*(d.z-eye.z));
+            const double t=std::clamp((distance/range-.85)/.15,0.,1.);alpha*=1-t*t*(3-2*t);}
+        return alpha;
+    }
+    bool cockpit_begin(double scale,int layout) {
+        cockpit_faces.clear();cockpit_active=false;
+        const int mode=config.shadows?config.shadows:5;
+        if(!available || !enabled || !finished || cockpit_failed || cockpit_off || mode<3 || !(scale>0))return false;
+        // A cockpit fixed about the eye lies within reach world units of it,
+        // measured from its own captured faces. A caster whose footprint stays
+        // farther away along x or z, or whose ceiling lies below that, cannot
+        // shade it, and cockpit_finish() would find nothing to draw. A frame
+        // with no caster but the player is skipped for every cockpit; the
+        // first frame of each layout with one, and those of a cockpit that
+        // moves about the eye, are captured.
+        const bool measured=layout>=0 && layout==reach_layout && scale==reach_scale && reach>0;
+        if(measured)stats.cockpit_reach=reach;
+        if(std::none_of(casters.begin(),casters.end(),[&](const auto& e) {
+            const auto& c=e.second;
+            return c.category!=2 && (!measured || (ceiling_of(c)>eye.y-reach &&
+                   c.bounds.lo.x<eye.x+reach && c.bounds.hi.x>eye.x-reach && c.bounds.lo.z<eye.z+reach && c.bounds.hi.z>eye.z-reach));
+        }))return false;
+        cockpit_scale=scale;cockpit_layout=layout;cockpit_active=true;return true;
+    }
+    void cockpit_capture(const WorldMesh& mesh,unsigned first,unsigned count,bool painter,GLuint lit) {
+        if(!cockpit_active)return;
+        Matrix modelview;glGetDoublev(GL_MODELVIEW_MATRIX,modelview.data());
+        for(unsigned i=first;i+3<=first+count && i+3<=mesh.vertices.size();i+=3) {
+            CockpitFace f{};f.painter=painter;f.lit=lit;
+            for(int k=0;k<3;++k) {
+                const auto& v=mesh.vertices[i+k];
+                f.uv[k]={v.u,v.v};
+                f.eye[k]=transform(modelview,{v.x,v.y,v.z});
+                f.rel[k]=linear(view_inverse,{f.eye[k].x/cockpit_scale,f.eye[k].y/cockpit_scale,f.eye[k].z/cockpit_scale});
+                f.bounds.add(f.rel[k]);
+            }
+            cockpit_faces.push_back(f);
+        }
+    }
+    void cockpit_finish() {
+        if(!cockpit_active)return;
+        cockpit_active=false;
+        if(cockpit_faces.empty())return;
+        using namespace projected_shadow;
+        Bounds cockpit;for(const auto& f:cockpit_faces)cockpit.add(f.bounds);
+        if(cockpit_layout>=0) {
+            // The distance from the eye, not the extent along each axis, so
+            // the reach holds however the craft turns; one unit covers rounding.
+            double far=0;
+            for(const auto& f:cockpit_faces)for(const auto& q:f.rel)far=std::max(far,std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z));
+            if(cockpit_layout!=reach_layout || cockpit_scale!=reach_scale){reach_layout=cockpit_layout;reach_scale=cockpit_scale;reach=far+1;}
+            else reach=std::max(reach,far+1);
+        }
+        auto apart_xz=[](const Bounds& a,const Bounds& b){return a.hi.x<b.lo.x||b.hi.x<a.lo.x||a.hi.z<b.lo.z||b.hi.z<a.lo.z;};
+        auto relative=[&](Vec3 p){return Vec3{p.x-eye.x,p.y-eye.y,p.z-eye.z};};
+        auto to_eye=[&](Vec3 p){const auto e=linear(view,p);return Vec3{e.x*cockpit_scale,e.y*cockpit_scale,e.z*cockpit_scale};};
+        // Each caster's pieces: the parts of cockpit faces inside its column,
+        // below its ceiling and not under a world surface that catches it first.
+        // uv: texture coordinates on a lit face, from the piece's position on it.
+        struct Piece {std::size_t face;Polygon eye;std::vector<std::array<double,2>> uv;};
+        auto texcoords=[&](const CockpitFace& f,const Polygon& piece) {
+            auto sub=[](Vec3 a,Vec3 b){return Vec3{a.x-b.x,a.y-b.y,a.z-b.z};};
+            auto cross=[](Vec3 a,Vec3 b){return Vec3{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
+            auto dot=[](Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+            const Vec3 ab=sub(f.eye[1],f.eye[0]),ac=sub(f.eye[2],f.eye[0]),n=cross(ab,ac);const double nn=dot(n,n);
+            std::vector<std::array<double,2>> uv;uv.reserve(piece.size());
+            for(const auto& p:piece) {
+                const Vec3 ap=sub(p,f.eye[0]);
+                const double b=nn>0?dot(cross(ap,ac),n)/nn:0,c=nn>0?dot(cross(ab,ap),n)/nn:0,a=1-b-c;
+                uv.push_back({a*f.uv[0][0]+b*f.uv[1][0]+c*f.uv[2][0],a*f.uv[0][1]+b*f.uv[1][1]+c*f.uv[2][1]});
+            }
+            return uv;
+        };
+        struct Shade {double alpha;std::vector<Piece> pieces;};
+        std::vector<Shade> shades;
+        std::vector<Column> columns;std::vector<Surface> blockers;
+        std::vector<Polygon> fragments,next;Polygon piece,clipped; // reused: no allocation per clip
+        for(const auto& [owner,c]:casters) {
+            if(c.category==2)continue; // the player's own craft holds the cockpit
+            const double ceiling=ceiling_of(c)-eye.y;
+            Bounds near;near.add(relative(c.bounds.lo));near.add(relative(c.bounds.hi));
+            if(apart_xz(near,cockpit) || cockpit.lo.y>=ceiling)continue;
+            const double alpha=alpha_of(c);if(alpha<=0)continue;
+            columns.clear();
+            for(auto index:c.parts) {
+                const auto& p=parts[index];
+                for(unsigned j=p.first;j+3<=p.first+p.count;j+=3) {
+                    Column column;
+                    if(!column.build({relative(world_vertex(p,j)),relative(world_vertex(p,j+1)),relative(world_vertex(p,j+2))}))continue;
+                    if(column.x1<cockpit.lo.x || column.x0>cockpit.hi.x || column.z1<cockpit.lo.z || column.z0>cockpit.hi.z)continue;
+                    columns.push_back(column);
+                }
+            }
+            if(columns.empty())continue;
+            // World surfaces between the cockpit and the ceiling: a bridge or
+            // another craft catches the shadow first, as it does in the world.
+            blockers.clear();
+            Bounds reach;
+            reach.lo={std::max(cockpit.lo.x,near.lo.x)+eye.x,cockpit.lo.y+eye.y,std::max(cockpit.lo.z,near.lo.z)+eye.z};
+            reach.hi={std::min(cockpit.hi.x,near.hi.x)+eye.x,ceiling+eye.y,std::min(cockpit.hi.z,near.hi.z)+eye.z};
+            for(const auto& p:parts) {
+                if(!p.receiver || p.owner==owner || !p.bounds.overlaps(reach))continue;
+                Bounds unused;const auto indices=select(p,reach,unused);
+                for(std::size_t k=0;k+2<indices.size();k+=3) {
+                    const unsigned i=indices[k];
+                    Surface s({relative(world_vertex(p,i)),relative(world_vertex(p,i+1)),relative(world_vertex(p,i+2))},ceiling);
+                    if(s.y1>cockpit.lo.y)blockers.push_back(s);
+                }
+            }
+            Shade shade{alpha,{}};
+            for(std::size_t fi=0;fi<cockpit_faces.size();++fi) {
+                const auto& f=cockpit_faces[fi];
+                if(apart_xz(f.bounds,near) || f.bounds.lo.y>=ceiling)continue;
+                Polygon face(f.rel.begin(),f.rel.end());
+                if(f.bounds.hi.y>ceiling)face=clip(face,{0,-1,0,ceiling});
+                if(!has_area3(face))continue;
+                fragments.clear();fragments.push_back(std::move(face));
+                for(const auto& b:blockers) {
+                    if(fragments.empty())break;
+                    if(b.y1<=f.bounds.lo.y+1 || b.x1<=f.bounds.lo.x || b.x0>=f.bounds.hi.x || b.z1<=f.bounds.lo.z || b.z0>=f.bounds.hi.z)continue;
+                    next.clear();for(const auto& g:fragments)subtract3(g,b.blocker,next);fragments.swap(next);
+                }
+                for(const auto& g:fragments) {
+                    Bounds gb;for(const auto& v:g)gb.add(v);
+                    for(const auto& column:columns) {
+                        if(column.x1<=gb.lo.x || column.x0>=gb.hi.x || column.z1<=gb.lo.z || column.z0>=gb.hi.z)continue;
+                        // Test the fragment against each side once. Wholly
+                        // outside one side, it has nothing in this column.
+                        // Inside all three, clipping would return it
+                        // unchanged. Every piece is kept, so the pictures
+                        // match clipping each one (docs/SHADOWS.md).
+                        bool outside=false,inside=true;
+                        for(const auto& side:column.sides) {
+                            bool any=false,all=true;
+                            for(const auto& v:g){const bool in=side.at(v)>=0;any|=in;all&=in;}
+                            if(!any){outside=true;break;}
+                            inside&=all;
+                        }
+                        if(outside)continue;
+                        if(inside){piece=g;}
+                        else {
+                            piece=g;
+                            for(const auto& side:column.sides){clip(piece,side,clipped);piece.swap(clipped);if(piece.size()<3)break;}
+                            if(piece.size()<3 || !has_area3(piece))continue;
+                        }
+                        for(auto& v:piece)v=to_eye(v);
+                        auto uv=f.lit?texcoords(f,piece):std::vector<std::array<double,2>>{};
+                        shade.pieces.push_back({fi,piece,std::move(uv)});
+                    }
+                }
+            }
+            if(!shade.pieces.empty())shades.push_back(std::move(shade));
+        }
+        if(shades.empty())return;
+        while(glGetError()!=GL_NO_ERROR){}
+        State state(*this);GLint stencil=0;glGetIntegerv(GL_STENCIL_BITS,&stencil);
+        if(stencil<2)throw std::runtime_error("scene stencil unavailable");
+        const GLuint coverage=stencil>=8?0x80:2;
+        glMatrixMode(GL_TEXTURE);glPushMatrix();glLoadIdentity();
+        glMatrixMode(GL_MODELVIEW);glLoadIdentity();glActiveTexture(GL_TEXTURE0);glClientActiveTexture(GL_TEXTURE0);glDisable(GL_TEXTURE_2D);glDisable(GL_FOG);glDisable(GL_ALPHA_TEST);
+        glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_REPLACE);glAlphaFunc(GL_LESS,.5f);
+        struct TextureMatrix{~TextureMatrix(){GLint mode;glGetIntegerv(GL_MATRIX_MODE,&mode);glMatrixMode(GL_TEXTURE);glPopMatrix();glMatrixMode(mode);}} texture_matrix;
+        glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_POLYGON_OFFSET_FILL);
+        glDepthMask(GL_FALSE);glEnable(GL_STENCIL_TEST);glEnableClientState(GL_VERTEX_ARRAY);
+        glDisableClientState(GL_COLOR_ARRAY);glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        if(buffer_context){BindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);BindBuffer(GL_ARRAY_BUFFER,0);}
+        if(shader_context)UseProgram(0);
+        // As in finish(): darken the colour only, never the bloom emission mask.
+        GLint buffers_count=1;if(fbo_context)glGetIntegerv(GL_MAX_DRAW_BUFFERS,&buffers_count);
+        std::vector<GLenum> draw_buffers(std::min(8,buffers_count));for(unsigned i=0;i<draw_buffers.size();++i){GLint b;glGetIntegerv(fbo_context?GL_DRAW_BUFFER0+i:GL_DRAW_BUFFER,&b);draw_buffers[i]=b;}
+        while(draw_buffers.size()>1 && draw_buffers.back()==GL_NONE)draw_buffers.pop_back();
+        struct RestoreBuffers{Impl& s;const std::vector<GLenum>& buffers;GLuint fbo;~RestoreBuffers(){
+            if(s.fbo_context)s.BindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
+            if(fbo)s.DrawBuffers(buffers.size(),buffers.data());else glDrawBuffer(buffers[0]);
+        }} restore{*this,draw_buffers,GLuint(state.draw)};
+        const GLenum colour=state.draw?GL_COLOR_ATTACHMENT0:GL_BACK_LEFT;if(state.draw)DrawBuffers(1,&colour);
+        std::vector<double> vertices;
+        auto add=[&](const Vec3* v,std::size_t n){for(std::size_t i=1;i+1<n;++i)for(auto p:{v[0],v[i],v[i+1]})vertices.insert(vertices.end(),{p.x,p.y,p.z});};
+        auto flush=[&]{if(vertices.empty())return;glVertexPointer(3,GL_DOUBLE,0,vertices.data());glDrawArrays(GL_TRIANGLES,0,GLsizei(vertices.size()/3));vertices.clear();++stats.draws;++stats.cockpit_draws;};
+        auto mark=[&](GLuint value){flush();glStencilFunc(GL_ALWAYS,value,coverage);};
+        // Pieces on lit faces mark only their unlit texels: each lit mask's
+        // pieces draw in one batch with the alpha test.
+        struct LitBatch {std::vector<double> xyz,uv;};
+        std::map<GLuint,LitBatch> lit;
+        auto add_lit=[&](const Piece& p) {
+            auto& b=lit[cockpit_faces[p.face].lit];
+            for(std::size_t i=1;i+1<p.eye.size();++i)for(std::size_t k:{std::size_t(0),i,i+1}) {
+                b.xyz.insert(b.xyz.end(),{p.eye[k].x,p.eye[k].y,p.eye[k].z});b.uv.insert(b.uv.end(),{p.uv[k][0],p.uv[k][1]});
+            }
+        };
+        auto flush_lit=[&] {
+            if(lit.empty())return;
+            glEnable(GL_TEXTURE_2D);glEnable(GL_ALPHA_TEST);glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+            for(const auto& [mask,b]:lit) {
+                glBindTexture(GL_TEXTURE_2D,mask);glVertexPointer(3,GL_DOUBLE,0,b.xyz.data());glTexCoordPointer(2,GL_DOUBLE,0,b.uv.data());
+                glDrawArrays(GL_TRIANGLES,0,GLsizei(b.xyz.size()/3));++stats.draws;++stats.cockpit_draws;
+            }
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY);glDisable(GL_ALPHA_TEST);glDisable(GL_TEXTURE_2D);lit.clear();
+        };
+        // Screen outlines in window pixels, for ordering the painted faces. A
+        // vertex at or behind the eye makes an outline that overlaps
+        // everything. Faces and pieces are convex: two outlines are apart
+        // only when an edge of either leaves a gap of a sixteenth of a pixel,
+        // wider than the rasterizer's sub-pixel snapping, so no pixel centre
+        // can fall in both. Touching outlines count as overlapping.
+        constexpr double gap=1./16;
+        struct Outline {
+            std::vector<std::array<double,2>> v;double x0=1e30,y0=1e30,x1=-1e30,y1=-1e30;bool all=false;
+            bool overlaps(const Outline& o) const {
+                if(all || o.all)return true;
+                if(x1+gap<=o.x0 || o.x1+gap<=x0 || y1+gap<=o.y0 || o.y1+gap<=y0)return false;
+                auto separated=[](const Outline& a,const Outline& b) {
+                    for(std::size_t i=0;i<a.v.size();++i) {
+                        const auto& p=a.v[i];const auto& q=a.v[(i+1)%a.v.size()];
+                        const double nx=q[1]-p[1],ny=p[0]-q[0];
+                        double lo=1e300,hi=-1e300,olo=1e300,ohi=-1e300;
+                        for(const auto& w:a.v){const double d=nx*w[0]+ny*w[1];lo=std::min(lo,d);hi=std::max(hi,d);}
+                        for(const auto& w:b.v){const double d=nx*w[0]+ny*w[1];olo=std::min(olo,d);ohi=std::max(ohi,d);}
+                        const double slack=gap*std::sqrt(nx*nx+ny*ny);
+                        if(hi+slack<=olo || ohi+slack<=lo)return true;
+                    }
+                    return false;
+                };
+                return !separated(*this,o) && !separated(o,*this);
+            }
+        };
+        Matrix projection;glGetDoublev(GL_PROJECTION_MATRIX,projection.data());
+        GLint port[4];glGetIntegerv(GL_VIEWPORT,port);
+        auto outline=[&](const Vec3* v,std::size_t n) {
+            Outline r;r.v.reserve(n);
+            for(std::size_t i=0;i<n;++i) {
+                const auto c=transform(projection,v[i]);
+                const double w=projection[3]*v[i].x+projection[7]*v[i].y+projection[11]*v[i].z+projection[15];
+                if(w<=1e-8){r.all=true;return r;}
+                const double x=(c.x/w+1)*port[2]/2,y=(c.y/w+1)*port[3]/2;r.v.push_back({x,y});
+                r.x0=std::min(r.x0,x);r.x1=std::max(r.x1,x);r.y0=std::min(r.y0,y);r.y1=std::max(r.y1,y);
+            }
+            return r;
+        };
+        for(const auto& shade:shades) {
+            glStencilMask(coverage);glClearStencil(0);glClear(GL_STENCIL_BUFFER_BIT);
+            glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);glDisable(GL_BLEND);
+            glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);
+            // The completed hull and backdrop were drawn without depth, in
+            // order, and the depth was cleared after them. Replay them in
+            // order at depth 1.0, so any depth-tested face covers them: each
+            // face clears the marks it covers, then marks its own pieces.
+            std::size_t first_painted=cockpit_faces.size();
+            for(const auto& piece:shade.pieces)if(cockpit_faces[piece.face].painter)first_painted=std::min(first_painted,piece.face);
+            if(first_painted<cockpit_faces.size()) {
+                // Faces are batched into runs: a face whose outline overlaps,
+                // on screen, a shadow piece already in the run starts a new
+                // run, so every run's result equals drawing its faces one by
+                // one. Faces that only share an edge stay in one run.
+                glDepthRange(1,1);
+                std::vector<double> marks;std::vector<Outline> marked;
+                auto run=[&]{glStencilFunc(GL_ALWAYS,0,coverage);flush();vertices.swap(marks);
+                    glStencilFunc(GL_ALWAYS,coverage,coverage);flush();flush_lit();marked.clear();};
+                std::size_t at=0;
+                for(std::size_t fi=first_painted;fi<cockpit_faces.size();++fi) {
+                    const auto& f=cockpit_faces[fi];if(!f.painter)continue;
+                    const Outline area=outline(f.eye.data(),3);
+                    if(std::any_of(marked.begin(),marked.end(),[&](const Outline& o){return o.overlaps(area);}))run();
+                    add(f.eye.data(),3);
+                    while(at<shade.pieces.size() && shade.pieces[at].face<fi)++at;
+                    if(at<shade.pieces.size() && shade.pieces[at].face==fi) {
+                        vertices.swap(marks);
+                        for(;at<shade.pieces.size() && shade.pieces[at].face==fi;++at) {
+                            const auto& piece=shade.pieces[at];
+                            if(f.lit)add_lit(piece);else add(piece.eye.data(),piece.eye.size());
+                            marked.push_back(outline(piece.eye.data(),piece.eye.size()));
+                        }
+                        vertices.swap(marks);
+                    }
+                }
+                run();glDepthRange(0,1);
+            }
+            // Depth-tested faces: each piece lies on its own face, so only the
+            // nearest face's pieces pass, as in the world's CPU projector.
+            glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);mark(coverage);
+            for(const auto& piece:shade.pieces) {
+                const auto& f=cockpit_faces[piece.face];if(f.painter)continue;
+                if(f.lit)add_lit(piece);else add(piece.eye.data(),piece.eye.size());
+            }
+            flush();flush_lit();glDisable(GL_POLYGON_OFFSET_FILL);
+            // Darken every marked pixel once, as the world's composite does.
+            glDisable(GL_DEPTH_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+            glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glStencilMask(coverage);glStencilFunc(GL_EQUAL,coverage,coverage);glStencilOp(GL_KEEP,GL_KEEP,GL_ZERO);
+            glColor4f(0,0,0,float(shade.alpha));
+            glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glMatrixMode(GL_MODELVIEW);
+            const Vec3 quad[]{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};add(quad,4);flush();
+            glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
+            ++stats.cockpit;
+        }
+        if(const auto error=glGetError();error!=GL_NO_ERROR)throw std::runtime_error("OpenGL cockpit shadow error "+std::to_string(error));
+    }
 };
 
 StencilShadows::StencilShadows(const display::Settings& c):impl_(std::make_unique<Impl>(c)){}
@@ -785,7 +1106,7 @@ bool StencilShadows::toggle(){
     return on();
 }
 bool StencilShadows::begin(Vec3 eye,int distance){
-    auto& s=*impl_;s.parts.clear();s.poses.clear();s.casters.clear();s.stats={};s.collecting=false;
+    auto& s=*impl_;s.parts.clear();s.poses.clear();s.casters.clear();s.stats={};s.collecting=s.finished=false;
     if(!on()||!s.config.shadow_distance||!s.config.shadow_opacity)return false;
     s.eye=eye;s.range=int(std::int64_t(distance)*s.config.shadow_distance/100);
     glGetDoublev(GL_MODELVIEW_MATRIX,s.view.data());glGetDoublev(GL_PROJECTION_MATRIX,s.projection.data());
@@ -794,6 +1115,9 @@ bool StencilShadows::begin(Vec3 eye,int distance){
 StencilShadows::Pose StencilShadows::pose() const{return impl_->pose();}
 void StencilShadows::capture(const WorldMesh& m,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,bool receiver,const Pose* pose){impl_->capture(m,first,count,owner,category,origin,receiver,pose);}
 void StencilShadows::finish(){try{impl_->finish();}catch(const std::exception& e){impl_->collecting=false;impl_->available=false;impl_->note=e.what();std::fprintf(stderr,"[shadows] %s; disabled for this session\n",e.what());}}
+bool StencilShadows::cockpit_begin(double scale,int layout){return impl_->cockpit_begin(scale,layout);}
+void StencilShadows::cockpit_capture(const WorldMesh& m,unsigned first,unsigned count,bool painter,unsigned lit){impl_->cockpit_capture(m,first,count,painter,lit);}
+void StencilShadows::cockpit_finish(){try{impl_->cockpit_finish();}catch(const std::exception& e){impl_->cockpit_active=false;impl_->cockpit_failed=true;std::fprintf(stderr,"[shadows] cockpit shadows: %s; cockpit shadows disabled for this session, world shadows unchanged\n",e.what());}}
 const StencilShadows::Stats& StencilShadows::stats()const{return impl_->stats;}
 StencilShadows::Stats StencilShadows::take_stats(){const auto taken=impl_->stats;impl_->stats={};return taken;}
 }

@@ -61,7 +61,7 @@ Match emission_for(int id,int width,int height,const unsigned char* rgba,Emissio
     return Match::matched;
 }
 const char* to_string(Kind k) {
-    static const char* names[]={"windows","lights","billboards","effects","barriers","halos"};
+    static const char* names[]={"windows","lights","billboards","effects","barriers","halos","cockpit"};
     return names[int(k)];
 }
 }

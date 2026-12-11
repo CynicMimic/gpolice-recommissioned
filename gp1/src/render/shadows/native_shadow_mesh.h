@@ -28,6 +28,9 @@ int gp_native_shadow_mesh_receive_shape(gp_native_shadow_mesh *mesh,
     const struct gp_native_shadow_surfaces *surfaces,const GPShadowSilhouette *shape,
     double ceiling,unsigned opacity);
 double gp_native_shadow_caster_floor(unsigned craft,const int32_t origin[3],const int16_t basis[9]);
+/* The Havoc's or Venom's mesh bounds about its origin, in its own axes and
+ * world units. The flight blur uses them to keep the player's craft sharp. */
+int gp_native_shadow_craft_bounds(unsigned craft,int16_t low[3],int16_t high[3]);
 size_t gp_native_shadow_mesh_count(const gp_native_shadow_mesh *mesh);
 const GPShadowReceiverTriangle *gp_native_shadow_mesh_triangles(const gp_native_shadow_mesh *mesh);
 const uint8_t *gp_native_shadow_mesh_face_alpha(const gp_native_shadow_mesh *mesh);

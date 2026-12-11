@@ -41,6 +41,7 @@ constexpr Key keys[]={
     {"Audio","SoundMode",Kind::choice,0,0,"mono|stereo|dolby","stereo"},
     {"Game","BlurMode",Kind::boolean,0,1,"","original"}, // schema-1 legacy alias
     {"Graphics","BlurMode",Kind::choice,0,0,"off|original|remastered","remastered"},
+    {"Graphics","BlurIntensity",Kind::integer,min_blur_intensity,max_blur_intensity,"","100"},
     {"Gameplay","CivilianShipCollisions",Kind::boolean,0,1,"","true"},
     {"Game","CommsText",Kind::boolean,0,1,"","true"},
     {"Display","ScreenOffsetX",Kind::integer,-10,10,"","0"},
@@ -83,6 +84,8 @@ constexpr Key keys[]={
     {"Shadows","DrawDistancePercent",Kind::integer,0,100,"","100"},
     {"Shadows","OpacityPercent",Kind::integer,0,100,"","70"},
     {"Shadows","SoftnessPixels",Kind::integer,0,512,"","0"},
+    // Hidden: not in the template. docs/SHADOWS.md#retired-soft-shadows.
+    {"Shadows","EnableAbandonedSoftShadows",Kind::boolean,0,1,"","false"},
     {"Bloom","Enabled",Kind::boolean,0,1,"","true"},
     {"Bloom","Strength",Kind::integer,min_bloom_strength,max_bloom_strength,"","35"},
 };
@@ -224,7 +227,7 @@ std::vector<IniEntry> ini_entries(std::string_view text) {
 }
 
 bool Settings::operator==(const Settings& o) const {
-    return remastered_sound==o.remastered_sound && music_volume==o.music_volume && sfx_volume==o.sfx_volume && speech_volume==o.speech_volume && sound_mode==o.sound_mode && crt==o.crt && hd_menu_fonts==o.hd_menu_fonts && hd_hud_fonts==o.hd_hud_fonts && blur_mode==o.blur_mode && comms_text==o.comms_text && civilian_ship_collisions==o.civilian_ship_collisions && screen_x==o.screen_x && screen_y==o.screen_y && resolution==o.resolution && width==o.width && height==o.height && fullscreen==o.fullscreen &&
+    return remastered_sound==o.remastered_sound && music_volume==o.music_volume && sfx_volume==o.sfx_volume && speech_volume==o.speech_volume && sound_mode==o.sound_mode && crt==o.crt && hd_menu_fonts==o.hd_menu_fonts && hd_hud_fonts==o.hd_hud_fonts && blur_mode==o.blur_mode && blur_intensity==o.blur_intensity && comms_text==o.comms_text && civilian_ship_collisions==o.civilian_ship_collisions && screen_x==o.screen_x && screen_y==o.screen_y && resolution==o.resolution && width==o.width && height==o.height && fullscreen==o.fullscreen &&
            aspect==o.aspect && monitor==o.monitor && hud_lines==o.hud_lines &&
            hd_instruments==o.hd_instruments && phosphor_intensity==o.phosphor_intensity &&
            gameplay_view==o.gameplay_view && cockpit==o.cockpit && fov_degrees==o.fov_degrees &&
@@ -233,6 +236,7 @@ bool Settings::operator==(const Settings& o) const {
            extend_civilian_range==o.extend_civilian_range && full_detail==o.full_detail &&
            traffic_density==o.traffic_density && gamma==o.gamma && haze==o.haze && haze_strength==o.haze_strength &&
            shadows==o.shadows && shadow_distance==o.shadow_distance && shadow_opacity==o.shadow_opacity && shadow_softness==o.shadow_softness &&
+           abandoned_soft_shadows==o.abandoned_soft_shadows &&
            bloom==o.bloom && bloom_strength==o.bloom_strength;
 }
 Settings source99_presentation() {
@@ -299,6 +303,9 @@ Parsed parse(std::string_view text) {
             else {legacy_blur=BlurMode::original;invalid();}
         } else if(id=="Graphics.BlurMode") {
             if(const auto v=named<BlurMode>(value,blur_names))s.blur_mode=*v;else invalid();
+        } else if(id=="Graphics.BlurIntensity") {
+            if(const auto v=parse_int(value,key->low,key->high))s.blur_intensity=*v;
+            else invalid();
         } else if(id=="Gameplay.CivilianShipCollisions") {
             if(const auto v=parse_bool(value))s.civilian_ship_collisions=*v;else invalid();
         } else if(id=="Game.CommsText") {
@@ -368,6 +375,9 @@ Parsed parse(std::string_view text) {
             else invalid();
         } else if(id=="Shadows.SoftnessPixels") {
             if(const auto v=parse_int(value,key->low,key->high))s.shadow_softness=*v;
+            else invalid();
+        } else if(id=="Shadows.EnableAbandonedSoftShadows") {
+            if(const auto v=parse_bool(value))s.abandoned_soft_shadows=*v;
             else invalid();
         } else if(id=="Bloom.Enabled") {
             if(const auto v=parse_bool(value))s.bloom=*v;
@@ -451,7 +461,7 @@ Parsed parse(std::string_view text) {
 
 bool Overrides::any() const {
     return resolution || width || height || fullscreen || aspect || monitor || hud_lines || hd_instruments || phosphor_intensity || gameplay_view || cockpit || fov_degrees ||
-           vsync || blur_mode || antialiasing || filtering || frame_rate || frame_queue || show_fps || crt ||
+           vsync || blur_mode || blur_intensity || antialiasing || filtering || frame_rate || frame_queue || show_fps || crt ||
            view_depth || unlocked_draw_distance || unlocked_distance_units || extend_civilian_range || full_detail || traffic_density || haze || haze_strength || gamma ||
            shadows || shadow_distance || shadow_opacity || shadow_softness || bloom || bloom_strength;
 }
@@ -470,6 +480,7 @@ void apply(Settings& s,const Overrides& o) {
     if(o.fov_degrees)s.fov_degrees=*o.fov_degrees;
     if(o.vsync)s.vsync=*o.vsync;
     if(o.blur_mode)s.blur_mode=*o.blur_mode;
+    if(o.blur_intensity)s.blur_intensity=*o.blur_intensity;
     if(o.antialiasing)s.antialiasing=*o.antialiasing;
     if(o.filtering)s.filtering=*o.filtering;
     if(o.frame_rate)s.frame_rate=*o.frame_rate;
@@ -664,6 +675,13 @@ std::optional<std::string> parse_bloom(std::string_view text,Overrides& o) {
     o.bloom=*v;
     return std::nullopt;
 }
+std::optional<std::string> parse_blur_intensity(std::string_view text,Overrides& o) {
+    const auto v=parse_int(trim(text),min_blur_intensity,max_blur_intensity);
+    if(!v)return "blur intensity must be a whole number from "+std::to_string(min_blur_intensity)+" to "+
+                 std::to_string(max_blur_intensity)+", not '"+std::string(text)+"'";
+    o.blur_intensity=*v;
+    return std::nullopt;
+}
 std::optional<std::string> parse_bloom_strength(std::string_view text,Overrides& o) {
     const auto v=parse_int(trim(text),min_bloom_strength,max_bloom_strength);
     if(!v)return "bloom strength must be a whole number from "+std::to_string(min_bloom_strength)+" to "+
@@ -715,6 +733,7 @@ std::vector<Change> changes_for(const Overrides& o) {
     if(o.hud_lines)out.push_back({"HUD","LineWidth",to_string(*o.hud_lines)});
     if(o.vsync)out.push_back({"Graphics","VSyncMode",vsync_to_string(*o.vsync)});
     if(o.blur_mode)out.push_back({"Graphics","BlurMode",to_string(*o.blur_mode)});
+    if(o.blur_intensity)out.push_back({"Graphics","BlurIntensity",std::to_string(*o.blur_intensity)});
     if(o.antialiasing)out.push_back({"Graphics","AntiAliasing",to_string(*o.antialiasing)});
     if(o.filtering)out.push_back({"Graphics","TextureFilteringMode",to_string(*o.filtering)});
     if(o.frame_rate)out.push_back({"Graphics","FrameRate",frame_rate_to_string(*o.frame_rate)});
@@ -795,6 +814,7 @@ int vrr_frame_rate(int refresh_hz) {
     if(refresh_hz<=0)return 0;
     return std::max(min_frame_rate,refresh_hz-(refresh_hz*refresh_hz+3599)/3600);
 }
+int effective_shadow_softness(const Settings& s) {return s.abandoned_soft_shadows?s.shadow_softness:0;}
 std::string describe(const Settings& s) {
     std::ostringstream out;
     out<<(s.resolution==ResolutionMode::desktop?std::string("Desktop"):std::to_string(s.width)+"x"+std::to_string(s.height))
@@ -805,9 +825,10 @@ std::string describe(const Settings& s) {
        <<", view depth "<<view_depth_to_string(s)<<", civilian range "<<(s.extend_civilian_range?"extended":"original")
        <<", V-Sync "<<vsync_to_string(s.vsync)<<", anti-aliasing "<<to_string(s.antialiasing)
        <<", gamma "<<gamma_to_string(s.gamma)<<", texture filtering "<<to_string(s.filtering)<<", frame rate "<<frame_rate_to_string(s.frame_rate)<<", frame queue "<<frame_queue_to_string(s.frame_queue)<<", full detail "<<(s.full_detail?"on":"off")<<", traffic "<<to_string(s.traffic_density)<<", haze "<<to_string(s.haze)<<(s.haze==Haze::atmospheric?" "+std::to_string(s.haze_strength)+"%":std::string())
-       <<", shadows "<<s.shadows<<" (distance "<<s.shadow_distance<<"%, opacity "<<s.shadow_opacity<<"%, softness "<<s.shadow_softness<<" px)"
+       <<", shadows "<<s.shadows<<" (distance "<<s.shadow_distance<<"%, opacity "<<s.shadow_opacity<<"%, "
+       <<(effective_shadow_softness(s)?"abandoned soft edges "+std::to_string(s.shadow_softness)+" px":std::string("hard edges"))<<")"
        <<", bloom "<<(s.bloom?std::to_string(s.bloom_strength):std::string("off"))
-       <<", blur "<<to_string(s.blur_mode)
+       <<", blur "<<to_string(s.blur_mode)<<(s.blur_mode==BlurMode::remastered?" "+std::to_string(s.blur_intensity)+"%":std::string())
        <<", CRT "<<(s.crt?"on":"off")
        <<", FPS counter "<<(s.show_fps?"on":"off");
     if(s.resolution==ResolutionMode::desktop)out<<" (last fixed size "<<s.width<<"x"<<s.height<<")";

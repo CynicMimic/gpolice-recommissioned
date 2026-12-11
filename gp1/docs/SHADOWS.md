@@ -1,5 +1,9 @@
 # Native vehicle shadows
 
+**10 December 2026 · Shadows inside the cockpit.** At Medium and above (`[Shadows] Setting` 3–5), a craft or vehicle above you now shades the inside of your cockpit too, at the size its shadow would have on your craft's real hull. The cockpit's screens and indicator lamps are never darkened, and they now glow in the interface bloom. The legacy renderer needs a stencil buffer, which the game requests at launch when Shadows is Medium or above; without one only the cockpit part is skipped, with a log line. [How it works, settings and checks](#cockpit-shadows) · [Screen glow](SELECTIVE-BLOOM.md#cockpit-screens-and-lamps--10-december-2026)
+
+**10 December 2026 · Soft shadows retired.** Shadows always have hard edges. The experimental GPU edge feather was unfinished and has been abandoned: hard shadows suit G-Police's look and its technical limits better. `[Shadows] SoftnessPixels` is ignored unless the hidden flag `EnableAbandonedSoftShadows=true` is also set. [How it works and how to turn it back on](#retired-soft-shadows) · [Review and reasoning (reference)](HISTORICAL-REFERENCES.md#ref-a93294690852)
+
 **10 December 2026 · Fewer OpenGL calls for shadows.** Pictures are unchanged. Within each group of vehicles, the stencil renderer now runs one phase at a time for the whole group, so programs and state are set once per phase rather than once per vehicle. Receiver capture, which serves both shadow backends, unprojects two vertices at a time and writes a record only for triangles it keeps. Both are byte-identical to the previous code on NVIDIA (x86-64, i686) and Mesa llvmpipe. An OpenGL 4 submission, with one instanced draw for up to 16 vehicles, drew the same pictures but was slower. The user rejected it, and it is not in the game. [Method, checks and measurements](SHADOW-GPU-20261210.md)
 
 **9 December 2026 · Faster lookups with High traffic.** The registry of models that can cast shadows, the per-frame caster table and the stencil-footprint cache are now found through hash indexes instead of linear scans, and the footprint cache holds 512 poses instead of 128. At the Medium tier, civilian traffic is rejected before its source is read and its transform refreshed, rather than after. Every lookup returns what the scan returned, so the same shadows are drawn. `GP_CASTER_INDEX=0` restores the scans and the late rejection for comparison. [Measurements, changes and picture check](TRAFFIC-PERFORMANCE-20261209.md)
@@ -95,13 +99,127 @@ current INI. Source rollback must reverse only this section's queue additions
 and matching tests, or restore the saved files only if no later edits exist.
 Delete the new `world_effects.inc` only when restoring its callers, then rebuild.
 
+<a id="retired-soft-shadows"></a>
+
+## Retired soft shadows (10 December 2026)
+
+**What changed.** Players always get hard shadow edges. The [GPU edge feather](#adjustable-gpu-edge-feather--2026-11-03) was never finished: it was experimental, INI-only and off by default. It has now been abandoned, and it stays in the code behind a hidden INI flag. The user made the decision on 10 December 2026 for both games, after a visual review of the same algorithm in Weapons of Justice.
+
+**Why.** Hard shadows suit G-Police's look and its technical limits better:
+
+* G-Police has no real light sources. Vehicle shadows are drop shadows, projected straight down to show where a craft is and what shape it has, and a crisp outline at full strength does that best.
+* The feather blurs the finished stencil mask by a fixed number of screen pixels (σ = radius ÷ 3) and darkens only inside the hard outline, so that no halo crosses onto another surface. The outline therefore stays hard, only fainter. Thin parts and distant shadows fade, the result depends on camera distance and resolution rather than the craft's height, and every shadow costs extra full-resolution passes.
+* A real soft edge would need a different design, and a drop-shadow convention gains nothing from it.
+
+The measurements and the full reasoning are in the [Weapons of Justice review (reference)](HISTORICAL-REFERENCES.md#ref-a93294690852). That game's feather was adapted from this one and behaves the same.
+
+**Turning it back on.** Add both lines to `[Shadows]` in the INI the game reads, normally `build/GPoliceNative.ini`:
+
+```ini
+[Shadows]
+EnableAbandonedSoftShadows = true
+SoftnessPixels = 6
+```
+
+`SoftnessPixels` accepts 0–512 physical pixels; 0 is hard. It works only with the native OpenGL 3.2 stencil backend, as before. `GP_SHADOW_FEATHER=0` still forces hard edges. Players built before this change do not know the flag: they reject the whole file with `unknown option [Shadows] EnableAbandonedSoftShadows`. The feature is unsupported and may be removed.
+
+**How the lock works.** Both keys are in [`config_schema.inc`](../src/config_schema.inc) with status 2, so the startup configuration report labels them `retired`. The schema is strict, which is why the flag must be a real key: an unknown option makes the file fail to load. Neither key is in [`config/GPoliceNative.ini`](../config/GPoliceNative.ini) or [`config/GPoliceLegacy.ini`](../config/GPoliceLegacy.ini). A live file that still has `SoftnessPixels` loads as before. Graphics Setup saves only the keys it changes and has no softness control, so it never adds, removes or rewrites either key. `gp_config_shadow_softness` in [`config.c`](../src/config.c) returns `SoftnessPixels` when the flag is `true` and 0 otherwise. [`main.c`](../src/main.c) uses it in two places:
+
+* when it fills `gp_render_options` for `gp_render_configure` at startup;
+* when Graphics Setup applies new settings through `gp_render_update`.
+
+The renderer, its feather shaders and the stencil test fixtures, which set `gp_render_options.shadow_softness` themselves, are unchanged. With radius 0 the renderer skips all feather storage and passes, exactly as `SoftnessPixels=0` always did.
+
+**Messages.** At startup a radius without the flag logs:
+
+`[native-render] [Shadows] SoftnessPixels=6 ignored: soft shadows were retired on 10 December 2026 and need [Shadows] EnableAbandonedSoftShadows=true (docs/SHADOWS.md#retired-soft-shadows)`
+
+With both set, the log says the unfinished feature is unlocked and unsupported. The `soft` mode of [`scripts/bench_shadows.py`](../scripts/bench_shadows.py) adds the flag to its private INI.
+
+**Verification.** See [the development log](DEVELOPMENT.md#soft-shadows-retired).
+
+<a id="cockpit-shadows"></a>
+
+## Cockpit shadows (10 December 2026)
+
+Requested by the user on 10 December 2026 for both games: at Medium and above, shadows also fall inside the cockpit when the player flies below another craft, at their correct size relative to the world; the cockpit's screens and lights stay lit and glow. The sequel's implementation came first, and this one follows it operation for operation ([WOJ cockpit shadows (reference)](HISTORICAL-REFERENCES.md#ref-5d5dd419d36e)).
+
+### What the player sees
+
+At **Medium**, **High** and **Extreme** (`[Shadows] Setting` 3, 4 and 5), the shadow of any caster above the player also falls on the inside of the cockpit: the dashboard, side panels, sills and canopy struts. It has the opacity and distance fade of the same caster's shadow on the ground, and it follows the same straight-down convention as every G-Police shadow, because the game has no light sources. As a craft passes over, its shadow crosses the cockpit at the size it would have on the hull of the Havoc or Venom being flown.
+
+* The player's own craft never shades its cockpit.
+* A roof, bridge or other craft between the cockpit and the caster catches the shadow first, as it does in the world.
+* Screens and indicator lamps keep their lit texels (text, graphs, symbols and lamps) at full colour, and they glow in the interface bloom ([selective bloom](SELECTIVE-BLOOM.md#cockpit-screens-and-lamps--10-december-2026)). The dark glass around them and the panels take the shadow.
+* Off, Original and Low (Setting 0–2) draw no cockpit shadows. The free camera hides the cockpit, so there is nothing to shade.
+
+### Settings and renderers
+
+There is no new key. `[Shadows] Setting` 3–5 turns cockpit shadows on with the other Medium-and-above casters. `OpacityPercent` and `DrawDistancePercent` apply exactly as they do to world shadows. The session shadow toggle hides them with the rest.
+
+| Renderer | Requirement | Without it |
+| --- | --- | --- |
+| OpenGL 3.2 (`[Native] Renderer = opengl`) | None: the scene's depth-stencil target always has 8 stencil bits. The pass uses bit `0x80`, after the world shadows have finished with the stencil. | — |
+| Legacy fixed function | A stencil buffer in the window. At launch the game asks SDL for 8 stencil bits when `[Shadows] Setting` is 3 or more (the legacy atmospheric effects already request them). The pass uses the highest bit available. | The cockpit pass is skipped and logged once: `[shadows] cockpit shadows unavailable: the legacy window has no stencil buffer …; world shadows unchanged`. The log says whether the driver supplied none or Shadows was below Medium at launch. Restart after raising Shadows to Medium to add the buffer. |
+
+World shadows on the legacy renderer (the CPU projector) do not use the stencil, so a missing stencil buffer costs only the cockpit part. That is why the menu does not grey out Medium, High or Extreme there: those tiers still select their world casters, and the run-time fallback is the picture a system without a stencil buffer would get. This follows the [optimisation and graphics-feature rule](DEVELOPMENT.md#optimisation-rule): the pass never runs where it cannot execute, and the reason is logged.
+
+| Diagnostic | Meaning |
+| --- | --- |
+| `GP_COCKPIT_SHADOWS=0` or `off` | Turns the cockpit pass off for a launch, for comparison. World shadows are unchanged. Read once when shadows are configured. |
+| `GP_SHADOW_TRACE=1` | Adds `[cockpit-shadows] frame=… casters=… near=… faces=… shades=… pieces=… runs=… draws=… box=…` for the first four cockpit frames and every 120th. `casters` counts this frame's casters other than the player, `near` those within the cockpit's reach, and `box` is the drawn cockpit's extent in the camera's axes (x right, y up, z ahead) before the world scale. |
+| `GP_BLOOM_TRACE=1` | Adds a `[cockpit-lit]` line for each registered screen or lamp image. |
+
+### The cockpit's size in the world
+
+The engine draws the interior as a world-placed model about 5.8 times larger than the craft it sits in (its centre resource uses scale 539 where 256 is life size, and the other pieces are scaled to match). Unprojected as drawn, the cockpit would reach about 7,900 world units ahead of the eye, so a shadow on it would look several times too small. Like the sequel, the pass divides the cockpit's eye-relative positions by its **world scale**. The picture does not change, because scaling about the eye preserves every screen position, but the shadow lands where it would on a life-size cockpit.
+
+The scale follows the sequel's rule: the drawn cockpit's half-width over the exterior cabin's.
+
+* The original interior spans x −2,186.9 to 2,182.7 in the camera's axes (half-width 2,184.8), measured with `GP_SHADOW_TRACE=1` and `GP_COCKPIT_EXTENSION=0` in Mission 1. The widescreen braces of the [cockpit extension](COCKPIT-COMPLETION.md) reach ±2,334.8 and are left out, so the scale does not depend on that option.
+* The exterior cabins in [models.h (reference)](HISTORICAL-REFERENCES.md#ref-71178b8241f2) span ±373.80 (Havoc) and ±374.06 (Venom), the fuselage vertices either side of the centre line. The sequel's Havoc cabin is 374 in the same units.
+* The scales are 2,184.8 / 373.80 = 5.845 (Havoc) and 2,184.8 / 374.06 = 5.841 (Venom). `native_shadow_live.c` selects them when it identifies the player's craft for its own shadow.
+
+### Frame flow and source files
+
+1. **Seam.** [integrate_native_shadows.py](../scripts/integrate_native_shadows.py) brackets the original cockpit call (`450400` at `458A85`, 36 lifted copies in `generated/recomp_0050.c`) with `gp_native_shadow_live_cockpit_begin()` and `gp_native_shadow_live_cockpit_finish()`, around the camera tools' free-camera guard. The world is complete by then (`458A44`), so the world shadows have finished. Both hooks use the `arguments` convention in the [register handoff inventory](../evidence/lifted-native-handoffs.json): they take no guest registers and call no original code.
+2. **Capture.** `begin()` starts a capture when shadows are enhanced, Setting is 3 or more, the world is complete, the camera is known and the renderer has a stencil bit. It also needs a caster within reach: `gp_vehicle_shadows_cockpit_near` in [vehicle_shadows.c](../src/render/shadows/vehicle_shadows.c) looks for a caster other than the player whose ceiling is above 2,048 world units below the eye and whose footprint reaches within 2,048 units of it along x and z. Every cockpit point lies within 1,920 world units of the eye: the drawn cockpit spans x ±2,334.8, y −7,569.1 to 3,426.7 and z 1,021.0 to 7,933.4 in the camera's axes, at most 11,212 units from the eye, divided by the Venom's scale, the smaller. So a frame with no such caster would draw no cockpit shadow, and it skips the capture and the rest of the pass. The sequel makes the same test, with a reach measured from each of its five cockpits instead of a fixed one, because three of them reach farther than 2,048 units ([its guide (reference)](HISTORICAL-REFERENCES.md#ref-5d5dd419d36e)). If a captured cockpit ever reaches farther, the log reads `[native-shadow] cockpit reaches … world units from the eye, beyond 2048; capturing it every frame for this session`, and the test is off until restart. Until `finish()`, [engine_live_material.c](../src/render/engine_live_material.c) passes every opaque (blend off) projected draw of the cockpit layer (depth layer 2, no HUD primitive) to an observer, and [cockpit_extension.c](../src/cockpit_extension.c) passes its fills. [cockpit_shadows.c](../src/render/shadows/cockpit_shadows.c) keeps the screen triangles in drawing order, with each one's texture, cutout flag and whether its image has a lit mask.
+3. **Casters.** `finish()` reads the camera. [vehicle_shadows.c](../src/render/shadows/vehicle_shadows.c) lists this frame's casters other than the player and its attached parts, each with its source mesh, pose, ceiling and distance-faded opacity: the same values the world pass uses.
+4. **Geometry.** `cockpit_shadows.c` unprojects each cockpit triangle, divides by the world scale and keeps it relative to the eye. For each caster whose footprint reaches the cockpit, it builds a vertical column under each caster triangle and clips each face at the caster's ceiling. World triangles between the cockpit and the ceiling are subtracted. They come from [native_shadow_surfaces.c](../src/render/shadows/native_shadow_surfaces.c), without the caster or the player. The part of each face inside each column is projected back, at the cockpit's drawn scale. Wholly outside a column side, a fragment is skipped; wholly inside all three sides, it is kept unclipped, which is exactly what clipping would return.
+5. **Drawing.** [cockpit_shadow_render.inc](../src/render/shadows/cockpit_shadow_render.inc) draws each caster's shade in turn. The cockpit was drawn in painter order without depth, so the faces are replayed in that order from the first shaded one. Each face clears the stencil bit where it was drawn, then marks its own shaded pieces. A face that cannot overlap any piece marked so far on screen joins the current run. One that overlaps starts a new run, so each run's clears precede its marks exactly as drawing the faces one by one would. Two outlines are apart only when an edge leaves a sixteenth-of-a-pixel gap. A rectangle then darkens every marked pixel once by the caster's opacity and clears the bit. Only the colour target is darkened, never the bloom emission target, as in the world composite.
+6. **Lit and cutout texels.** A piece on a screen or lamp image skips its lit texels. The 3.2 renderer discards them in the mark program with an `R8` mask. The legacy renderer alpha-tests a padded `ALPHA8` mask with `LESS 0.5`. A colour-keyed (cutout) face skips its transparent texels in both its clear and its marks.
+7. **State.** Afterwards the stencil test is off, the colour and stencil masks are restored and the scene program is bound again. The next draw reapplies its whole material. The 3.2 path uses the scene program's invariant position expression, and the legacy path uses `legacy_draw`'s `Vertex4f` arithmetic, so a replayed face covers exactly the pixels it painted.
+
+A failure (memory, or a renderer error) logs `[native-shadow] cockpit shadows: …; cockpit shadows disabled for this session, world shadows unchanged` and stops only the cockpit pass for the rest of the session.
+
+### Checks
+
+* **Pixel fixture** `cockpit-shadows-test` ([tests/cockpit_shadows.c](../tests/cockpit_shadows.c)), run with a display. The cases:
+  * the part of a dashboard under a caster's column darkens to the expected value and the rest is unchanged;
+  * a world scale of 1.25 moves the shadow's edge to the scaled position;
+  * a later panel outside the column keeps its colour over the shaded area;
+  * a screen's lit half stays lit;
+  * a roof between the caster and the cockpit catches the shadow;
+  * a later interface draw inherits no stencil, mask or blend state.
+
+  It runs on the 3.2 renderer and the legacy renderer at 0, 2 and 4 samples, and on the legacy renderer without a stencil buffer (`GP_TEST_LEGACY=nostencil`), where the cockpit must be untouched. All runs passed on x86-64 and i686, 10 December 2026. With MSAA the legacy window's edge pixels follow NVIDIA's gamma-correct resolve, so the fixture requires only that they darken.
+* **Game.** Mission 1 flights and the timing results are in the [development record](DEVELOPMENT.md#cockpit-shadows).
+
+### Limitations
+
+* No caster passes over the cockpit on the standard Mission 1 routes. The in-game picture was checked with a private probe build that placed a caster above the eye; the probe is not in the game.
+* The same original call also draws the strafe scope. Its faces are captured like the cockpit's; this has not been looked at in play (untested lead).
+* Only bright, coloured texels count as lit, as in the sequel. Dark screen glass takes the shadow.
+
 ## Behaviour, controls and scope
 
 The player, allies, enemies and catalogued civilian vehicles cast hard-edged,
 dark shadows straight down. The outline follows the actual transformed
 source triangles. The interior retains configured opacity, currently 179/255
 (about 70%). Parser, template and checked live INI use `SoftnessPixels=0`.
-Experimental positive widths soften a configurable band inward at the outline.
+Experimental positive widths soften a configurable band inward at the outline
+*(retired 10 December 2026: only with the [hidden flag](#retired-soft-shadows);
+the templates no longer list `SoftnessPixels`)*.
 Stencil and
 feather coverage use full drawable resolution, with no reduced-detail mesh,
 pose quantization or reduced update rate. Edges retain the game's antialiasing.
@@ -126,19 +244,21 @@ receive a finite shadow patch. Sloping sides can.
 | `[Shadows] Enabled` | Legacy compatibility only when Setting is absent: true maps to 5, false to 1. |
 | `[Shadows] OpacityPercent` | Whole number 0–100; default/current 70. Applies to vanilla, hard and soft shadows before distance fading. Zero is invisible; 100 is fully opaque enhanced coverage or the original vanilla material strength. |
 | `[Shadows] Opacity` | Legacy 0–255 input, used only when OpacityPercent is absent; converted to the nearest whole percentage. |
-| `[Shadows] SoftnessPixels` | Default 0 gives hard edges. Experimental/debug softening accepts any whole number 1–512 in physical pixels. Restart after editing. GPU backend only. |
+| `[Shadows] SoftnessPixels` | *Retired 10 December 2026; no longer in the templates.* Default 0 gives hard edges. The abandoned softening accepts any whole number 1–512 in physical pixels, and applies only when `EnableAbandonedSoftShadows=true`. Restart after editing. GPU backend only. |
+| `[Shadows] EnableAbandonedSoftShadows` | *Hidden, since 10 December 2026.* `true` lets `SoftnessPixels` reach the renderer; default `false`. Unsupported. [Retired soft shadows](#retired-soft-shadows) |
 | `GP_SHADOW_BACKEND=stencil` | Explicitly select the normal GPU path for a diagnostic launch. Unset has the same effect with the native GL context. |
 | `GP_SHADOW_BACKEND=cpu` | Use the retained CPU silhouette/receiver implementation for comparison or recovery. |
 | `GP_SHADOW_FEATHER=0` | Forces hard GPU shadows, skipping mask allocation, resolve and filtering. Unset or `1` respects `SoftnessPixels`, including 0. Other values fail initialization. Stencil backend only. |
 | `GP_SHADOW_BATCH=0` | *(8 December 2026.)* Draws each GPU stencil caster in its own group, in order, as stage 2 did. Pictures are identical. Unset or `1` groups casters whose screen rectangles do not touch. Other values fail initialization. Stencil backend only. [Batching](SHADOW-BATCHING-20261208.md#settings-and-diagnostics) |
-| `GP_SHADOW_TRACE=1` | Receiver/caster, original-suppression, sampled offscreen animation poses and failure diagnostics. Since 8 December 2026 the `[vehicle-shadows]` line ends with `batches=N`, the renderer calls that frame. |
+| `GP_SHADOW_TRACE=1` | Receiver/caster, original-suppression, sampled offscreen animation poses and failure diagnostics. Since 8 December 2026 the `[vehicle-shadows]` line ends with `batches=N`, the renderer calls that frame. Since 10 December 2026 it also prints `[cockpit-shadows]` lines ([cockpit shadows](#cockpit-shadows)). |
+| `GP_COCKPIT_SHADOWS=0` | *(10 December 2026.)* Turns off only the [cockpit shadows](#cockpit-shadows) for a launch. World shadows are unchanged. |
 | `GP_RENDER_PERF=1` | Renderer wall-time and submission counters; includes driver waits, not an isolated GPU timer. |
 
 Backend selection is fixed when the shadow manager is configured. Unknown backend
 names fail configuration. The session toggle lasts until restart, when the game restores the startup choice. Setting 1 toggles the original projection, whereas settings 2–5 toggle their selected enhanced coverage. Setting 0 can temporarily enable setting 5. A held key does
 not repeat, and focus/menu transitions require release before another toggle.
 Both the enhanced player shadow and its matched original flat projection stay
-hidden while the session toggle is off. Feather width is controlled through the INI; no menu,
+hidden while the session toggle is off. Feather width is controlled through the INI *(retired 10 December 2026; [hidden flag](#retired-soft-shadows))*; no menu,
 or independent mask-resolution control is exposed. Shadow distance is controlled separately below. The diagnostic feather choice is
 read at first GPU shadow initialization and lasts for that GL context.
 See [controls](CAMERA-TOOLS.md) and
@@ -154,7 +274,6 @@ and current live settings preserve the previous all-vehicle/debris appearance:
 Setting = 5
 DrawDistancePercent = 100
 OpacityPercent = 70
-SoftnessPixels = 0
 ```
 
 | Setting | Casters |
@@ -163,6 +282,7 @@ SoftnessPixels = 0
 | 1 | Original flat player-ship projection only. |
 | 2 | Enhanced player-ship stencil shadow only; no debris. |
 | 3 | Player, allied and enemy mission vehicles; no ambient civilian traffic or debris. |
+| 3–5 | *(10 December 2026.)* These casters also shade the inside of the player's cockpit; see [cockpit shadows](#cockpit-shadows). |
 | 4 | All catalogued vehicles, including civilian traffic; no debris. |
 | 5 | All catalogued vehicles and their individual debris pieces. |
 
@@ -514,6 +634,8 @@ precision still limits the separation of extremely close surfaces; this is not
 a slope-dependent bias applied to the final coloured shadow.
 
 ## Adjustable GPU edge feather — 2026-11-03
+
+*10 December 2026: this feather is retired. It still works as described below, but only when the hidden `EnableAbandonedSoftShadows` flag is set. Otherwise `main.c` passes a radius of 0. See [retired soft shadows](#retired-soft-shadows).*
 
 `config_schema.inc` validates `SoftnessPixels` as a whole number from 0 to 512.
 Missing keys in older files use 0 (hard); invalid values fail configuration instead of

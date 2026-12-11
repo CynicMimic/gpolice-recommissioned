@@ -67,8 +67,13 @@ static float bloom_source_gain(const gp_render_material *m,const image *im){
     if(bloom.ui)return !m->depth_test?(im?im->ui_emission_gain:m->ui_emission_gain):0;
     return m->depth_test&&!m->hud_width?(im?(im->hud_w?0:im->emission_gain):m->emission_gain):0;
 }
+/* World emitters use their emission mask. In the interface pass a cockpit
+ * screen or lamp image glows only in its lit texels (docs/SELECTIVE-BLOOM.md);
+ * other interface emitters have no lit mask and stay unmasked. */
 static GLuint bloom_mask(const image *im,float gain){
-    return gain&&!bloom.ui&&im&&im->emission_mask?im->emission_mask:r.white;
+    if(!gain||!im)return r.white;
+    if(bloom.ui)return im->lit_mask?im->lit_mask:r.white;
+    return im->emission_mask?im->emission_mask:r.white;
 }
 static void bloom_draw_state(const gp_render_material *m,uint32_t texture,const stream_command *previous){
     if(!previous || (bloom.active && m->surface_decal!=previous->material.surface_decal)){

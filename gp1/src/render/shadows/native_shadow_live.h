@@ -25,5 +25,9 @@ void gp_native_shadow_live_draw_end(void);
 void gp_native_shadow_live_frame_begin(int game_phase);
 /* Original 458A44 joins the world/grid branch before cockpit and HUD. */
 void gp_native_shadow_live_world_complete(void);
+/* Shadows inside the cockpit at Medium and above (docs/SHADOWS.md#cockpit-shadows):
+ * the integration brackets the original cockpit draw (450400 at 458A85). */
+void gp_native_shadow_live_cockpit_begin(void);
+void gp_native_shadow_live_cockpit_finish(void);
 void gp_native_shadow_live_frame_end(void);
 #endif

@@ -55,7 +55,7 @@ GL32_FUNCTIONS(DECLARE)
 #undef DECLARE
 
 typedef struct { uint64_t generation; GLuint framebuffer,colour,depth; int width,height,samples,colour_texture,depth_texture; } target;
-typedef struct { GLuint emission_mask; float emission_gain,ui_emission_gain; GLuint object; uint16_t generation; float legacy_us,legacy_vs; int width,height,mipmaps,diffuse_smoke,fixed_sampling; unsigned hud_w,hud_h,hud_pad; int hud_atlas,hud_seen; gp_hud_glyph *hud_glyphs; unsigned hud_glyph_count; } image;
+typedef struct { GLuint emission_mask,lit_mask; float emission_gain,ui_emission_gain; GLuint object; uint16_t generation; float legacy_us,legacy_vs; int width,height,mipmaps,diffuse_smoke,fixed_sampling; unsigned hud_w,hud_h,hud_pad; int hud_atlas,hud_seen; gp_hud_glyph *hud_glyphs; unsigned hud_glyph_count; } image;
 /* 2047 OEM TEX registrations plus 100 frontend images, four master images,
  * one movie image and a reserved zero handle fit below this native bound. */
 enum { GP_RENDER_TEXTURE_CAPACITY = 2304 };
@@ -118,6 +118,7 @@ static int world_effects_uses_texture(uint32_t);
 static void bloom_close(void);
 static void shutter_close(void);
 static void shutter_begin(void);
+static void shutter_legacy_frame(void);
 static void shutter_texture(GLuint texture,GLint format,int w,int h);
 static void bloom_draw_state(const gp_render_material *,uint32_t,const stream_command *);
 static GLint haze_mode_uniform;
@@ -392,7 +393,7 @@ int gp_render_prepare_window(void){
         {SDL_GL_CONTEXT_MAJOR_VERSION,requested_version?requested_version/10:legacy_mode?1:3},
         {SDL_GL_CONTEXT_MINOR_VERSION,requested_version?requested_version%10:legacy_mode?4:2},
         {SDL_GL_CONTEXT_PROFILE_MASK,requested_version && requested_version<32?0:legacy_mode?(requested_version>=32?SDL_GL_CONTEXT_PROFILE_COMPATIBILITY:0):SDL_GL_CONTEXT_PROFILE_CORE},
-        {SDL_GL_DEPTH_SIZE,legacy_mode?24:0},{SDL_GL_STENCIL_SIZE,legacy_mode&&legacy_effects?8:0},
+        {SDL_GL_DEPTH_SIZE,legacy_mode?24:0},{SDL_GL_STENCIL_SIZE,legacy_mode&&(legacy_effects||legacy_stencil_requested)?8:0},
         {SDL_GL_RED_SIZE,8},{SDL_GL_GREEN_SIZE,8},{SDL_GL_BLUE_SIZE,8},
         {SDL_GL_DOUBLEBUFFER,1},{SDL_GL_MULTISAMPLEBUFFERS,legacy_mode&&r.options.msaa?1:0},{SDL_GL_MULTISAMPLESAMPLES,legacy_mode?(int)r.options.msaa:0}};
     for(size_t i=0;i<sizeof attributes/sizeof *attributes;i++)if(SDL_GL_SetAttribute(attributes[i].attribute,attributes[i].value))return fail("SDL GL attribute %d: %s",attributes[i].attribute,SDL_GetError());
@@ -499,6 +500,7 @@ error:
     gp_render_close();return 0;
 }
 static void stencil_close(void);
+static void cockpit_close(void);
 static void smoke_close(void);
 void gp_render_close(void){
     startup_pending=startup_movie=0;
@@ -511,13 +513,14 @@ void gp_render_close(void){
     crt_close();
     gp_smaa_close();r.smaa_opened=0;
     stencil_close();
+    cockpit_close();
     smoke_close();
     shutter_close();
     bloom_close();
     }
     haze_close();
     if(gl_DeleteFramebuffers){drop_target(&r.resolved);drop_target(&r.multisample);}
-    if(gl_DeleteTextures){for(unsigned i=1;i<GP_RENDER_TEXTURE_CAPACITY;i++)if(r.textures[i].object){gl_DeleteTextures(1,&r.textures[i].object);if(r.textures[i].emission_mask)gl_DeleteTextures(1,&r.textures[i].emission_mask);r.textures[i].emission_mask=0;r.textures[i].emission_gain=0;free(r.textures[i].hud_glyphs);r.textures[i].hud_glyphs=NULL;r.textures[i].hud_glyph_count=0;r.textures[i].object=0;}if(r.white)gl_DeleteTextures(1,&r.white);}
+    if(gl_DeleteTextures){for(unsigned i=1;i<GP_RENDER_TEXTURE_CAPACITY;i++)if(r.textures[i].object){gl_DeleteTextures(1,&r.textures[i].object);if(r.textures[i].emission_mask)gl_DeleteTextures(1,&r.textures[i].emission_mask);r.textures[i].emission_mask=0;if(r.textures[i].lit_mask)gl_DeleteTextures(1,&r.textures[i].lit_mask);r.textures[i].lit_mask=0;r.textures[i].emission_gain=0;free(r.textures[i].hud_glyphs);r.textures[i].hud_glyphs=NULL;r.textures[i].hud_glyph_count=0;r.textures[i].object=0;}if(r.white)gl_DeleteTextures(1,&r.white);}
     if(r.program && gl_DeleteProgram)gl_DeleteProgram(r.program);
     if(legacy_hud_program && gl_DeleteProgram)gl_DeleteProgram(legacy_hud_program);
     legacy_hud_program=legacy_bound_program=0;legacy_hud_cached=0;
@@ -578,7 +581,7 @@ int gp_render_begin(gp_render_phase phase,int logical_width,int logical_height,c
     return ok;
 }
 static int render_begin(gp_render_phase phase,int logical_width,int logical_height,const float clear_rgb[3]){
-    if(legacy_mode){haze_reset();return legacy_begin(phase,logical_width,logical_height,clear_rgb);}
+    if(legacy_mode){haze_reset();shutter_legacy_frame();return legacy_begin(phase,logical_width,logical_height,clear_rgb);}
     haze_reset();
     uint64_t perf_start=perf.enabled?SDL_GetPerformanceCounter():0;
     if(!owner())return 0;
@@ -1114,7 +1117,7 @@ uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *pixels,size_
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     if(r.has_anisotropy)gl_TexParameterf(GL_TEXTURE_2D,0x84fe,sampling==GP_SAMPLE_WORLD?(float)r.options.anisotropy:1.0f);
     if(!check_gl("texture upload")){gl_DeleteTextures(1,&object);return 0;}
-    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->emission_gain=image->ui_emission_gain=0;image->width=width;image->height=height;
+    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->lit_mask=0;image->emission_gain=image->ui_emission_gain=0;image->width=width;image->height=height;
     if(legacy_mode){
         int pw=1,ph=1;while(pw<width)pw*=2;while(ph<height)ph*=2;
         image->legacy_us=(float)width/pw;image->legacy_vs=(float)height/ph;
@@ -1133,6 +1136,7 @@ int gp_render_texture_update_rgba(uint32_t handle,int width,int height,const uin
     if(!frontend_invalidate())return 0;
     free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
     if(image->emission_mask)gl_DeleteTextures(1,&image->emission_mask);image->emission_mask=0;image->emission_gain=image->ui_emission_gain=0;
+    if(image->lit_mask)gl_DeleteTextures(1,&image->lit_mask);image->lit_mask=0;
     gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
     gl_TexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
     if(image->mipmaps&&!legacy_mode)gl_GenerateMipmap(GL_TEXTURE_2D);
@@ -1171,6 +1175,7 @@ int gp_render_texture_release(uint32_t handle){
     GLuint object=texture_object(handle);if(!object)return fail("Unknown or stale native texture release");
     if(!frontend_invalidate())return 0;
     image *im=&r.textures[handle&65535];if(im->emission_mask)gl_DeleteTextures(1,&im->emission_mask);im->emission_mask=0;im->emission_gain=im->ui_emission_gain=0;
+    if(im->lit_mask)gl_DeleteTextures(1,&im->lit_mask);im->lit_mask=0;
     ground_forget_texture(handle&65535);
     gl_DeleteTextures(1,&object);free(r.textures[handle&65535].hud_glyphs);r.textures[handle&65535].hud_glyphs=NULL;r.textures[handle&65535].hud_glyph_count=0;r.textures[handle&65535].object=0;return check_gl("texture release");
 }
@@ -1277,6 +1282,7 @@ int gp_render_debug_color_region(int x0,int y0,int x1,int y1,
 }
 
 #include "shadows/native_shadow_stencil.inc"
+#include "shadows/cockpit_shadow_render.inc"
 #include "crt_renderer.inc"
 
 void *gp_render_window(void){return r.window;}

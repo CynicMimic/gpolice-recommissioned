@@ -127,6 +127,16 @@ const GPShadowReceiverStats *gp_native_shadow_mesh_stats(const gp_native_shadow_
     return mesh?&mesh->stats:NULL;
 }
 
+int gp_native_shadow_craft_bounds(unsigned craft,int16_t low[3],int16_t high[3]){
+    const GPShadowSource *source=craft==GP_NATIVE_SHADOW_HAVOC?&havoc_source:craft==GP_NATIVE_SHADOW_VENOM?&venom_source:NULL;
+    if(!source||!source->nv)return 0;
+    for(int k=0;k<3;k++){
+        double lo=INFINITY,hi=-INFINITY;
+        for(unsigned i=0;i<source->nv;i++){lo=fmin(lo,source->v[i][k]);hi=fmax(hi,source->v[i][k]);}
+        low[k]=(int16_t)floor(lo);high[k]=(int16_t)ceil(hi);
+    }
+    return 1;
+}
 double gp_native_shadow_caster_floor(unsigned craft,const int32_t origin[3],const int16_t basis[9]){
     const GPShadowSource *source=craft==GP_NATIVE_SHADOW_HAVOC?&havoc_source:craft==GP_NATIVE_SHADOW_VENOM?&venom_source:NULL;
     if(!source||!origin||!basis)return -INFINITY;

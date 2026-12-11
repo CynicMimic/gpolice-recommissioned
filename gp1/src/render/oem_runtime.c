@@ -43,9 +43,15 @@ static int write_memory(void *context,uint32_t address,const void *data,size_t s
      * the checked reservation and the engine lease own this data write. */
     memcpy(hle_ptr(address),data,size);return 1;
 }
+/* Rewrite 3 (11 December 2026): the resident world path
+ * (resident_world_draw.c) sets this to give a guest call made inside one of
+ * its faces the machine state the lifted loop's callback would give it. */
+static void (*guest_call_hook)(void);
+void gp_oem_runtime_guest_call_hook(void (*hook)(void)){guest_call_hook=hook;}
 static uint32_t call_engine(void *context,uint32_t entry,uint32_t argument){
     (void)context;
     if(entry!=0x47f8b8 && entry!=0x47f888 && entry!=0x493d28 && entry!=0x4aa0d7 && entry!=0x4be0ea)hle_fatal("Unexpected native engine resource/installer entry");
+    if(guest_call_hook)guest_call_hook();
     uint32_t saved=g_eax;g_eax=argument;uint32_t result=hle_call_guest(entry,0,NULL);g_eax=saved;return result;
 }
 gp_oem_memory gp_oem_runtime_memory(void){return (gp_oem_memory){NULL,read_memory,write_memory,call_engine};}

@@ -4,6 +4,7 @@
 #include "native_shadow_project.h"
 #include "native_shadow_surfaces.h"
 #include "vehicle_shadows.h"
+#include "cockpit_shadows.h"
 #include "shadow_distance.h"
 #include "models.h"
 #include "native_shadow_casters.h"
@@ -16,6 +17,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+/* The shared Havoc/Venom interior is drawn larger than either hull. As in
+ * the sequel (gp2 render.cpp cockpit_world_scale), its scale is the drawn
+ * cockpit's half-width over the exterior cabin's: the original interior
+ * spans x -2,186.9..2,182.7 in the camera's axes (half-width 2,184.8; the
+ * widescreen braces of cockpit_extension.c reach 2,334.8 and are left out),
+ * and the cabins are 373.80 (Havoc) and 374.06 (Venom) either side of the
+ * centre line in models.h. Measured 10 December 2026 (docs/SHADOWS.md). */
+#define GP_COCKPIT_HALF_WIDTH 2184.8
+#define GP_COCKPIT_SCALE_HAVOC (GP_COCKPIT_HALF_WIDTH/373.8046875)
+#define GP_COCKPIT_SCALE_VENOM (GP_COCKPIT_HALF_WIDTH/374.0625)
+/* Every cockpit point lies within this many world units of the eye along
+ * each axis. The drawn cockpit spans x -2,334.8..2,334.8, y -7,569.1..3,426.7
+ * and z 1,021.0..7,933.4 in the camera's axes, at most 11,212 units from
+ * the eye, or 1,920 world units at the Venom's scale, the smaller. As in the
+ * sequel, a frame with no caster within this reach skips the capture. A
+ * cockpit found to reach farther switches the test off for the session. */
+#define GP_COCKPIT_REACH 2048.
 
 static struct {
     int enabled,muted,ready,mesh_attempted,mesh_ready,scoped,trace,frame_open,pending_ready,world_complete;
@@ -36,6 +54,9 @@ static struct {
     int surfaces_started;
     gp_native_shadow_geometry *geometry,*pending;
     gp_native_shadow_camera projected_camera,pending_camera;
+    /* Cockpit shadows (docs/SHADOWS.md#cockpit-shadows). */
+    gp_cockpit_shadows *cockpit;int cockpit_active,cockpit_failed,cockpit_off;
+    gp_cockpit_caster *cockpit_casters;size_t cockpit_capacity;uint64_t cockpit_frames;double cockpit_scale,cockpit_reach;
     float trace_x[3],trace_y[3];uint8_t trace_before[3][4],trace_after[3][4];
     int trace_valid[3],trace_after_valid[3];
 } live;
@@ -94,6 +115,7 @@ static unsigned player_opacity(const gp_native_shadow_camera *c){
     return (unsigned)lround(live.opacity*player_fade(c));
 }
 static void capture_surface(const gp_render_vertex *,size_t,const uint32_t *,size_t);
+static void capture_cockpit(uint32_t,int,const gp_render_vertex *,size_t,const uint32_t *,size_t);
 static void collect_casters(void);
 static void vehicle_camera(void);
 static void trace_depth(void);
@@ -118,6 +140,11 @@ int gp_native_shadow_live_configure(unsigned setting,unsigned distance_percent,u
     }
     fprintf(stderr,"[native-shadow] backend=%s\n",live.gpu?"gpu-stencil":"cpu");
     gp_native_material_world_observer(capture_surface);
+    live.cockpit_scale=GP_COCKPIT_SCALE_HAVOC;live.cockpit_reach=GP_COCKPIT_REACH;
+    live.cockpit=gp_cockpit_shadows_create();
+    if(!live.cockpit){gp_native_shadow_live_detach();return 0;}
+    {const char *v=getenv("GP_COCKPIT_SHADOWS");live.cockpit_off=v&&(!strcmp(v,"0")||!strcmp(v,"off"));}
+    gp_native_material_cockpit_observer(capture_cockpit);
     live.opacity=opacity;live.enabled=1;
     live.trace=getenv("GP_SHADOW_TRACE")!=NULL;
     return 1;
@@ -126,6 +153,8 @@ void gp_native_shadow_live_detach(void){
     if(live.draw_suppressed)gp_render_suppress_draws(0);
     if(live.draw_faded)gp_render_draw_opacity(1);
     gp_native_material_world_observer(NULL);
+    gp_native_material_cockpit_observer(NULL);
+    gp_cockpit_shadows_destroy(live.cockpit);free(live.cockpit_casters);
     gp_vehicle_shadows_destroy(live.vehicles);
     gp_native_shadow_surfaces_destroy(live.surfaces);
     gp_native_shadow_mesh_destroy(live.mesh);
@@ -166,6 +195,16 @@ static void shutter_camera(void){
     pose.origin_x=c.view.origin_x;pose.origin_y=c.view.origin_y;
     pose.focal_x=c.focal_x;pose.focal_y=c.focal_y;
     pose.near_z=c.view.near_depth;pose.far_z=c.view.far_depth;
+    /* The player's craft: its root position and basis, and the Havoc or
+     * Venom mesh bounds (models.h) about it. */
+    uint32_t root,shadow,model,slot;
+    if(word(pose.player+0x2c,&root)&&root&&read_bytes(root+0x68,pose.craft,sizeof pose.craft)&&
+       read_bytes(root+0x36,pose.craft_basis,sizeof pose.craft_basis)&&
+       word(0x531304,&shadow)&&shadow&&word(shadow+0x30,&model)&&model&&word(model+0x28,&slot)&&
+       gp_native_shadow_craft_bounds(source_craft(slot),pose.craft_low,pose.craft_high)){
+        /* A margin for the depth buffer's precision at a chase-view distance. */
+        for(int i=0;i<3;i++){pose.craft_low[i]-=64;pose.craft_high[i]+=64;}
+    }
     gp_render_shutter_pose(&pose);
 }
 /* The enhanced-shadow work here is GP_FRAME_PARTS's shadows part, less any
@@ -248,6 +287,7 @@ void gp_native_shadow_live_world_complete(void){
             static gp_vehicle_source player_sources[2];
             unsigned index=source_craft(slot)==GP_NATIVE_SHADOW_VENOM;
             const GPShadowSource *p=index?&venom_source:&havoc_source;
+            live.cockpit_scale=index?GP_COCKPIT_SCALE_VENOM:GP_COCKPIT_SCALE_HAVOC;
             player_sources[index]=(gp_vehicle_source){0,0,index?"player Venom":"player Havoc",p->v,p->t,p->nv,p->nt};
             vehicle_camera();
             gp_vehicle_shadows_add(live.vehicles,live.model,&player_sources[index],live.origin,live.basis,256);
@@ -287,7 +327,7 @@ void gp_native_shadow_live_frame_end(void){
         }
     }
     memset(live.trace_after_valid,0,sizeof live.trace_after_valid);
-    live.pending_ready=live.frame_open=live.world_complete=0;
+    live.pending_ready=live.frame_open=live.world_complete=0;live.cockpit_active=0;
 }
 /* Original C060 refreshed the player transform at the update tick before
  * reading its basis/position. Preserve exactly that source order. */
@@ -664,4 +704,66 @@ void gp_native_shadow_live_queue_end(void){
     live.pending_slot=live.projected_slot;
     live.pending_transform=live.projected_transform;
     live.pending_ready=1;live.staged++;
+}
+
+/* Cockpit shadows (docs/SHADOWS.md#cockpit-shadows). The integration brackets
+ * the original cockpit draw (call 450400 at 458A85), after the world is
+ * complete and before the HUD. At Medium and above, every opaque cockpit
+ * triangle drawn in between is captured; finish() shades the parts under a
+ * caster and draws them. A failure disables the cockpit pass for the session
+ * and leaves the world shadows as they are. GP_COCKPIT_SHADOWS=0 is a
+ * diagnostic opt-out. */
+static void capture_cockpit(uint32_t texture,int cutout,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni){
+    if(live.cockpit_active)gp_cockpit_shadows_capture(live.cockpit,texture,cutout,
+        texture&&gp_render_texture_has_cockpit_lit(texture),v,n,idx,ni);
+}
+void gp_native_shadow_live_cockpit_begin(void){
+    live.cockpit_active=0;
+    if(!live.cockpit||live.cockpit_failed||live.cockpit_off||!live.frame_open||!enhanced()||live.setting<3||
+       !live.world_complete||!live.vehicle_camera_ready)return;
+    if(!gp_render_cockpit_shadows_available())return;
+    /* Most frames have no caster near enough: skip capturing the cockpit. */
+    gp_native_shadow_camera c;
+    if(isfinite(live.cockpit_reach)&&(!camera(&c)||
+       !gp_vehicle_shadows_cockpit_near(live.vehicles,live.opacity,live.player,c.position,live.cockpit_reach)))return;
+    gp_cockpit_shadows_begin(live.cockpit);live.cockpit_active=1;
+}
+void gp_native_shadow_live_cockpit_finish(void){
+    if(!live.cockpit_active)return;
+    live.cockpit_active=0;
+    gp_render_part_span span=gp_render_part_open();
+    gp_native_shadow_camera c;gp_render_info info;
+    if(camera(&c)&&gp_render_get_info(&info)&&info.logical_width>0&&info.logical_height>0){
+        size_t n=gp_vehicle_shadows_cockpit_casters(live.vehicles,live.opacity,live.player,live.cockpit_casters,live.cockpit_capacity);
+        if(n>live.cockpit_capacity){
+            gp_cockpit_caster *p=realloc(live.cockpit_casters,n*sizeof *p);
+            if(p){live.cockpit_casters=p;live.cockpit_capacity=n;n=gp_vehicle_shadows_cockpit_casters(live.vehicles,live.opacity,live.player,p,n);}
+            else n=0,live.cockpit_failed=1,fprintf(stderr,"[native-shadow] cockpit shadows: allocation failed; cockpit shadows disabled for this session, world shadows unchanged\n");
+        }
+        gp_cockpit_shadow_stats stats;const char *error=NULL;
+        if(n&&!gp_cockpit_shadows_finish(live.cockpit,&c,(double)info.width/info.logical_width,(double)info.height/info.logical_height,
+            live.cockpit_scale,live.cockpit_casters,n,gp_vehicle_shadows_cockpit_blockers,live.vehicles,gp_render_cockpit_shadows,&stats,&error)){
+            live.cockpit_failed=1;
+            fprintf(stderr,"[native-shadow] cockpit shadows: %s%s%s; cockpit shadows disabled for this session, world shadows unchanged\n",
+                error?error:"failed",error&&!strcmp(error,"cockpit shadow draw failed")?": ":"",
+                error&&!strcmp(error,"cockpit shadow draw failed")?gp_render_error():"");
+        }else if(n&&stats.faces&&isfinite(live.cockpit_reach)){
+            /* The reach test assumes the cockpit stays within GP_COCKPIT_REACH. */
+            double far=0;
+            for(unsigned a=0;a<3;a++)far+=fmax((double)stats.box[a]*stats.box[a],(double)stats.box[a+3]*stats.box[a+3]);
+            far=sqrt(far)/live.cockpit_scale;
+            if(!(far<=live.cockpit_reach)){
+                fprintf(stderr,"[native-shadow] cockpit reaches %.0f world units from the eye, beyond %.0f; capturing it every frame for this session\n",
+                    far,live.cockpit_reach);
+                live.cockpit_reach=INFINITY;
+            }
+        }
+        if(!live.cockpit_failed&&n&&live.trace&&(live.cockpit_frames<4||live.cockpit_frames%120==0))
+            fprintf(stderr,"[cockpit-shadows] frame=%llu casters=%zu near=%u faces=%u shades=%u pieces=%u runs=%u draws=%u"
+                " box=%.1f,%.1f,%.1f..%.1f,%.1f,%.1f\n",
+                (unsigned long long)live.cockpit_frames,n,stats.casters,stats.faces,stats.shades,stats.pieces,stats.runs,stats.draws,
+                stats.box[0],stats.box[1],stats.box[2],stats.box[3],stats.box[4],stats.box[5]);
+        live.cockpit_frames++;
+    }
+    gp_render_part_close(GP_PART_SHADOWS,span);
 }

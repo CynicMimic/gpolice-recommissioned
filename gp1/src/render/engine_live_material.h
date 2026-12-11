@@ -23,5 +23,10 @@ int gp_native_material_draw_plain(unsigned palette_index,const gp_render_vertex 
     const uint32_t *indices,size_t index_count);
 typedef void (*gp_world_surface_observer)(const gp_render_vertex *,size_t,const uint32_t *,size_t);
 void gp_native_material_world_observer(gp_world_surface_observer observer);
+/* Cockpit shadows: opaque projected draws of the cockpit/HUD layer, and the
+ * cockpit extension's fills (cockpit_extension.c), in drawing order. */
+typedef void (*gp_cockpit_surface_observer)(uint32_t texture,int cutout,const gp_render_vertex *,size_t,const uint32_t *,size_t);
+void gp_native_material_cockpit_observer(gp_cockpit_surface_observer observer);
+void gp_native_material_cockpit_draw(uint32_t texture,int cutout,const gp_render_vertex *,size_t,const uint32_t *,size_t);
 int gp_native_material_lines(const gp_render_vertex *vertices,size_t count);
 #endif

@@ -156,7 +156,12 @@ static int eligible(const gp_native_shadow_surfaces *s,double minx,double maxx,d
         maxx>=s->x-s->radius&&minx<=s->x+s->radius&&
         maxz>=s->z-s->radius&&minz<=s->z+s->radius;
 }
+/* Receiver triangles kept since start-up, for the GPU-resident world survey
+ * (docs/GPU-RESIDENT-GEOMETRY.md, stage A0). Read only by that survey. */
+static uint64_t retained_total;
+uint64_t gp_native_shadow_surfaces_retained_total(void){return retained_total;}
 static void retain(gp_native_shadow_surfaces *s,const Surface *t){
+    retained_total++;
     if(s->count==s->capacity){s->count=0;s->overflow=1;return;}
     s->surfaces[s->count]=*t;s->surfaces[s->count++].owner=s->owner;s->indexed=0;
 }
@@ -549,4 +554,32 @@ int gp_native_shadow_surfaces_stencil(gp_native_shadow_surfaces *s,double minx,d
         }
     }
     return 1;
+}
+
+/* Cockpit shadows (docs/SHADOWS.md#cockpit-shadows): whole world triangles
+ * inside the x/z box that reach above floor and start below ceiling, owned by
+ * neither excluded owner. 0 when more than capacity are found (count then
+ * holds how many were found) or the collector is unusable. */
+int gp_native_shadow_surfaces_blockers(gp_native_shadow_surfaces *s,double minx,double maxx,
+    double minz,double maxz,double floor,double ceiling,uint32_t a,uint32_t b,
+    double (*out)[3][3],size_t capacity,size_t *count){
+    *count=0;
+    if(!s||!s->valid||s->overflow)return 0;
+    gp_native_shadow_surfaces_index(s);
+    uint64_t candidates[SCENE_CAPACITY/64]={0};
+    int indexed=surface_candidates(s,minx,maxx,minz,maxz,candidates);
+    size_t found=0;
+    for(size_t i=0;i<s->count;i++){
+        if(indexed){
+            if(!candidates[i/64]){i=(i/64+1)*64-1;continue;}
+            if(!(candidates[i/64]&(UINT64_C(1)<<(i%64))))continue;
+        }
+        const Surface *t=s->surfaces+i;
+        if((a&&t->owner==a)||(b&&t->owner==b)||t->miny>=ceiling||t->maxy<=floor||
+           t->maxx<minx||t->minx>maxx||t->maxz<minz||t->minz>maxz)continue;
+        if(found<capacity)memcpy(out[found],t->p,sizeof t->p);
+        found++;
+    }
+    *count=found;
+    return found<=capacity;
 }

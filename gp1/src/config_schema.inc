@@ -114,7 +114,9 @@
 {"Shadows","DrawDistancePercent","100",'I',0,100,"",1},
 {"Shadows","Opacity","179",'I',0,255,"",2},
 {"Shadows","OpacityPercent","70",'I',0,100,"",1},
-{"Shadows","SoftnessPixels","0",'I',0,512,"",1},
+{"Shadows","SoftnessPixels","0",'I',0,512,"",2},
+/* Hidden, never in a template: unlocks the abandoned feather (docs/SHADOWS.md#retired-soft-shadows). */
+{"Shadows","EnableAbandonedSoftShadows","false",'B',0,1,"",2},
 {"FreeCamera","Enabled","true",'B',0,1,"",1},
 {"FreeCamera","Speed","30000",'I',1000,240000,"",1},
 {"FreeCamera","Sensitivity","100",'I',1,400,"",1},
@@ -147,3 +149,4 @@
 {"Audio","ReducedScannerNoise","true",'B',0,1,"",1},
 {"Audio","RemasteredSound","true",'B',0,1,"",1},
 {"Graphics","BlurMode","off",'E',0,0,"off|remastered",1},
+{"Graphics","BlurIntensity","100",'I',10,100,"",1},

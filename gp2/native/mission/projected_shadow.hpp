@@ -14,9 +14,11 @@ struct Plane {
     double x,y,z,d;
     double at(Vec3 p) const {return x*p.x+y*p.y+z*p.z+d;}
 };
-inline Polygon clip(const Polygon& in,const Plane& plane,double sign=1) {
-    Polygon out;
-    if(in.empty())return out;
+// Into out, which may hold an earlier polygon's storage (no allocation once
+// it is large enough). The same arithmetic as the returning form below.
+inline void clip(const Polygon& in,const Plane& plane,Polygon& out,double sign=1) {
+    out.clear();
+    if(in.empty())return;
     auto a=in.back();double da=sign*plane.at(a);
     for(auto b:in) {
         const double db=sign*plane.at(b);
@@ -27,7 +29,9 @@ inline Polygon clip(const Polygon& in,const Plane& plane,double sign=1) {
         if(db>=0)out.push_back(b);
         a=b;da=db;
     }
-    return out;
+}
+inline Polygon clip(const Polygon& in,const Plane& plane,double sign=1) {
+    Polygon out;clip(in,plane,out,sign);return out;
 }
 inline bool has_area(const Polygon& p) {
     for(std::size_t i=1;i+1<p.size();++i)
@@ -71,6 +75,49 @@ inline void subtract(const Polygon& src,const std::array<Plane,5>& planes,std::v
         inside=clip(inside,p);
     }
 }
+// Cockpit receivers (docs/SHADOWS.md#cockpit-shadows). A cockpit face can
+// stand vertically in the world, so its pieces are kept by their true area,
+// not their area seen from above, and a vertical face inside a column is
+// darkened like any other.
+inline bool has_area3(const Polygon& p) {
+    for(std::size_t i=1;i+1<p.size();++i) {
+        const double ax=p[i].x-p[0].x,ay=p[i].y-p[0].y,az=p[i].z-p[0].z;
+        const double bx=p[i+1].x-p[0].x,by=p[i+1].y-p[0].y,bz=p[i+1].z-p[0].z;
+        const double cx=ay*bz-az*by,cy=az*bx-ax*bz,cz=ax*by-ay*bx;
+        if(cx*cx+cy*cy+cz*cz>1e-12)return true;
+    }
+    return false;
+}
+// subtract() with the true-area test.
+inline void subtract3(const Polygon& src,const std::array<Plane,5>& planes,std::vector<Polygon>& out) {
+    Polygon overlap=src;
+    for(const auto& p:planes){overlap=clip(overlap,p);if(!has_area3(overlap)){out.push_back(src);return;}}
+    Polygon inside=src;
+    for(const auto& p:planes) {
+        auto outside=clip(inside,p,-1);
+        if(has_area3(outside))out.push_back(std::move(outside));
+        inside=clip(inside,p);
+    }
+}
+// The vertical column under one caster triangle: the three side planes of
+// its outline seen from above, facing inward. False for a triangle with no
+// area from above, which casts nothing.
+struct Column {
+    std::array<Plane,3> sides;double x0,x1,z0,z1;
+    bool build(const Triangle& v) {
+        const double area=(v[1].z-v[0].z)*(v[2].x-v[0].x)-(v[1].x-v[0].x)*(v[2].z-v[0].z);
+        if(std::abs(area)<.0001)return false;
+        const double sign=area>0?-1:1;
+        for(unsigned i=0;i<3;++i) {
+            const auto u=v[i],s=v[(i+1)%3];
+            const double nx=(u.z-s.z)*sign,nz=(s.x-u.x)*sign;
+            sides[i]={nx,0,nz,-nx*u.x-nz*u.z};
+        }
+        x0=std::min({v[0].x,v[1].x,v[2].x});x1=std::max({v[0].x,v[1].x,v[2].x});
+        z0=std::min({v[0].z,v[1].z,v[2].z});z1=std::max({v[0].z,v[1].z,v[2].z});
+        return true;
+    }
+};
 inline std::vector<Polygon> first_hit(const Surface& r,const std::vector<Surface>& surfaces,double ceiling) {
     Polygon face(r.vertices.begin(),r.vertices.end());
     if(r.y1>ceiling)face=clip(face,{0,-1,0,ceiling});

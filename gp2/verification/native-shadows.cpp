@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <cmath>
+#include <map>
 using namespace woj::mission;
 namespace fs=std::filesystem;
 constexpr int W=640,H=480;
@@ -91,6 +92,135 @@ int main(int argc,char** argv)try{
             check(diff(inside,inside_off)>100,"camera inside the volume and near-plane clipping retain coverage");
             if(!soft)check(diff(inside,frame(false,false,false,true,true))<80,"inside-volume shadow matches independent projected reference");
             active_eye=eye;
+            if(!soft) {
+                // Cockpit shadows (docs/SHADOWS.md#cockpit-shadows). The world
+                // pass runs as in the game; the cockpit is then drawn in its
+                // own eye space, k times its world size about the eye, after a
+                // depth clear. Each reference draws the expected darkening in
+                // world terms with the same cockpit transform.
+                const Vec3 ce{0,15,20};const Vec3 u{0,.6,.8}; // eye, unit vector toward it
+                auto lifted=[&](WorldMesh m,double t){for(auto& v:m.vertices){v.x+=float(t*u.x);v.y+=float(t*u.y);v.z+=float(t*u.z);}return m;};
+                // cover: 11 units toward the eye, over the same pixels, outside the
+                // column (z > 12) and still in front of the near plane.
+                const auto inside=quad(-3,3,4,10,8),across=quad(-3,3,8,16,8),cover=lifted(inside,11),behind=lifted(inside,-4);
+                const auto upper_roof=quad(-12,12,-12,7,30);
+                struct Face {const WorldMesh* mesh;bool painter;GLuint lit=0;};
+                auto cockpit_frame=[&](StencilShadows& s,std::vector<Face> faces,double k,bool run,int category,bool roof,
+                                       std::vector<WorldMesh> expected){
+                    if(target.active())target.begin(W,H);
+                    glViewport(0,0,W,H);glDisable(GL_SCISSOR_TEST);glDepthMask(GL_TRUE);glColorMask(1,1,1,1);glClearColor(.08,.08,.1,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+                    glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDisable(GL_BLEND);glDisable(GL_ALPHA_TEST);glDisable(GL_TEXTURE_2D);glColor3f(.8,.8,.8);camera(ce);
+                    std::array<double,16> view;glGetDoublev(GL_MODELVIEW_MATRIX,view.data());
+                    s.begin(ce,10000);draw(road);s.capture(road,0,6,0,0,{});
+                    if(roof)s.capture(upper_roof,0,6,3,0,{});
+                    s.capture(caster,0,6,1,category,{0,40,0},false);s.finish();
+                    glClear(GL_DEPTH_BUFFER_BIT);glMatrixMode(GL_MODELVIEW);glLoadIdentity();glScaled(k,k,k);glMultMatrixd(view.data());
+                    const bool on=run && s.cockpit_begin(k);
+                    bool painted=false;
+                    for(const auto& f:faces)if(f.painter){glDisable(GL_DEPTH_TEST);glColor3f(.5,.7,.9);draw(*f.mesh);if(on)s.cockpit_capture(*f.mesh,0,6,true,f.lit);painted=true;}
+                    glEnable(GL_DEPTH_TEST);if(painted)glClear(GL_DEPTH_BUFFER_BIT);
+                    for(const auto& f:faces)if(!f.painter){glColor3f(.7,.6,.5);draw(*f.mesh);if(on)s.cockpit_capture(*f.mesh,0,6,false,f.lit);}
+                    if(on)s.cockpit_finish();
+                    if(!expected.empty()){
+                        glDepthMask(GL_FALSE);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glColor4f(0,0,0,179/255.f);
+                        for(const auto& m:expected)draw(m);
+                        glDisable(GL_BLEND);glDisable(GL_POLYGON_OFFSET_FILL);glDepthMask(GL_TRUE);
+                    }
+                    if(target.active())target.finish();return pixels();
+                };
+                int failed_cockpit=0;
+                auto near=[&](const Pixels& a,const Pixels& b,const char* what){const auto n=diff(a,b);std::cout<<"cockpit_pixels "<<n<<'\n';check(n<80,what);
+                    if(n>=80){const auto name=std::to_string(int(aa))+"-cockpit-"+std::to_string(failed_cockpit++);save(out/(name+"-actual.ppm"),a);save(out/(name+"-expected.ppm"),b);}};
+                for(double k:{1.,2.}) {
+                    const std::vector<Face> one{{&inside,false}};
+                    const auto none=cockpit_frame(shadows,one,k,false,3,false,{});
+                    const auto full=cockpit_frame(shadows,one,k,true,3,false,{});
+                    check(diff(full,none)>100,"a mission craft above shadows the cockpit");
+                    near(full,cockpit_frame(shadows,one,k,false,3,false,{inside}),"cockpit shadow covers the whole face inside the column");
+                    near(cockpit_frame(shadows,{{&across,false}},k,true,4,false,{}),
+                         cockpit_frame(shadows,{{&across,false}},k,false,4,false,{quad(-3,3,8,12,8)}),
+                         "cockpit shadow stops at the caster's edge in world units");
+                    check(cockpit_frame(shadows,one,k,true,2,false,{})==none,"the player's own craft never shadows its cockpit");
+                    near(cockpit_frame(shadows,one,k,true,5,true,{}),cockpit_frame(shadows,one,k,false,5,true,{quad(-3,3,7,10,8)}),
+                         "a world roof above the cockpit catches the shadow first");
+                }
+                near(cockpit_frame(shadows,{{&inside,true},{&cover,true}},2,true,3,false,{}),
+                     cockpit_frame(shadows,{{&inside,true},{&cover,true}},2,false,3,false,{}),
+                     "a later painted face outside the column hides the shadow under it");
+                near(cockpit_frame(shadows,{{&cover,true},{&inside,true}},2,true,3,false,{}),
+                     cockpit_frame(shadows,{{&cover,true},{&inside,true}},2,false,3,false,{inside}),
+                     "an earlier painted face does not hide a later one's shadow");
+                near(cockpit_frame(shadows,{{&inside,true},{&cover,false}},2,true,3,false,{}),
+                     cockpit_frame(shadows,{{&inside,true},{&cover,false}},2,false,3,false,{}),
+                     "a depth-tested face covers the painted hull's shadow");
+                near(cockpit_frame(shadows,{{&inside,false},{&cover,false}},2,true,3,false,{}),
+                     cockpit_frame(shadows,{{&inside,false},{&cover,false}},2,false,3,false,{}),
+                     "a nearer face outside the column hides the shadow behind it");
+                near(cockpit_frame(shadows,{{&inside,false},{&behind,false}},2,true,3,false,{}),
+                     cockpit_frame(shadows,{{&inside,false},{&behind,false}},2,false,3,false,{inside}),
+                     "a face behind does not hide the nearer face's shadow");
+                // A screen: the left half of its texture is lit (alpha 255),
+                // so only the right half (x 0 to 3) takes the shadow.
+                {
+                    GLuint mask=0;glGenTextures(1,&mask);glBindTexture(GL_TEXTURE_2D,mask);
+                    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+                    const unsigned char texels[4]{255,0,0,0};glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+                    glTexImage2D(GL_TEXTURE_2D,0,GL_ALPHA8,2,1,0,GL_ALPHA,GL_UNSIGNED_BYTE,texels);glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+                    glBindTexture(GL_TEXTURE_2D,0);
+                    auto screen=inside;for(auto& v:screen.vertices){v.u=(v.x+3)/6;v.v=(v.z-4)/6;}
+                    near(cockpit_frame(shadows,{{&screen,false,mask}},2,true,3,false,{}),
+                         cockpit_frame(shadows,{{&screen,false,mask}},2,false,3,false,{quad(0,3,4,10,8)}),
+                         "lit screen texels stay unshaded on a depth-tested face");
+                    near(cockpit_frame(shadows,{{&screen,true,mask}},2,true,3,false,{}),
+                         cockpit_frame(shadows,{{&screen,true,mask}},2,false,3,false,{quad(0,3,4,10,8)}),
+                         "lit screen texels stay unshaded on a painted face");
+                    near(cockpit_frame(shadows,{{&screen,true,mask},{&cover,true}},2,true,3,false,{}),
+                         cockpit_frame(shadows,{{&screen,true,mask},{&cover,true}},2,false,3,false,{}),
+                         "a later painted face still hides a screen's shadow");
+                    glDeleteTextures(1,&mask);
+                }
+                for(int setting:{2,3}) {
+                    woj::display::Settings low=cfg;low.shadows=setting;StencilShadows tier(low);
+                    const std::vector<Face> one{{&inside,false}};
+                    const auto shaded=cockpit_frame(tier,one,2,true,3,false,{}),plain_cockpit=cockpit_frame(tier,one,2,false,3,false,{});
+                    if(setting==2)check(shaded==plain_cockpit,"Low draws no cockpit shadow");
+                    else check(diff(shaded,plain_cockpit)>100,"Medium draws the cockpit shadow");
+                }
+                {
+                    // The reach test: a cockpit fixed about the eye (a layout
+                    // number) measures its reach, about 18.7 units here, from
+                    // its first captured frame. Later frames skip the capture
+                    // when no caster's footprint comes within it; dx moves
+                    // the caster's 24-unit square along x.
+                    StencilShadows r(cfg);
+                    // One mesh per position for the whole test: the renderer
+                    // keys its triangle and bounds cache by the mesh.
+                    auto shifted=[&](double dx){auto m=caster;for(auto& v:m.vertices)v.x+=float(dx);return m;};
+                    const std::map<int,WorldMesh> moved{{31,shifted(31)},{28,shifted(28)},{-31,shifted(-31)}};
+                    auto reach_begin=[&](int dx,int layout,double k){
+                        if(target.active())target.begin(W,H);
+                        glViewport(0,0,W,H);glDisable(GL_SCISSOR_TEST);glDepthMask(GL_TRUE);glColorMask(1,1,1,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+                        glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);camera(ce);
+                        std::array<double,16> view;glGetDoublev(GL_MODELVIEW_MATRIX,view.data());
+                        r.begin(ce,10000);draw(road);r.capture(road,0,6,0,0,{});r.capture(moved.at(dx),0,6,1,3,{double(dx),40,0},false);r.finish();
+                        glClear(GL_DEPTH_BUFFER_BIT);glMatrixMode(GL_MODELVIEW);glLoadIdentity();glScaled(k,k,k);glMultMatrixd(view.data());
+                        const bool on=r.cockpit_begin(k,layout);
+                        draw(inside);if(on){r.cockpit_capture(inside,0,6,false);r.cockpit_finish();}
+                        if(target.active())target.finish();
+                        return on;
+                    };
+                    check(reach_begin(31,7,2),"a fixed cockpit's first frame is captured to measure its reach");
+                    check(!reach_begin(31,7,2),"a caster beyond the measured reach skips the cockpit capture");
+                    check(reach_begin(28,7,2),"a caster within the measured reach is captured");
+                    check(!reach_begin(-31,7,2),"the reach holds on the other side");
+                    check(reach_begin(31,-1,2),"a cockpit that moves about the eye is captured every frame");
+                    check(reach_begin(31,7,1),"a new scale measures the reach again");
+                    check(reach_begin(31,8,2),"another layout measures its own reach");
+                }
+                check(shadows.available(),"cockpit passes keep a working renderer");
+                check(glGetError()==GL_NO_ERROR,"no GL errors after the cockpit passes");
+            }
             shadows.toggle();check(frame(true,false,false,false)==plain,"session toggle disables coverage");shadows.toggle();
             check(frame(true,false,false,false)==flat,"session toggle restores the identical shadow");
             check(shadows.available(),"all submissions retain working renderer");

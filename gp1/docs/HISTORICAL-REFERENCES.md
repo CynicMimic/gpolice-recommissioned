@@ -24,10 +24,35 @@ SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
 SHA-256 `8d6636fba3e2794a3e923af16347a37935569ea7bd0648d4bb405abccc44fe86`.
 
+<a id="ref-56d7acdcd735"></a>
+**`../gp2/docs/BLOOM.md#cockpit-screens-and-lamps`**
+
+SHA-256 `827e6df0320b0d8f514f552c3d2bcd52ca78b100cc386356ffa3ff94efb97ad9`.
+
+<a id="ref-4829cd5aa34a"></a>
+**`../gp2/docs/DEVELOPMENT.md#blur-intensity`**
+
+SHA-256 `bdf9fc95845d21e32ad4041c21ca6c8d2d025d3b8b6d5e8a0dd400f647abbf04`.
+
+<a id="ref-30138929758e"></a>
+**`../gp2/docs/DEVELOPMENT.md#cockpit-shadows`**
+
+SHA-256 `bdf9fc95845d21e32ad4041c21ca6c8d2d025d3b8b6d5e8a0dd400f647abbf04`.
+
 <a id="ref-eee8ea0b4521"></a>
 **`../gp2/docs/DEVELOPMENT.md#framerate-gap-comparison`**
 
 SHA-256 `6a48a496221f10245b55c9c5b2fa378e41d20c15211732fe5bb8544892c6cc41`.
+
+<a id="ref-f00b0e40b6d0"></a>
+**`../gp2/docs/DEVELOPMENT.md#soft-shadows-retired`**
+
+SHA-256 `bdf9fc95845d21e32ad4041c21ca6c8d2d025d3b8b6d5e8a0dd400f647abbf04`.
+
+<a id="ref-7c6dbb9d8d13"></a>
+**`../gp2/docs/DEVELOPMENT.md#speed-scaled-flight-blur`**
+
+SHA-256 `bdf9fc95845d21e32ad4041c21ca6c8d2d025d3b8b6d5e8a0dd400f647abbf04`.
 
 <a id="ref-573dbec0ebcb"></a>
 **`../gp2/docs/DEVELOPMENT.md#video-export-assessment`**
@@ -48,6 +73,21 @@ SHA-256 `fcc35ac1968bc09d6ebf8d97d1a41cef205c36bfe20ac2f7a99f6dde8a229e18`.
 **`../gp2/docs/FRAME-RATE.md`**
 
 SHA-256 `5480db1f39786d10d45d0c2dddec4b05eb29c226ebebfed091176c03a9d8eafc`.
+
+<a id="ref-d154fcb3fc1b"></a>
+**`../gp2/docs/FRAME-RATE.md#driver-frame-queue-framequeue`**
+
+SHA-256 `cdcd188f33f6ca18ffe31f2d0aae90fd64c6fd057584d1de54e53e19e3970309`.
+
+<a id="ref-5d5dd419d36e"></a>
+**`../gp2/docs/SHADOWS.md#cockpit-shadows`**
+
+SHA-256 `929de3ad9b221c75652c1758b3c9b8eb0a7599c2e81df29136f95f7e72923f87`.
+
+<a id="ref-a93294690852"></a>
+**`../gp2/docs/SOFT-SHADOW-REVIEW-20261210.md`**
+
+SHA-256 `70d33a55b08be25da718ad0b4c863d40739901b465799fbd5ff66d9ac03e4bf2`.
 
 <a id="ref-769d97e5d814"></a>
 **`../gp2/docs/THINKPAD-FLIGHT-PERFORMANCE.md#usb-v5-t43`**
@@ -173,6 +213,31 @@ SHA-256 `e8e1eb1be296feffdb8cc5a1d5bfd762918975c0d1d9a3cd81474b6557c88956`.
 
 SHA-256 `9c87713b07b60b3f077c1b3071b671b956dae59b87b07e4223adfc9f0afb20fc`.
 
+<a id="ref-ec8b19858f8d"></a>
+**`docs/DEVELOPMENT.md#installed-20261210b`**
+
+SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
+
+<a id="ref-62e63ecb64e4"></a>
+**`docs/DEVELOPMENT.md#installed-20261210c`**
+
+SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
+
+<a id="ref-60498fea458c"></a>
+**`docs/DEVELOPMENT.md#installed-20261211`**
+
+SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
+
+<a id="ref-0fa9bcfbe591"></a>
+**`docs/DEVELOPMENT.md#installed-20261211c`**
+
+SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
+
+<a id="ref-47411f9492fa"></a>
+**`docs/DEVELOPMENT.md#merged-20261211`**
+
+SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
+
 <a id="ref-7c4eff562e21"></a>
 **`docs/DEVELOPMENT.md#t43-usb-v7`**
 
@@ -182,6 +247,21 @@ SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
 **`docs/DEVELOPMENT.md#t43-usb-v7-results`**
 
 SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
+
+<a id="ref-dcbc540f5793"></a>
+**`docs/FLIGHT-BLUR.md`**
+
+SHA-256 `35cb301190e889b6213d9fa363ef05cba184dfb7689b1dc5465d37bf03c536ea`.
+
+<a id="ref-62a9d476667a"></a>
+**`docs/FLIGHT-BLUR.md#blur-intensity--11-december-2026`**
+
+SHA-256 `35cb301190e889b6213d9fa363ef05cba184dfb7689b1dc5465d37bf03c536ea`.
+
+<a id="ref-03a41be948f6"></a>
+**`docs/FLIGHT-BLUR.md#speed-scaled-flight-blur--10-december-2026`**
+
+SHA-256 `35cb301190e889b6213d9fa363ef05cba184dfb7689b1dc5465d37bf03c536ea`.
 
 <a id="ref-7fc54c97a68b"></a>
 **`docs/FRAME-PARTS.md`**
@@ -212,6 +292,16 @@ SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
 **`docs/LIFTED-REGISTERS.md#repaired-release-qualification`**
 
 SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
+
+<a id="ref-22495be41dd5"></a>
+**`docs/RENDERER-TIERS.md`**
+
+SHA-256 `a006f8506c51c818f8d278469138e7f19f5360c9e393d9b765747f607e092109`.
+
+<a id="ref-0d96796e2b2a"></a>
+**`docs/ROADMAP.md`**
+
+SHA-256 `0fc105c24f4529c90ee791ec60bb3833695fa971b295957cb0bdc213aa0e2f99`.
 
 <a id="ref-ed81fb76c426"></a>
 **`docs/ROADMAP.md#possible-later-step--single-darkness-where-vehicle-shadows-overlap`**
@@ -448,6 +538,11 @@ SHA-256 `23ccfd053a5f83ad43ff36720220f467178b8cde7245a58f6f860b32557536cb`.
 
 SHA-256 `48b7474d7c8ccc60fc5873745e11c40ea370338444e14ed69f9901028f65a93e`.
 
+<a id="ref-a3fab9686354"></a>
+**`evidence/cockpit-lit-catalog-20261210.json`**
+
+SHA-256 `61ed59a8f4cc3482fa97deefceba72d31fab9cb6eea91798edbfb5816eb9194d`.
+
 <a id="ref-239c394d08d5"></a>
 **`evidence/cockpit-live-20261103.json`**
 
@@ -582,6 +677,11 @@ SHA-256 `f910ff3205a99ae2d7a1e05872a4e248bcb1a82ad4c74b746f08eb13d329d5a4`.
 **`evidence/final-host-tests.txt`**
 
 SHA-256 `98e57c2e06640366548a610008186c5b33658f089790b08758b31bcbb6165825`.
+
+<a id="ref-3baa176ae96f"></a>
+**`evidence/framerate-4k-1080p-20261211.json`**
+
+SHA-256 `00afc7f7c640f7b3ae2155cbb163699bc2b1b9f63e267aea2a4c4e322a4478ca`.
 
 <a id="ref-2e7dfc411aef"></a>
 **`evidence/framerate-gap-20261209.json`**
@@ -1248,6 +1348,11 @@ SHA-256 `0635037658ae76e6b222d8060a303e06d511c303beb45365dc379c6e17325281`.
 
 SHA-256 `6b8fd49c9de1df3d8fba6c6fed6e334569855486ed3ba1243c2c270d23fb8fb5`.
 
+<a id="ref-77f9d655a075"></a>
+**`evidence/resident-world-integration.json`**
+
+SHA-256 `89143d767dda409c467e2fd32c6220f4738c408559e82376673cd764ed07dcd9`.
+
 <a id="ref-9dff31d6105d"></a>
 **`evidence/restoration-port-inventory.json`**
 
@@ -1746,7 +1851,19 @@ SHA-256 `f0eace7436c878817141a55ec9313bf3bddefbeb4edbe721cf19bcc5e9da6c2c`.
 
 SHA-256 `61cf5317d1fd76c94ebed857f8196fe523f1e7f33ca04b6ee771d65d9a4ea95a`.
 
+<a id="ref-ea6816ff5ea7"></a>
+**`src/render/cockpit_lit_catalog.h`**
+
+SHA-256 `6665acd1a908a745dac13db5da815bff5cf2df2da4dc167ae3225a42e9c48482`.
+
+<a id="ref-71178b8241f2"></a>
+**`src/render/shadows/models.h`**
+
+SHA-256 `e0c8ae82330d44e249d4636f74fae8faf491f39ba4ece29fbb618f777858e973`.
+
 <a id="ref-d09e985003a1"></a>
 **`src/render/smoke_catalog.h`**
 
 SHA-256 `c090f81242908decf696ad4d14162c251f6cfd4fd0d3f7ed5d29aa9606eb0e93`.
+<a id="ref-95eebe6b11da"></a>
+**`third_party/pcrecomp/runtime/win32hle/mss.c`**

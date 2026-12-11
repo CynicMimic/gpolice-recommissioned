@@ -11,9 +11,14 @@ reviewed sources, keyed by the sequel's PAL TEX resource numbers:
   scripts/bloom_selection.py). The last field is the first game's PC name.
 * SEQUEL: the sequel's own art, reviewed on 27 November 2026 from contact
   sheets of every world texture with bright texels: building windows, lamp
-  strips, neon signs and adverts, fire and glow sprites. Cockpit screens,
-  HUD art, fonts, planets and asteroid rock are deliberately absent, as the
-  first game keeps cockpit surfaces dark.
+  strips, neon signs and adverts, fire and glow sprites. HUD art, fonts,
+  planets and asteroid rock are deliberately absent. (27 November 2026:
+  cockpit screens were absent too, as the first game kept cockpit surfaces
+  dark.)
+* COCKPIT (10 December 2026, at the player's request): the cockpit screens
+  and indicator lamps of every flyable craft, reviewed from contact sheets
+  of each cockpit SHP's materials. Kind "cockpit": their lit texels glow and
+  stay out of the cockpit shadows (docs/SHADOWS.md#cockpit-shadows).
 
 An animated material lists its frames on the disc; SEQUEL entries marked as
 animated give every frame the same class. Each generated row carries the
@@ -34,7 +39,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GAINS = {"windows": .55, "lights": .65, "billboards": .35, "effects": 1.0, "barriers": .35, "halos": .25}
+GAINS = {"windows": .55, "lights": .65, "billboards": .35, "effects": 1.0, "barriers": .35, "halos": .25,
+         "cockpit": .35}
 KINDS = list(GAINS)
 
 # id: (kind, gain, rule, threshold, rects, first-game PC name)
@@ -369,6 +375,15 @@ group("barriers", "full", 0, [2272], animated={2272})
 group("effects", "full", 0, [963, 976, 977, 978, 979, 5095, 5097, 5099, 5101, 5103, 5105, 5107, 5109, 5111, 5113,
       5115, 5117, 5119, 5121, 5123, 8558, 9290], animated={8558, 9290})
 # 9290's frames are the first game's hpnoda plasma frames (effects).
+# Cockpit screens and lamps (10 December 2026): the animated displays of the
+# Havoc and Venom (SHP 3044), Raptor (3494), Corsair (3851) and Rhino (3658)
+# cockpits, and the static panels with indicator LEDs.
+# Coloured texels only: the green text and graphs, red, blue and magenta
+# indicators. The dark screen backgrounds, grey bezels and panel greys fail
+# the chromatic test. Left out: TEX 3508 (a dim grey stripe, peak 77), 3136
+# (one white canopy glint), 3143 (three stray texels).
+group("cockpit", "chromatic", 64, [3140, 3142, 3145, 3512, 3513, 3735, 3736, 3874, 3471, 3144, 3146, 3509, 3511,
+      3514], animated={3140, 3142, 3145, 3512, 3513, 3735, 3736, 3874})
 
 
 def selected(rule, threshold, rects, x, y, px):
@@ -443,7 +458,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("worlds", nargs="*", type=Path)
     ap.add_argument("--output", type=Path, default=ROOT / "native/mission/bloom_catalog.inc")
-    ap.add_argument("--audit", type=Path, default=ROOT / "verification/evidence/2026-11-27-bloom-catalog.json")
+    ap.add_argument("--audit", type=Path, default=ROOT / "verification/evidence/2026-12-10-bloom-catalog.json")
+    ap.add_argument("--previous", type=Path, default=ROOT / "verification/evidence/2026-11-27-bloom-catalog.json",
+                    help="earlier audit whose rows are carried forward for textures absent from the imported worlds")
     ap.add_argument("--check", action="store_true", help="compare with the committed files instead of writing")
     ap.add_argument("--preview", type=Path, help="write review sheets of sources and masks here")
     a = ap.parse_args()
@@ -451,13 +468,22 @@ def main():
     textures, animations = read_worlds(worlds)
     if not textures:
         sys.exit("no imported WOJWLD5 worlds found; import a mission with ./play first")
+    # Rows of an earlier audit stand for reviewed textures that no imported
+    # world holds now (the private world cache is rebuilt per mission).
+    previous = {}
+    if a.previous and a.previous.exists():
+        previous = {r["id"]: r for r in json.loads(a.previous.read_text())["rows"]}
     entries = {}
     for i, (kind, gain, rule, threshold, rects, name) in FIRST_GAME.items():
         entries[i] = dict(kind=kind, gain=gain, rule=rule, threshold=threshold or 0, rects=rects or [],
                           origin="first game: " + name)
     for i, (kind, rule, threshold, animated) in SEQUEL.items():
-        assert not animated or i in animations, (i, "not animated")
-        members = [i] + (sorted(set(animations.get(i, [])) - {i}) if animated else [])
+        if animated and i not in animations:
+            frames = [r for r, row in previous.items() if row["origin"] == f"sequel review: frame of {i}"]
+            assert i in previous, (i, "not animated in the imported worlds or the previous audit")
+        else:
+            frames = animations.get(i, [])
+        members = [i] + (sorted(set(frames) - {i}) if animated else [])
         for m in members:
             if m in entries:   # a frame reviewed on its own or by the first game: keep it
                 assert entries[m]["kind"] == kind or entries[m]["origin"].startswith("first"), (m, entries[m])
@@ -468,6 +494,10 @@ def main():
     for i in sorted(entries):
         e = entries[i]
         if i not in textures:
+            old = previous.get(i)
+            if old and all(old[k] == e[k] for k in ("kind", "gain", "rule", "threshold", "rects", "origin")):
+                rows.append(dict(old, carried_from=str(a.previous.relative_to(ROOT))))
+                continue
             missing.append(i)
             continue
         w, h, rgba = textures[i]
@@ -481,12 +511,13 @@ def main():
         lines.append(f"{{{r['id']},{r['width']},{r['height']},UINT64_C(0x{r['fnv64']}),Kind::{r['kind']},{r['gain']}f,"
                      f"Rule::{r['rule']},{r['threshold']},{len(r['rects'])},{{{rect_text}}}}}, // {r['origin']}")
     text = "\n".join(lines) + "\n"
-    audit = {"generator": "native/mission/bloom_catalog.py", "date": "2026-11-27",
+    audit = {"generator": "native/mission/bloom_catalog.py", "date": "2026-12-10", "previous_audit": "verification/evidence/2026-11-27-bloom-catalog.json",
              "identity": "FNV-64 of the decoded RGBA image with RGB bytes 0..4 read as 0 (the first game's identity)",
              "gains": GAINS, "worlds_read": len(worlds), "world_textures": len(textures),
              "entries": len(rows), "first_game": sum(r["origin"].startswith("first game") for r in rows),
              "sequel": sum(r["origin"].startswith("sequel") for r in rows),
              "not_in_imported_worlds": missing,
+             "carried_forward": sum("carried_from" in r for r in rows),
              "by_kind": {k: sum(r["kind"] == k for r in rows) for k in KINDS},
              "inc_sha256": hashlib.sha256(text.encode()).hexdigest(), "rows": rows}
     if a.check:

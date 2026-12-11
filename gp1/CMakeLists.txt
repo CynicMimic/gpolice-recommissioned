@@ -22,7 +22,8 @@ target_include_directories(hle PUBLIC "${PCRECOMP}/runtime/win32hle" "${PCRECOMP
   "/usr/include/SDL2")
 target_compile_options(hle PRIVATE -Wno-incompatible-pointer-types)
 target_link_libraries(hle PUBLIC ZLIB::ZLIB -l:libSDL2-2.0.so.0 -l:libSDL2_ttf-2.0.so.0 pthread m)
-add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
+add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/render/resident_world.c
+    src/render/resident_world_draw.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
 # Native i386 Linux can place a PIE at the fixed address of the OEM image.
 # Give the host executable a separate range in the flat 32-bit address space.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
@@ -38,7 +39,7 @@ add_library(native-render STATIC src/crash_context.c src/render/native_render.c 
   src/render/shadows/project.c src/render/shadows/mask.c src/render/shadows/receiver-mesh.c
   src/render/shadows/native_shadow_mesh.c src/render/shadows/native_shadow_project.c
   src/render/shadows/native_shadow_collision.c src/render/shadows/native_shadow_live.c src/render/shadows/native_shadow_casters.c
-  src/render/shadows/vehicle_shadows.c src/render/shadows/vehicle_sources.c
+  src/render/shadows/vehicle_shadows.c src/render/shadows/vehicle_sources.c src/render/shadows/cockpit_shadows.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c
   src/render/engine_material_state.c src/render/engine_material_resolve.c
   src/render/engine_material_scene.c src/render/engine_material_initial.c
@@ -515,7 +516,7 @@ target_compile_options(native-shadow-collision-test PRIVATE -UNDEBUG)
 add_test(NAME native-shadow-collision COMMAND native-shadow-collision-test)
 add_executable(native-shadow-live-test tests/native_shadow_live.c
   src/render/shadows/native_shadow_live.c src/render/shadows/native_shadow_casters.c src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c
-  src/render/shadows/vehicle_shadows.c src/render/shadows/vehicle_sources.c)
+  src/render/shadows/vehicle_shadows.c src/render/shadows/vehicle_sources.c src/render/shadows/cockpit_shadows.c)
 target_include_directories(native-shadow-live-test PRIVATE src/render src/render/shadows)
 target_link_libraries(native-shadow-live-test PRIVATE hle)
 target_compile_options(native-shadow-live-test PRIVATE -UNDEBUG)
@@ -601,6 +602,12 @@ add_executable(native-shadow-stencil-test tests/native_shadow_stencil.c)
 target_include_directories(native-shadow-stencil-test PRIVATE src/render)
 target_link_libraries(native-shadow-stencil-test PRIVATE native-render)
 target_compile_options(native-shadow-stencil-test PRIVATE -UNDEBUG)
+# GPU fixture (docs/SHADOWS.md#cockpit-shadows); run with a display, optionally
+# GP_TEST_LEGACY=1 or GP_TEST_LEGACY=nostencil and an MSAA sample count.
+add_executable(cockpit-shadows-test tests/cockpit_shadows.c)
+target_include_directories(cockpit-shadows-test PRIVATE src/render)
+target_link_libraries(cockpit-shadows-test PRIVATE native-render m)
+target_compile_options(cockpit-shadows-test PRIVATE -UNDEBUG)
 add_executable(shadow-gpu-benchmark tests/shadow_gpu_benchmark.c)
 target_include_directories(shadow-gpu-benchmark PRIVATE src/render)
 target_link_libraries(shadow-gpu-benchmark PRIVATE native-render)

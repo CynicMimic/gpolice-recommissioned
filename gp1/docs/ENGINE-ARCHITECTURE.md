@@ -206,7 +206,9 @@ path. Final compositing replays original receiver depth before cockpit/HUD layer
 Since 2026-11-03 the GPU also builds and filters a full-resolution R8 coverage
 mask for an inward feather. `[Shadows] SoftnessPixels` passes through native
 renderer options and accepts integer radii 0–512. Default 0 gives hard edges;
-positive values are experimental/debug only. Six retains its composite filter;
+positive values are experimental/debug only. *(Retired 10 December 2026: `gp_config_shadow_softness`
+passes the radius only with the hidden `EnableAbandonedSoftShadows` flag;
+[retired soft shadows](SHADOWS.md#retired-soft-shadows).)* Six retains its composite filter;
 other positive widths use a horizontal GPU pass into a reusable R16F
 intermediate, then vertical filtering in the composite shader. Zero bypasses
 feather storage and passes. Flat projection writes coverage in the existing draw;

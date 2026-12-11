@@ -113,6 +113,26 @@ int main(int argc,char **argv) {
     check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nSoftnessPixels=513\n","SoftnessPixels");
     check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nSoftnessPixels=-1\n","SoftnessPixels");
     check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nSoftnessPixels=12.5\n","SoftnessPixels");
+    /* Soft shadows were retired on 10 December 2026. SoftnessPixels reaches the
+     * renderer only with the hidden EnableAbandonedSoftShadows flag, and the
+     * tracked template shows neither key. */
+    {
+        FILE *t=fopen(argv[1],"r");assert(t);char text[65536];size_t n=fread(text,1,sizeof text-1,t);text[n]=0;assert(!fclose(t));
+        assert(!strstr(text,"SoftnessPixels")&&!strstr(text,"EnableAbandonedSoftShadows"));
+        GPConfig soft;assert(!gp_config_read(&soft,argv[1],error,sizeof error));
+        assert(gp_config_int(&soft,"Shadows","EnableAbandonedSoftShadows")==0&&gp_config_shadow_softness(&soft)==0);
+        assert(!gp_config_set(&soft,"Shadows","SoftnessPixels","6",error,sizeof error));
+        assert(gp_config_shadow_softness(&soft)==0); /* radius alone stays hard */
+        assert(!gp_config_set(&soft,"Shadows","EnableAbandonedSoftShadows","true",error,sizeof error));
+        assert(gp_config_shadow_softness(&soft)==6);
+        assert(!gp_config_set(&soft,"Shadows","SoftnessPixels","0",error,sizeof error));
+        assert(gp_config_shadow_softness(&soft)==0); /* flag alone stays hard */
+        check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nEnableAbandonedSoftShadows=maybe\n","EnableAbandonedSoftShadows");
+        char path[]="/tmp/gp-soft-config-XXXXXX";int fd=mkstemp(path);assert(fd>=0);FILE *f=fdopen(fd,"w");assert(f);
+        fputs("[Native]\nConfigVersion=1\n[Shadows]\nEnableAbandonedSoftShadows=true\nSoftnessPixels=17\n",f);assert(!fclose(f));
+        assert(!gp_config_read(&soft,path,error,sizeof error));unlink(path);
+        assert(gp_config_shadow_softness(&soft)==17);
+    }
     check_error(&config,"[Native]\nConfigVersion=3\n","ConfigVersion");
     check_error(&config,"[Mouse]\nEnabled=true\n","ConfigVersion is required");
     check_error(&config,"[Native]\nConfigVersion=1\n[Mouse]\nSensitivityX=-1\n","SensitivityX");

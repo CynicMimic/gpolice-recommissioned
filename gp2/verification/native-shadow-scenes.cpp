@@ -1,6 +1,8 @@
 // Disc-derived controlled views. Camera/placement changes are fixture-only.
 // Each call loads a mission cache, acknowledges tutorials, lifts the player's
 // real craft above its starting surface and takes a free-camera view of it.
+#include <algorithm>
+#include <chrono>
 #include "session.hpp"
 #include <SDL.h>
 #include <cmath>
@@ -20,6 +22,66 @@ int main(int argc,char** argv)try{
     bool pressed=false;for(int i=0;i<200;++i){const unsigned pad=s.panel.screen==Screen::training&&!pressed?1:0;pressed=pad;s.field(pad);}
     s.panel.screen=Screen::flight;s.panel.hud_hidden=true;s.panel.cockpit_hidden=true;
     s.panel.radio.clear();s.panel.tutorial.clear();s.panel.debug_status.clear();s.panel.explosions.clear();
+    if(argc>=4 && std::string(argv[3])=="cockpit") {
+        // Cockpit shadows (docs/SHADOWS.md#cockpit-shadows): the pilot's own
+        // view, with a real mission craft moved 1,500 units straight above
+        // the player, then swept along the view direction so its shadow's
+        // edge crosses the cockpit. Placement changes are fixture-only.
+        s.panel.screen=Screen::flight;s.panel.hud_hidden=true;s.panel.cockpit_hidden=false;
+        s.panel.radio.clear();s.panel.tutorial.clear();s.panel.debug_status.clear();
+        s.panel.camera.reset();s.panel.external=false;
+        MissionActor* above=nullptr;
+        for(auto& a:s.scenario.actors)
+            if(a.id!=s.scenario.player_id && a.active && !a.destroyed && world.models.count(a.model) &&
+               (a.actor_class==1||a.actor_class==3||a.actor_class==4||a.actor_class==5||a.actor_class==15)){above=&a;break;}
+        if(!above)throw std::runtime_error("no mission craft to place above the player");
+        const auto view=scene_view(s.flight,false,std::nullopt);
+        const Vec3 forward{std::sin(view.yaw),0,std::cos(view.yaw)};
+        Renderer renderer(window,world,assets/"hud.bin");
+        renderer.set_presentation({true,true,true,80,true});
+        renderer.set_graphics(woj::display::AntiAliasing::off,woj::display::TextureFiltering::trilinear,
+            view_range(woj::display::Settings{}),woj::display::Haze::original,false,35);
+        auto place=[&](double ahead){above->position={s.flight.position.x+forward.x*ahead,s.flight.position.y+1500,s.flight.position.z+forward.z*ahead};};
+        place(0);
+        std::ostringstream state;s.report(state);
+        const auto radius=world.model_radii.find(above->model);
+        std::cout<<"vehicle "<<int(s.flight.inventory.vehicle)<<" caster actor "<<above->id<<" model "<<above->model<<" class "<<above->actor_class
+                 <<" radius "<<(radius==world.model_radii.end()?-1.:double(radius->second))<<" forward "<<forward.x<<' '<<forward.z<<'\n';
+        // set_shadows makes a new shadow renderer, whose first frame with a
+        // caster measures a fixed cockpit's reach. The picture is its second
+        // frame, which uses that reach, so a sweep that matches pictures of
+        // always-captured first frames shows the skipped frames lost nothing.
+        auto frame=[&](const std::string& name){renderer.frame(s.scenario,s.flight,s.panel);
+            renderer.frame(s.scenario,s.flight,s.panel);renderer.capture(out/(name+".ppm"));
+            const auto st=renderer.shadow_stats();std::cout<<name<<" casters "<<st.casters<<" cockpit "<<st.cockpit<<" draws "<<st.draws<<" cockpit_draws "<<st.cockpit_draws<<" reach "<<st.cockpit_reach<<'\n';};
+        woj::display::Settings cfg;
+        for(int setting:{0,2,3,5}){cfg.shadows=setting;renderer.set_shadows(cfg);frame("cockpit-"+std::to_string(setting));}
+        // Each position at Low and Medium: their difference is the cockpit
+        // shadow alone, plus the mission craft's shadow on the world.
+        for(int ahead=-4000;ahead<=4000;ahead+=500) {
+            place(ahead);const auto name="sweep"+std::string(ahead<0?"-":"+")+std::to_string(std::abs(ahead));
+            cfg.shadows=2;renderer.set_shadows(cfg);frame(name+"-low");
+            cfg.shadows=3;renderer.set_shadows(cfg);frame(name);
+        }
+        place(0);
+        // Worst case: the craft straight overhead. Each setting draws the
+        // same view 120 times, finishing the GPU work every frame.
+        for(int setting:{2,3}) {
+            cfg.shadows=setting;renderer.set_shadows(cfg);
+            for(int i=0;i<10;++i){renderer.frame(s.scenario,s.flight,s.panel);glFinish();}
+            std::vector<double> ms;
+            for(int i=0;i<120;++i) {
+                const auto t0=std::chrono::steady_clock::now();renderer.frame(s.scenario,s.flight,s.panel);glFinish();
+                ms.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count());
+            }
+            std::sort(ms.begin(),ms.end());
+            std::cout<<"overhead-timing setting "<<setting<<" median_ms "<<ms[ms.size()/2]<<" p90_ms "<<ms[ms.size()*9/10]<<'\n';
+        }
+        std::ostringstream after;s.report(after);
+        if(state.str()!=after.str())throw std::runtime_error("rendering changed the reported simulation state");
+        if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("GL error after GP2 cockpit scene");
+        std::cout<<"render state unchanged\n";return 0;
+    }
     const auto original=s.flight.position;
     // Ground vehicles remain close enough for leg/body contact shadows; the
     // controlled flying-craft view raises them 6,000 units above the start.

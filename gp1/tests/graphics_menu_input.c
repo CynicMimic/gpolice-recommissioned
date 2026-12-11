@@ -33,6 +33,8 @@ static int apply(const GPConfig *config,char *error,size_t size){(void)config;if
 static void init_page(void){
  memset(&s,0,sizeof s);memset(keys,0,sizeof keys);held_mouse=0;focused=1;mx=0;my=0;
  gp_config_defaults(&s.candidate);set(&s.candidate,"Native","ConfigVersion","2");gp_graphics_preset(&s.candidate,2);
+ /* Remastered, so the Blur Intensity slider is live in the row checks. */
+ set(&s.candidate,"Graphics","BlurMode","remastered");
  s.opening_fullscreen=gp_config_int(&s.candidate,"Display","Fullscreen");
  s.opened=s.preview=s.accepted=s.candidate;s.apply=apply;
  s.ready=s.active=s.seen=s.focus=1;s.generation=1;s.first=0;s.hover=-1;
@@ -65,6 +67,9 @@ int main(void){
  init_page();mouse(310,y_of(GP_GRAPHICS_FOV),1);focused=0;gp_graphics_menu_tick();assert(!s.slider);
  init_page();set(&s.candidate,"Bloom","Enabled","false");reveal(GP_GRAPHICS_BLOOM_STRENGTH);GPConfig before=s.candidate;
  click(310,y_of(GP_GRAPHICS_BLOOM_STRENGTH));click(442,y_of(GP_GRAPHICS_BLOOM_STRENGTH));assert(!memcmp(&before,&s.candidate,sizeof before));
+ /* Blur Off greys Blur Intensity out: neither its slider nor its arrows act. */
+ init_page();set(&s.candidate,"Graphics","BlurMode","off");reveal(GP_GRAPHICS_BLUR_INTENSITY);before=s.candidate;
+ click(310,y_of(GP_GRAPHICS_BLUR_INTENSITY));click(239,y_of(GP_GRAPHICS_BLUR_INTENSITY));assert(!memcmp(&before,&s.candidate,sizeof before));
  init_page();assert(mouse(466,208,0)==1);click(466,208);assert(s.first==LAST_FIRST);mouse(466,208,0);assert(s.first==LAST_FIRST);
  init_page();assert(mouse(411,228,0)==1&&highlighted(OK_ROW));assert(mouse(77,228,0)==1&&highlighted(CANCEL_ROW));
  assert(mouse(77,228,1)==2&&!s.active);assert(!applied);

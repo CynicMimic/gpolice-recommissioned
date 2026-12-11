@@ -239,6 +239,30 @@ void Renderer::release_emission() {
     if(!emission_masks_.empty())glDeleteTextures(GLsizei(emission_masks_.size()),emission_masks_.data());
     emission_masks_.clear();
     bloom_catalogue_={};
+    for(const auto& [id,name]:cockpit_lit_)glDeleteTextures(1,&name);
+    cockpit_lit_.clear();
+}
+void Renderer::register_cockpit_lit(const Sampling& sampling) {
+    auto generate=query_caps().framebuffers?reinterpret_cast<PFNGLGENERATEMIPMAPPROC>(SDL_GL_GetProcAddress("glGenerateMipmap")):nullptr;
+    for(const auto& [id,tex]:world_.textures) {
+        const auto* row=bloom::find(id);
+        if(!row || row->kind!=bloom::Kind::cockpit)continue;
+        bloom::Emission e;
+        if(bloom::emission_for(id,int(tex.width),int(tex.height),tex.rgba.data(),e)!=bloom::Match::matched)continue;
+        if(e.mask.empty())e.mask.assign(std::size_t(tex.width)*tex.height,255);
+        GLuint name=0;glGenTextures(1,&name);scene_gl::bind_texture(GL_TEXTURE_2D,name);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,sampling.min_filter);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,sampling.mag_filter);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        if(sampling.mipmaps && !generate)glTexParameteri(GL_TEXTURE_2D,GL_GENERATE_MIPMAP,GL_TRUE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_ALPHA8,int(tex.width),int(tex.height),0,GL_ALPHA,GL_UNSIGNED_BYTE,e.mask.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+        if(sampling.mipmaps && generate)generate(GL_TEXTURE_2D);
+        cockpit_lit_[id]=name;
+    }
+    scene_gl::bind_texture(GL_TEXTURE_2D,0);
 }
 // Gains and texel masks for the catalogued world textures (bloom_catalog.hpp),
 // registered for both the nearest and the filtered copy of each. Masks are
@@ -361,6 +385,7 @@ void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering f
     scene_gl::bind_texture(GL_TEXTURE_2D,0);
     }
     if(bloom())register_emission(sampling);
+    register_cockpit_lit(sampling);
 }
 
 void Renderer::light_origin(LitMesh::LightOrigin& origin) const {
@@ -514,7 +539,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
     // their light caches current and are never skipped here.
     bool capture_only=capture_only_;
     if(!capture_only && view_culling_ && !region && !cockpit && !mesh.baked_light && !transparent_replay_ &&
-       !using_motion_ && !mesh.batches.empty() && outside_view(mesh)) {
+       !mesh.batches.empty() && outside_view(mesh)) {
         if(!shadow_collect_) {
             // Leave the texture binding as the full call's final batch would.
             int material=mesh.batches.back().texture;
@@ -690,15 +715,16 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
     std::size_t span_index=0;
     for (const auto& batch : mesh.batches) {
         bool material_ready=false;
+        auto frame=[&] {
+            const auto anim=world_.animations.find(batch.texture);
+            if(anim==world_.animations.end())return batch.texture;
+            const auto& sequence=anim->second;
+            return sequence.frames[(animation_ms_/sequence.period_ms)%sequence.frames.size()];
+        };
         auto set_material=[&] {
             if(material_ready)return;
             material_ready=true;
-            int material=batch.texture;
-            const auto anim=world_.animations.find(material);
-            if (anim!=world_.animations.end()) {
-                const auto& sequence=anim->second;
-                material=sequence.frames[(animation_ms_/sequence.period_ms)%sequence.frames.size()];
-            }
+            const int material=frame();
             const auto tex=textures_.find(material);
             if (tex!=textures_.end()) {
                 glEnable(GL_TEXTURE_2D);
@@ -727,6 +753,10 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
                 if(shadow_collect_ && !skip_capture_){
                     if(!shadow_pose)shadow_pose=shadows_->pose();
                     shadows_->capture(mesh,start,size,shadow_owner_,shadow_category_,shadow_origin_,!shadow_only_,&*shadow_pose);
+                }
+                else if(cockpit_capture_) {
+                    const auto lit=cockpit_lit_.find(frame());
+                    shadows_->cockpit_capture(mesh,start,size,cockpit_painter_,lit==cockpit_lit_.end()?0:lit->second);
                 }
                 submit(start,size);
             };
@@ -1177,18 +1207,15 @@ SceneView scene_view(const Flight& flight,bool external,const std::optional<Came
 }
 
 bool Renderer::prepare_motion() {
-    if(!target_ || !scene_shader_ || !scene_shader_->features().motion)return false;
+    if(!target_ || !scene_shader_ || !scene_shader_->features().motion) {
+        static bool logged=false;
+        if(!logged)std::fprintf(stderr,"[graphics] Remastered flight blur needs OpenGL 3.0 with GLSL 1.30 motion "
+                                       "vectors, which this context lacks; flight is drawn without blur\n");
+        logged=true;
+        return false;
+    }
     int w,h;SDL_GL_GetDrawableSize(window_,&w,&h);
     return target_->prepare_motion(w,h);
-}
-bool Renderer::plan_shutter_history(const Flight& f,const Panel& p,double now,double middle,double early) {
-    const bool cabin=f.cockpit_visible && !p.external && !p.cockpit_hidden;
-    // Raptor head movement changes the actual silhouette between presentations.
-    if(cabin && f.inventory.vehicle==PlayerVehicle::raptor){target_->reset_history();return false;}
-    const auto area=layout_for(false).scene;
-    const std::array<int,12> key={area.x,area.y,area.w,area.h,int(f.inventory.vehicle),f.view_mode,
-        cabin,p.external,cockpit_completed(),bloom_on(),shadows_on(),presentation_.fov_degrees};
-    return target_->plan_history(now,middle,early,key);
 }
 namespace {
 SceneView shutter_camera(const Flight& flight,const Panel& p) {
@@ -1224,10 +1251,14 @@ void Renderer::record_shutter_open(const Scenario& sc,const Flight& f,const Pane
     if(p.asteroids)for(const auto& a:*p.asteroids)
         objects.emplace(&a,MotionPose{point(a.position),MotionRotation::basis(a.basis)});
 }
-void Renderer::motion_frame(const Scenario& sc,const Flight& f,const Panel& p,float middle,const SDL_Point* cursor) {
+void Renderer::motion_frame(const Scenario& sc,const Flight& f,const Panel& p,float rotation_share,const SDL_Point* cursor) {
     motion_.now=shutter_camera(f,p);
     motion_.now_eye=MotionRotation::eye(motion_.now.yaw,motion_.now.pitch,motion_.now.roll);
-    motion_.world=motion_.transform({},{});motion_.middle=middle;
+    // The camera keeps its whole movement but only part of its turn, so a
+    // turn reads as a gentle sweep while speed still streaks the city.
+    const auto past=MotionRotation::eye(motion_.past.yaw,motion_.past.pitch,motion_.past.roll);
+    motion_.past_eye=MotionRotation::partial(motion_.now_eye,past,std::clamp(double(rotation_share),0.,1.));
+    motion_.world=motion_.transform({},{});
     using_motion_=true;
     struct Reset {bool& active;~Reset(){active=false;}} reset{using_motion_};
     frame(sc,f,p,cursor);
@@ -1240,7 +1271,6 @@ void Renderer::warm_motion(const Scenario& sc,const Flight& f,const Panel& p) {
     if(!prepare_motion())return;
     record_shutter_open(sc,f,p);
     motion_frame(sc,f,p,1.f,nullptr);
-    reset_shutter_history();
 }
 void Renderer::motion_world() const {
     if(using_motion_){object_motion_=motion_.world;scene_shader_->motion_view(object_motion_.data(),1);}
@@ -1256,7 +1286,7 @@ void Renderer::motion_object(const void* key,const MotionPose& current) const {
     }
     scene_shader_->motion_view(object_motion_.data(),1);
 }
-void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& p,const CockpitPose* cabin) const {
+void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& p) const {
     shadow_collect_=shadow_only_=transparent_replay_=false;
     shadow_owner_=0;shadow_category_=0;shadow_effects_.clear();
     const auto scripted=scenario.scriptedView();
@@ -1439,13 +1469,13 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             if(it!=p.collision->removed_placements.end()) removed=&it->second;
         }
         if(shadows_)shadow_collect_=shadows_->begin(eye,view_range_.black);
-        // Off-camera shadow casters and motion samples can affect visible pixels.
-        // Their passes keep the complete region.
+        // Off-camera shadow casters can affect visible pixels: their pass
+        // keeps the complete region.
         const std::vector<CityVertexRange>* visible=nullptr;
         const std::vector<CityVertexRange>* field_visible=nullptr;
         // With view culling the city is drawn view-culled during shadow
         // collection too; its whole region is captured separately below.
-        if(!using_motion_ && (view_culling_ || !shadow_collect_)) {
+        if(view_culling_ || !shadow_collect_) {
             std::array<double,16> projection;
             glGetDoublev(GL_PROJECTION_MATRIX,projection.data());
             visible=&city_visibility_.at(&region.geometry).select(light_view_,projection);
@@ -1519,7 +1549,13 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         const bool vehicle=actor.actor_class==1 || actor.actor_class==3 || actor.actor_class==4 || actor.actor_class==5 || actor.actor_class==15;
         shadow_category_=actor.id==scenario.player_id?2:vehicle?3:0;
         shadow_origin_=pos;shadow_only_=hidden;
-        if(using_motion_)motion_object(&actor,actor_motion(actor,actor.id==scenario.player_id?&flight:nullptr));
+        // The flight blur ignores the player's own craft, as it ignores the
+        // cockpit (motion mode 2): it stays sharp and leaves no trail.
+        const bool own_craft=actor.id==scenario.player_id && !scenario.cinematic;
+        if(using_motion_) {
+            if(own_craft)scene_shader_->motion_view(nullptr,2);
+            else motion_object(&actor,actor_motion(actor,actor.id==scenario.player_id?&flight:nullptr));
+        }
         const double yaw=actor.id==scenario.player_id ? flight.yaw : actor.yaw;
         glPushMatrix();
         if(actor.asteroid_pose) {
@@ -1564,7 +1600,10 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         const auto glows=p.craft_glow_scales.find(actor.id);
         if(glows!=p.craft_glow_scales.end() && !hidden) {
             std::array<double,16> pose;glGetDoublev(GL_MODELVIEW_MATRIX,pose.data());
-            auto glow=[this,&actor,scales=glows->second,pose,movement=object_motion_] {if(using_motion_)scene_shader_->motion_view(movement.data(),1);glPushMatrix();glLoadMatrixd(pose.data());craft_glows(actor,scales);glPopMatrix();};
+            auto glow=[this,&actor,scales=glows->second,pose,movement=object_motion_,own_craft] {
+                if(using_motion_)scene_shader_->motion_view(own_craft?nullptr:movement.data(),own_craft?2:1);
+                glPushMatrix();glLoadMatrixd(pose.data());craft_glows(actor,scales);glPopMatrix();
+            };
             if(shadow_collect_)shadow_effects_.push_back(glow);else glow();
         }
         shadow_only_=false;
@@ -1827,8 +1866,28 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
     if(using_motion_)scene_shader_->motion_view(nullptr,2);
     if(flight.cockpit_visible && !p.external && !p.camera && !p.cockpit_hidden && !scripted && !scenario.cinematic &&
        !frame_parts::skip(Part::cockpit))
-        cockpit(cabin?*cabin:cockpit_pose(flight));
+        cockpit(cockpit_pose(flight));
     frame_parts::mark(Part::cockpit);
+}
+namespace {
+// Cockpit eye-space units per world unit, for cockpit shadows
+// (docs/SHADOWS.md#cockpit-shadows). Each PAL cockpit is drawn many times
+// larger than the craft it sits in. The Corsair and Raptor use the scales
+// their completions were matched to the exterior hulls with (docs/COCKPIT.md).
+// The others divide the cockpit's half-width by the exterior cabin's, the
+// same rule that gives 6.9 for the Raptor: Havoc SHP 3044 (3,887) over
+// SHP 3038's cabin (374), Venom over SHP 3365's cabin (1,026), Rhino
+// SHP 3658 (21,344) over its windscreen, material 786 of SHP 782 (1,005).
+double cockpit_world_scale(PlayerVehicle vehicle) {
+    switch(vehicle) {
+    case PlayerVehicle::corsair:return 16;
+    case PlayerVehicle::raptor:return 7;
+    case PlayerVehicle::rhino:return 21344./1005;
+    case PlayerVehicle::venom:return 3887./1026;
+    case PlayerVehicle::havoc:break;
+    }
+    return 3887./374;
+}
 }
 CockpitPose Renderer::cockpit_pose(const Flight& flight) const {
     return {flight.inventory.vehicle,flight.raptor.cockpit_bank,flight.raptor.cockpit_height,
@@ -1877,7 +1936,12 @@ void Renderer::cockpit(const CockpitPose& cabin) const {
         // the interior backdrop are drawn first without depth, in their stored
         // order, then the depth is cleared again, so the PAL SHP covers them
         // everywhere it draws; the frame pieces follow it. See docs/COCKPIT.md.
+        // Shadows of the craft above fall on the cockpit at Medium and above.
+        // The Raptor's cockpit bobs and banks with its head; the others are
+        // fixed about the eye, one layout per craft with or without completion.
         const bool completed=cockpit_completed();
+        cockpit_capture_=shadows_ && shadows_->cockpit_begin(cockpit_world_scale(vehicle),
+            vehicle==PlayerVehicle::raptor?-1:int(vehicle)*2+(completed?1:0));
         auto parts=[&](CockpitSlot slot) {
             if(completed)for(const auto& part:world_.cockpit_completion)
                 if(part.shape==shape && part.slot==slot)mesh(part.mesh,nullptr,nullptr,nullptr,&light);
@@ -1885,15 +1949,16 @@ void Renderer::cockpit(const CockpitPose& cabin) const {
         if(completed && std::any_of(world_.cockpit_completion.begin(),world_.cockpit_completion.end(),
                                      [&](const auto& part){return part.shape==shape &&
                                          (part.slot==CockpitSlot::hull || part.slot==CockpitSlot::backdrop);})) {
-            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_DEPTH_TEST);cockpit_painter_=true;
             parts(CockpitSlot::hull);
             parts(CockpitSlot::backdrop);
-            glEnable(GL_DEPTH_TEST);
+            cockpit_painter_=false;glEnable(GL_DEPTH_TEST);
             glClear(GL_DEPTH_BUFFER_BIT);
         }
         parts(CockpitSlot::before_centre);
         mesh(cockpit->second,nullptr,nullptr,nullptr,&light);
         parts(CockpitSlot::after_centre);
+        if(cockpit_capture_){cockpit_capture_=false;shadows_->cockpit_finish();}
     }
 }
 void Renderer::menu_frame(const Panel& panel,const SDL_Point* cursor) {
@@ -1929,7 +1994,7 @@ void Renderer::menu_frame(const Panel& panel,const SDL_Point* cursor) {
         viewport_[0]=viewport_[1]=0;viewport_[2]=w;viewport_[3]=h;
     }
 }
-void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,const SDL_Point* cursor,const ExposurePass* exposure) {
+void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,const SDL_Point* cursor) {
     if(panel.campaign || panel.frontend) {menu_frame(panel,cursor);return;}
     animation_ms_=11100+pal_clock(panel.elapsed_fields);
     int w,h;
@@ -1992,7 +2057,7 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
            (!world_.sky.stars.empty() || (!bound.s->features().haze && !bound.s->features().radial)))bound.s=nullptr;
         if(bound.s)bound.s->begin();
         frame_parts::mark(frame_parts::Part::setup);
-        scene(sc,fl,panel,exposure?&exposure->cockpit_pose:nullptr);
+        scene(sc,fl,panel);
         if(bound.s) {bound.s->end();bound.s=nullptr;}
         if(swap.on)glAlphaFunc(GL_GREATER,0.2f);
     }
@@ -2000,13 +2065,10 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
     glDisable(GL_ALPHA_TEST);
     if(offscreen) {
         const int rect[]={scene_rect.x,scene_rect.y,scene_rect.w,scene_rect.h};
-        target_->finish(motion_.middle,using_motion_?rect:nullptr);
+        target_->set_blur_intensity(blur_intensity_);
+        target_->finish(using_motion_?rect:nullptr);
     }
     if(window_msaa_)glDisable(GL_MULTISAMPLE);
-    if(exposure) {
-        exposure->shutter.compose(exposure->sample,out.x,out.y,out.w,out.h);
-        if(exposure->sample!=woj::frontend::FlightExposure::Sample::present)return;
-    }
     scene_gl::enable(GL_BLEND);
     scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     // Full-picture overlays cover the whole scene, including Hor+ side areas.

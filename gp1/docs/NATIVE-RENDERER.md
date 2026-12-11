@@ -176,6 +176,8 @@ its existing draw; volume coverage adds one stencil-tested mask draw. MSAA
 coverage resolves at the same resolution. `[Shadows] SoftnessPixels` now selects
 any whole-number radius from 0 to 512. Hard edges (0) are the parser/template
 default and checked live value; positive widths are experimental/debug only.
+*(10 December 2026: retired. `main.c` passes a radius only when the hidden
+`EnableAbandonedSoftShadows` flag is set; [retired soft shadows](SHADOWS.md#retired-soft-shadows).)*
 Six pixels retains the original 49-fetch shader. Other positive
 widths use a horizontal GPU filter into R16F and a vertical filter during receiver
 replay. Both remain full resolution and preserve exact depth/stencil protection.

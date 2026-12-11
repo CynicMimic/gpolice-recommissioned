@@ -12,6 +12,7 @@ python3 scripts/export_vehicle_shadows.py --source "$media" --output src/render/
 python3 scripts/catalog_bloom.py --data "$media"
 python3 scripts/catalog_bloom_gamma.py --data "$media"
 python3 scripts/catalog_smoke.py --data "$media" --header src/render/smoke_catalog.h --evidence evidence/smoke-catalog.json
+python3 scripts/catalog_cockpit_lit.py --data "$media" --output src/render/cockpit_lit_catalog.h --evidence evidence/cockpit-lit-catalog.json
 sha256sum --check disc-tables.sha256
 if [[ ! -d local/data-view-v2 ]]; then
     python3 scripts/asset_view.py "$media" local/data-view-v2

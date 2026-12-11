@@ -2,6 +2,8 @@
 #include "menu_target.h"
 #include "smoke_catalog.h"
 #include "bloom_gamma_catalog.h"
+#include "cockpit_lit_catalog.h"
+#include "shadows/cockpit_shadows.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,6 +270,17 @@ int gp_engine_texture_register(gp_engine_textures *cache,uint32_t handle,int nea
         int classified=gp_render_texture_emission(gpu,emitter->gain,mask,mask?pixels:0);free(mask);
         if(!classified){gp_render_texture_release(gpu);fail(error,error_size,"Emission registration failed");goto done;}
         if(getenv("GP_BLOOM_TRACE"))fprintf(stderr,"[bloom-texture] handle=%u gpu=%u gain=%.2f mask=%d\n",handle,gpu,emitter->gain,emitter->mask>=0);
+    }
+    /* Cockpit screens and lamps (docs/SHADOWS.md#cockpit-shadows): exact
+     * reviewed images, raw or under any original gamma palette. */
+    const gp_cockpit_lit_asset *lit=hud||font?NULL:gp_cockpit_lit_match(d.width,d.height,image.rgba,image.bytes);
+    if(lit){
+        size_t pixels=(size_t)d.width*d.height;uint8_t *mask=malloc(pixels);
+        if(!mask){gp_render_texture_release(gpu);fail(error,error_size,"Cockpit lit mask allocation failed");goto done;}
+        for(size_t i=0;i<pixels;i++)mask[i]=(gp_cockpit_lit_masks[lit->mask+i/8]>>(i%8)&1)?255:0;
+        int registered=gp_render_texture_cockpit_lit(gpu,mask,pixels,GP_COCKPIT_LIT_GAIN);free(mask);
+        if(!registered){gp_render_texture_release(gpu);fail(error,error_size,gp_render_error());goto done;}
+        if(getenv("GP_BLOOM_TRACE"))fprintf(stderr,"[cockpit-lit] handle=%u gpu=%u size=%ux%u\n",handle,gpu,d.width,d.height);
     }
     int diffuse=gp_smoke_image(d.width,d.height,image.rgba,image.bytes);
     if(diffuse&&!gp_render_texture_diffuse_smoke(gpu,1)){

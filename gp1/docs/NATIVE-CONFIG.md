@@ -5,6 +5,9 @@ milliseconds from 1 to 100) gives the game a fixed clock for repeatable benchmar
 no INI key, writes no setting and is experimental; leave it unset for play. The route commands
 `until-no-world` and `until-world` wait for the mission start. [Benchmark settings (reference)](HISTORICAL-REFERENCES.md#ref-7be603d867d6)
 · [Fixed clock](BENCH-DETERMINISM-20261209.md#fixed-clock)
+*(11 December 2026: `GP_BENCH_PACE_MS`, with the fixed clock, also holds each gameplay frame to a
+fixed wall-clock pace, for comparing guest memory between builds of different speed. Benchmark
+only. [Pace](BENCH-DETERMINISM-20261209.md#fixed-clock))*
 
 The [Control Setup guide](CONTROL-SETUP.md) describes the active binding sections, existing CFG import, atomic saves and current defaults. The earlier shortcut assignments in this document are historical.
 
@@ -28,7 +31,11 @@ resolution, 80° FOV, SMAA and Trilinear filtering. The semantic controls derive
 old renderer fields; avoid editing old sampler/AA aliases in schema 2. HUD,
 menu presentation apply in-game without restarting. Gamma, traffic and
 animated-texture selection apply on the next mission load. The six agreed personal
-preferences and Display FPS remain independent of presets. Display FPS uses
+preferences and Display FPS remain independent of presets. The modern flight shutter
+reads `[Graphics] BlurMode = off|remastered` and defaults to Off. *(11 December 2026:
+`[Graphics] BlurIntensity = 10..100`, default 100, sets the length of Remastered's
+trails. Blur Mode and Blur Intensity are independent of presets too.)*
+[Flight blur configuration (reference)](HISTORICAL-REFERENCES.md#ref-dcbc540f5793). Display FPS uses
 `Overlay.ShowFPS`, appears only during gameplay, and keeps a fixed 24-pixel
 cell height. V-Sync is `VSyncMode=off|on`. Racc and its INI section are removed. Schema-1 descriptions below remain
 compatibility/reference information; their former live graphics values are
@@ -108,7 +115,8 @@ absent options; it does not overwrite an existing user file. The historical valu
 | `Shadows.Setting` | `1` (legacy Enabled migrates on read) | `5` | `5` |
 | `Shadows.DrawDistancePercent` | `100` | `100` | `100` |
 | `Shadows.OpacityPercent` | `70` | `70` | `70` |
-| `Shadows.SoftnessPixels` | `0` | `0` | `0` |
+| `Shadows.SoftnessPixels` | `0` | absent since 10 December 2026 (was `0`) | `0` |
+| `Shadows.EnableAbandonedSoftShadows` | `false` | absent (hidden) | absent |
 | `Graphics.TextureFilterMode` | `crisp-anisotropic` | `nearest` | `nearest` |
 | `Graphics.Anisotropy` | `2` | `4` | `4` |
 | `Graphics.MSAASamples` | `2` | `2` | `2` |
@@ -218,7 +226,8 @@ zero hides them. These keys are separate from the Camera section's overall draw
 range. See [SHADOWS.md](SHADOWS.md#ini-coverage-and-distance) for the mode table,
 source-backed classification and fade behavior. `OpacityPercent=0..100` controls all shadow modes and defaults to 70
 (the same 179/255 enhanced coverage as before) and `SoftnessPixels=0` keeps hard edges. Positive widths remain debug
-experiments. An old Enabled=true/false maps to Setting=5/1 only when Setting is
+experiments *(retired 10 December 2026: they apply only with the hidden `EnableAbandonedSoftShadows=true`;
+[retired soft shadows](SHADOWS.md#retired-soft-shadows))*. An old Enabled=true/false maps to Setting=5/1 only when Setting is
 absent; an explicit Setting always wins. With neither key, parser fallback 1
 preserves the original projection. Renderer
 selection does not change keyboard, mouse or controller settings.
@@ -295,6 +304,17 @@ For a diagnostic launch, `GP_SHADOW_BACKEND=cpu` selects the retained CPU path;
 `stencil` explicitly selects the normal path. Other values fail configuration.
 This environment choice is not persisted. See [SHADOWS.md](SHADOWS.md) for the
 complete implementation, receiver limits and recovery route.
+
+**Retired 10 December 2026.** Soft shadows were abandoned, because hard shadows suit
+G-Police's look and its technical limits better. `SoftnessPixels` and the new hidden
+boolean `EnableAbandonedSoftShadows` (default `false`) are both schema keys with
+status 2, so the configuration report labels them `retired`. Neither is in the
+templates. `gp_config_shadow_softness` passes `SoftnessPixels` to the renderer only
+when the flag is `true`, and passes 0 otherwise. To try the abandoned feather, add
+`EnableAbandonedSoftShadows = true` and `SoftnessPixels = 6` to `[Shadows]`. Players
+built before this change reject the flag as an unknown option. [Retired soft
+shadows](SHADOWS.md#retired-soft-shadows) explains the reasoning and the messages.
+The rest of this passage describes the feather itself, which is unchanged.
 
 Since 2026-11-03 GPU shadows have an adjustable inward feather. The current file,
 template and parser fallback use `OpacityPercent = 70`, converted internally to 179/255

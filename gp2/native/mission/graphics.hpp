@@ -208,17 +208,23 @@ public:
     // skips the emission target (the debug Toggle bloom uses it).
     void set_bloom_strength(int strength) {bloom_strength_=strength;}
     int bloom_strength() const {return bloom_strength_;}
+    // [Graphics] BlurIntensity for the following motion frames, 10..100 percent
+    // of the longest Remastered trails (docs/FRONTEND-BLUR.md).
+    void set_blur_intensity(int percent) {blur_share_=float(percent<10?10:percent>100?100:percent)/100.f;}
     int samples() const {return samples_;}
     const std::vector<std::string>& notes() const {return notes_;}
+    // Allocates the Remastered flight blur's motion vectors, tiles and
+    // programs for a w x h drawable; false when the context cannot run them.
+    bool prepare_motion(int w,int h);
     // Binds the framebuffer the 3D scene is drawn into for a w x h drawable.
     // Returns false (and leaves the window bound) when the mode is Off.
-    bool prepare_motion(int w,int h);
-    void reset_history();
-    bool plan_history(double now_ms,double middle_ms,double early_ms,const std::array<int,12>& view);
+    // motion: also record motion vectors (attachment 2) for the flight blur.
     bool begin(int w,int h,bool motion=false);
     // Resolves the scene into the window's back buffer, leaves framebuffer 0
-    // bound and restores the fixed-function state the renderer expects.
-    void finish(float shutter_middle=0,const int* scene_rect=nullptr);
+    // bound and restores the fixed-function state the renderer expects. With
+    // recorded motion and the scene rectangle (x, y, w, h) it applies the
+    // flight blur (docs/FRONTEND-BLUR.md).
+    void finish(const int* scene_rect=nullptr);
     // Interface bloom (docs/BLOOM.md#interface-bloom), after finish() and the
     // HUD: begin_interface binds the cleared emission target for a second HUD
     // pass and returns false when bloom is not drawing this frame;
@@ -232,8 +238,10 @@ public:
 private:
     display::AntiAliasing mode_=display::AntiAliasing::off;
     int samples_=0;
-    bool bloom_=false,motion_capable_=false;
+    bool bloom_=false,motion_capable_=false,motion_reported_=false;
+    std::string motion_unavailable_;
     int bloom_strength_=0;
+    float blur_share_=1.f;
     std::vector<std::string> notes_;
     std::unique_ptr<Impl> impl_;
 };

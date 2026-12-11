@@ -10,7 +10,9 @@
 #include <vector>
 
 namespace woj::mission::bloom {
-enum class Kind : std::uint8_t { windows, lights, billboards, effects, barriers, halos };
+// cockpit (10 December 2026): cockpit screens and lamps. Their lit texels
+// also stay out of the cockpit shadows (docs/SHADOWS.md#cockpit-shadows).
+enum class Kind : std::uint8_t { windows, lights, billboards, effects, barriers, halos, cockpit };
 enum class Rule : std::uint8_t { full, bright, red, cool, warm, chromatic, neutral, signal };
 struct Rect { int left, top, right, bottom; };   // texels; right and bottom exclusive
 struct Source {

@@ -15,7 +15,6 @@
 #include "fragments.hpp"
 #include "destruction_feedback.hpp"
 #include "display_layout.hpp"
-#include "frontend_blur.hpp"
 #include "flight_motion.hpp"
 #include "graphics.hpp"
 #include "hud_phosphor.hpp"
@@ -190,6 +189,10 @@ class Renderer {
     // the shadow collector without lighting or drawing it.
     bool view_culling_=true;
     mutable bool capture_only_=false, skip_capture_=false;
+    // Cockpit shadows (docs/SHADOWS.md#cockpit-shadows): while the cockpit is
+    // drawn, its opaque ranges go to the cockpit pass; painter marks the
+    // completed hull and backdrop, drawn without depth.
+    mutable bool cockpit_capture_=false, cockpit_painter_=false;
     mutable std::unordered_map<const WorldMesh*,float> mesh_radius_;
     bool outside_view(const WorldMesh&) const;
     mutable std::uint64_t shadow_owner_=0;
@@ -201,10 +204,17 @@ class Renderer {
     // strength and the session switch (debug Toggle bloom).
     std::vector<GLuint> emission_masks_;
     int bloom_strength_=0;
+    int blur_intensity_=100;
     bool bloom_switch_=true;
     struct BloomCatalogue { int matched=0, different=0, masked=0; } bloom_catalogue_{};
     void release_emission();
     void register_emission(const Sampling&);
+    // Cockpit screens and lamps (bloom catalogue kind cockpit): an alpha mask
+    // of each texture's lit texels, sampled like the scene textures, for every
+    // renderer tier with or without bloom. The cockpit shadow pass leaves those
+    // texels unshaded (docs/SHADOWS.md#cockpit-shadows).
+    std::unordered_map<int,GLuint> cockpit_lit_;
+    void register_cockpit_lit(const Sampling&);
     int viewport_[4]{};
     Presentation presentation_{};
     DisplayLayout layout_{};
@@ -284,7 +294,7 @@ class Renderer {
     void flight_instruments(const Scenario&, const Flight&, const Panel&) const;
     void hud(const Scenario&, const Flight&, const Panel&,bool colour_pass=true) const;
     mutable HudPhosphor phosphor_;
-    void scene(const Scenario&,const Flight&,const Panel&,const CockpitPose* cockpit_pose) const;
+    void scene(const Scenario&,const Flight&,const Panel&) const;
     void cockpit(const CockpitPose&) const;
     void actor_mesh(const MissionActor&,const Flight* player,int clock) const;
     void craft_glows(const MissionActor&,const std::array<int,4>&) const;
@@ -346,19 +356,17 @@ public:
     void use_monitor(Monitor& monitor) {monitor_=&monitor;}
     void menu_frame(const Panel&,const SDL_Point* cursor=nullptr);
     CockpitPose cockpit_pose(const Flight&) const;
+    // Remastered flight blur (docs/FRONTEND-BLUR.md). prepare_motion reports
+    // whether this context can draw it. record_shutter_open keeps the poses at
+    // the start of the exposure; motion_frame draws the presented pose with
+    // motion vectors and the trail gather. rotation_share (0..1) is how much
+    // of the camera's own turn across the exposure blurs the picture.
     bool prepare_motion();
-    void reset_shutter_history() {if(target_)target_->reset_history();}
-    bool plan_shutter_history(const Flight&,const Panel&,double now_ms,double middle_ms,double early_ms);
     void record_shutter_open(const Scenario&,const Flight&,const Panel&);
-    void motion_frame(const Scenario&,const Flight&,const Panel&,float middle,const SDL_Point* cursor);
+    void motion_frame(const Scenario&,const Flight&,const Panel&,float rotation_share,const SDL_Point* cursor);
     // One Remastered-blur frame before flight, discarded (docs/FRAME-RATE.md#first-flight-frame).
     void warm_motion(const Scenario&,const Flight&,const Panel&);
-    struct ExposurePass {
-        woj::frontend::FlightExposure& shutter;
-        woj::frontend::FlightExposure::Sample sample;
-        const CockpitPose& cockpit_pose;
-    };
-    void frame(const Scenario&,const Flight&,const Panel&,const SDL_Point* cursor=nullptr,const ExposurePass* exposure=nullptr);
+    void frame(const Scenario&,const Flight&,const Panel&,const SDL_Point* cursor=nullptr);
     std::array<double,2> frontend_point(int window_x,int window_y) const;
     int frontend_hit(const Panel::Frontend&,int window_x,int window_y) const;
     float frontend_width(std::string_view,bool heading=false,float tracking=0) const;
@@ -402,6 +410,8 @@ public:
     // True when bloom was requested and is available.
     bool bloom() const {return target_ && target_->bloom() && scene_shader_ && scene_shader_->features().bloom;}
     int bloom_strength() const {return bloom_strength_;}
+    // [Graphics] BlurIntensity, 10..100: how long the Remastered trails are.
+    void set_blur_intensity(int percent) {blur_intensity_=percent;}
     // Session switch, as the first game's Toggle bloom; the strength is kept.
     void set_shadows(const display::Settings&);
     bool shadows_on() const {return shadows_ && shadows_->on();}

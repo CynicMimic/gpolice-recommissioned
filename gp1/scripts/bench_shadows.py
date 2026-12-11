@@ -31,7 +31,9 @@ UNTIMED = ('-', 'boot', 'intro', 'load', 'end')
 MODES = {
     'off': {'Shadows.Setting': '0', 'Shadows.SoftnessPixels': '0'},
     'hard': {'Shadows.Setting': '5', 'Shadows.SoftnessPixels': '0'},
-    'soft': {'Shadows.Setting': '5', 'Shadows.SoftnessPixels': '6'},
+    # Soft shadows were retired on 10 December 2026; the hidden flag unlocks the
+    # abandoned feather for comparison (docs/SHADOWS.md#retired-soft-shadows).
+    'soft': {'Shadows.Setting': '5', 'Shadows.EnableAbandonedSoftShadows': 'true', 'Shadows.SoftnessPixels': '6'},
     # Graphics Setup tiers (docs/SHADOWS.md): Medium, the template's, casts from
     # mission vehicles only; High adds civilian traffic (9 December 2026).
     'medium': {'Shadows.Setting': '3', 'Shadows.SoftnessPixels': '0'},

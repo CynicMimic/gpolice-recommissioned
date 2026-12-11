@@ -586,6 +586,26 @@
     "abi": "arguments",
     "source": "src/render/native_render.c"
   },
+  "gp_resident_world_faces": {
+    "abi": "publish",
+    "source": "src/render/resident_world.c",
+    "via": [
+      "gp_native_engine_textured_submit",
+      "gp_engine_texture_register"
+    ]
+  },
+  "gp_resident_world_faces_done": {
+    "abi": "arguments",
+    "source": "src/render/resident_world.c"
+  },
+  "gp_resident_world_linked": {
+    "abi": "arguments",
+    "source": "src/render/resident_world.c"
+  },
+  "gp_resident_world_linked_done": {
+    "abi": "arguments",
+    "source": "src/render/resident_world.c"
+  },
   "gp_resource_overrides_loaded": {
     "abi": "arguments",
     "source": "src/resource_overrides_runtime.c"
@@ -710,5 +730,13 @@
   "gp_world_traffic_table": {
     "abi": "arguments",
     "source": "src/world_options.c"
+  },
+  "gp_native_shadow_live_cockpit_begin": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_live.c"
+  },
+  "gp_native_shadow_live_cockpit_finish": {
+    "abi": "arguments",
+    "source": "src/render/shadows/native_shadow_live.c"
   }
 }

@@ -34,6 +34,16 @@ typedef struct {
     int emits_fan;
 } gp_engine_textured_material_result;
 
+/* The OEM words a textured face's material events read, besides the owner's
+ * own words: 579604-579618 (opacity enable, opacity, fog words), 5429B8-5429C4
+ * (blend pairs), 5796A0 (alpha capability), the texture record's byte +5 and
+ * the texture object's byte +6. Rewrite 3 (11 December 2026): the resident
+ * world path reads them straight from guest memory. */
+typedef struct {
+    uint32_t opacity_fog[6], blend[4], alpha_capability;
+    uint8_t texture_flags5, face_flags6;
+} gp_engine_material_words;
+
 /* Indexed 499138/499608/49B5E4/49B5F4 and linked
  * 498430/498440/49A668/49A678, including their distinct event order.
  * Preserves untouched/inherited cache bits. No draw-class inference or GL

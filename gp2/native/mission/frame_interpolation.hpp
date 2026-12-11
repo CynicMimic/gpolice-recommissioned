@@ -84,8 +84,17 @@ public:
         else older_.reset();
         previous_=capture(s);valid_=true;
     }
-    bool draw(Session&,Renderer&,woj::frontend::FlightExposure&,display::BlurMode,
-              double alpha,const SDL_Point* cursor=nullptr);
+    bool draw(Session&,Renderer&,display::BlurMode,double alpha,const SDL_Point* cursor=nullptr);
+
+    // Remastered flight blur (docs/FRONTEND-BLUR.md#remastered-flight-blur).
+    // `fields` is how long the shutter stays open before the presented pose,
+    // in 20 ms fields; `rotation` the share of the camera's own turn in it.
+    struct Shutter {double fields=0,rotation=0;};
+    // speed: the player's speed in original world units per second; impact:
+    // the camera-shake impact, 0..1.
+    static Shutter shutter(double speed,double impact);
+    // The player's speed at the presented time, from the stored fields.
+    double speed(const Session&,double alpha) const;
     // Forget the previous field, for example after the loop skipped time.
     void reset() {valid_=false;older_.reset();}
 

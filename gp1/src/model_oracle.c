@@ -108,7 +108,10 @@ static void guest_dump_pass(void) {
             bytes += dump_size[r];
         }
         fclose(f);
-        fprintf(stderr, "[guest-dump] game pass %u: %zu ranges, %llu bytes\n", gd.want[i], n, (unsigned long long)bytes);
+        /* The guest stack below esp is free; a comparison can leave it out
+         * (esp is current: the frame end arrives through a publishing entry). */
+        fprintf(stderr, "[guest-dump] game pass %u: %zu ranges, %llu bytes, esp=%08x\n", gd.want[i], n,
+                (unsigned long long)bytes, g_esp);
     }
 }
 static void pass_observer(void) {

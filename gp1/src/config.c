@@ -176,6 +176,9 @@ int gp_config_int(const GPConfig *config,const char *section,const char *key) {
     const char *v=gp_config_string(config,section,key);
     if(!v)return 0;if(!strcasecmp(v,"true"))return 1;if(!strcasecmp(v,"false"))return 0;return (int)strtol(v,NULL,10);
 }
+int gp_config_shadow_softness(const GPConfig *config) {
+    return gp_config_int(config,"Shadows","EnableAbandonedSoftShadows")?gp_config_int(config,"Shadows","SoftnessPixels"):0;
+}
 void gp_config_report(const GPConfig *config,FILE *out) {
     for(size_t i=0;i<COUNT;i++){
         const char *status=schema[i].active==2?"retired":schema[i].active?"active":"pending";

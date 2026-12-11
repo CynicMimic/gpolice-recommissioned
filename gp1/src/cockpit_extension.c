@@ -1,6 +1,7 @@
 /* Minimal model-space cockpit additions. Enabled by default; GP_COCKPIT_EXTENSION=0 provides a diagnostic opt-out. */
 #include "cockpit_extension.h"
 #include "render/engine_geometry.h"
+#include "render/engine_live_material.h"
 #include "win32hle.h"
 #include <math.h>
 #include <stdlib.h>
@@ -71,6 +72,7 @@ static void draw_facets(uint32_t tr,unsigned start,unsigned end){
   }
   for(unsigned j=1;j+1<n;j++){indices[ni++]=0;indices[ni++]=j;indices[ni++]=j+1;}
   const uint8_t fog[3]={0};
+  gp_native_material_cockpit_draw(0,0,verts,n,indices,ni);
   if(!gp_render_draw_material(&material,0,verts,n,indices,ni,1,fog)){fprintf(stderr,"[cockpit-extension] %s\n",gp_render_error());abort();}
  }
 }

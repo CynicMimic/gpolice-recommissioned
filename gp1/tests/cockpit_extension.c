@@ -35,6 +35,8 @@ static void check_marked(const gp_render_vertex *v,const uint32_t *ix,size_t cou
   }
  }
 }
+/* Cockpit shadows capture the extension's fills; nothing is captured here. */
+void gp_native_material_cockpit_draw(uint32_t t,int c,const gp_render_vertex *v,size_t n,const uint32_t *i,size_t ni){(void)t;(void)c;(void)v;(void)n;(void)i;(void)ni;}
 int gp_render_draw_material(const gp_render_material *m,uint32_t tex,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float vis,const uint8_t fog[3]){
  assert(m&&m->blend==GP_BLEND_OFF&&!m->depth_test&&!m->depth_write&&!tex&&vis==1&&fog);
  assert(n>=3&&n<=6&&ni==3*(n-2));

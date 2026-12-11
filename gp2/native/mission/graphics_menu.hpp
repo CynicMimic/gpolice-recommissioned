@@ -6,7 +6,7 @@ namespace woj::mission {
 
 class GraphicsMenu {
 public:
-    enum Row { preset, window_mode, resolution, blur, fov, vsync, aa, filtering, gamma, depth,
+    enum Row { preset, window_mode, resolution, blur, blur_intensity, fov, vsync, aa, filtering, gamma, depth,
                bloom, intensity, shadows, opacity, haze, traffic, hud, menus,
                detail, unlocked, fps, cancel, ok };
     static constexpr int visible_rows=GP_LIST_VISIBLE;
@@ -20,6 +20,7 @@ public:
     static const char* label(Row);
     std::string value(Row) const;
     int index(Row) const;
+    int minimum(Row) const;
     int maximum(Row) const;
     bool enabled(Row) const;
     bool available(Row,int choice) const;

@@ -1,6 +1,8 @@
 #pragma once
 #include "player_view.hpp"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <unordered_map>
 
 namespace woj::mission {
@@ -32,6 +34,21 @@ struct MotionRotation {
         auto r=eye(yaw,pitch,roll);for(int i=6;i<9;++i)r.m[i]=-r.m[i];
         return r.transpose();
     }
+    // The rotation `share` of the way from `from` to `to`, about one axis.
+    static MotionRotation partial(const MotionRotation& from,const MotionRotation& to,double share) {
+        const auto r=to*from.transpose();
+        const auto& a=r.m;
+        const double cosine=std::clamp((a[0]+a[4]+a[8]-1)/2,-1.,1.),angle=std::acos(cosine);
+        const double sine=std::sin(angle);
+        // No turn, or a half turn whose axis this cannot recover: keep `to`.
+        if(sine<1e-9)return angle<1?from:to;
+        Vec3 axis{(a[7]-a[5])/(2*sine),(a[2]-a[6])/(2*sine),(a[3]-a[1])/(2*sine)};
+        const double t=share*angle,c=std::cos(t),s=std::sin(t),v=1-c;
+        const MotionRotation turn{{c+axis.x*axis.x*v,axis.x*axis.y*v-axis.z*s,axis.x*axis.z*v+axis.y*s,
+                                   axis.y*axis.x*v+axis.z*s,c+axis.y*axis.y*v,axis.y*axis.z*v-axis.x*s,
+                                   axis.z*axis.x*v-axis.y*s,axis.z*axis.y*v+axis.x*s,c+axis.z*axis.z*v}};
+        return turn*from;
+    }
 };
 struct MotionPose {Vec3 position{};MotionRotation rotation{};};
 struct FlightMotion {
@@ -40,7 +57,6 @@ struct FlightMotion {
     MotionRotation past_eye{},now_eye{};
     std::unordered_map<const void*,MotionPose> objects;
     Matrix world{};
-    float middle=0;
     static Vec3 difference(Vec3 a,Vec3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
     Matrix transform(const MotionPose& old,const MotionPose& current) const {
         const MotionRotation relative=old.rotation.m==current.rotation.m ? MotionRotation{} : old.rotation*current.rotation.transpose();

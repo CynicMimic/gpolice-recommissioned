@@ -59,6 +59,9 @@ struct gp_vehicle_shadows {
     uint32_t *identity_slots;
     unsigned identity_bits;
     uint16_t *pose_slots;
+    /* Cockpit shadows: the player's owner and the blocker scratch. */
+    uint32_t cockpit_player;
+    double (*cockpit_blockers)[3][3];size_t cockpit_blockers_capacity;
 };
 static int index_enabled(void){
     static int enabled=-1;
@@ -131,7 +134,7 @@ void gp_vehicle_shadows_player(gp_vehicle_shadows *s,uint32_t identity){
 void gp_vehicle_shadows_destroy(gp_vehicle_shadows *s){
     if(!s)return;
     if(s->casters)for(unsigned i=0;i<s->capacity;i++)free(s->casters[i].pieces);
-    free(s->casters);free(s->receivers);free(s->batch);free(s->identity_slots);free(s->pose_slots);
+    free(s->casters);free(s->receivers);free(s->batch);free(s->identity_slots);free(s->pose_slots);free(s->cockpit_blockers);
     for(unsigned i=0;i<POSES;i++)free(s->poses[i].pieces);
     gp_native_shadow_surfaces_destroy(s->surfaces);
     gp_native_shadow_mesh_destroy(s->mesh);
@@ -412,4 +415,74 @@ int gp_vehicle_shadows_add_offscreen(gp_vehicle_shadows *s,uint32_t model,const 
     if(!gp_native_shadow_surfaces_overlap(s->surfaces,minx-1,maxx+1,minz-1,maxz+1,
         origin[1]+fmax(0,floor)+32))return 0;
     return gp_vehicle_shadows_add(s,model,source,origin,basis,scale);
+}
+
+size_t gp_vehicle_shadows_cockpit_casters(gp_vehicle_shadows *s,unsigned opacity,uint32_t player,
+    gp_cockpit_caster *out,size_t capacity){
+    if(!s||!s->camera_ready)return 0;
+    s->cockpit_player=player;
+    size_t n=0;
+    for(unsigned i=0;i<s->capacity;i++){
+        const Caster *c=&s->casters[i];
+        if(c->frame!=s->frame||!c->valid||c->player||(player&&c->owner==player))continue;
+        /* The same faded opacity as gp_vehicle_shadows_submit. */
+        unsigned alpha=opacity;
+        if(s->distance_set)alpha=(unsigned)lround(opacity*gp_shadow_distance_fade(c->origin,
+            s->camera.position,s->distance,s->distance_fade));
+        if(!alpha)continue;
+        if(n<capacity){
+            gp_cockpit_caster *o=&out[n];
+            o->vertices=c->source->vertices;o->triangles=c->source->triangles;
+            o->nv=c->source->nv;o->nt=c->source->nt;
+            memcpy(o->origin,c->origin,sizeof o->origin);memcpy(o->basis,c->basis,sizeof o->basis);
+            o->scale=c->scale;o->ceiling=caster_ceiling(c);o->opacity=alpha;o->owner=c->owner;
+        }
+        n++;
+    }
+    return n;
+}
+int gp_vehicle_shadows_cockpit_near(const gp_vehicle_shadows *s,unsigned opacity,uint32_t player,
+    const int32_t eye[3],double reach){
+    if(!s||!s->camera_ready||!eye)return 0;
+    for(unsigned i=0;i<s->capacity;i++){
+        const Caster *c=&s->casters[i];
+        if(c->frame!=s->frame||!c->valid||c->player||(player&&c->owner==player))continue;
+        if(!(caster_ceiling(c)-eye[1]>-reach))continue;
+        /* The footprint as gp_cockpit_shadows_finish finds it: the exact
+         * transformed vertex bounds. The GPU backend keeps them per pose. */
+        double b[4];
+        if(s->stencil)memcpy(b,c->bounds,sizeof b);
+        else{
+            b[0]=b[2]=INFINITY;b[1]=b[3]=-INFINITY;
+            for(unsigned v=0;v<c->source->nv;v++){
+                double p[3]={0};
+                for(unsigned j=0;j<3;j++)for(unsigned k=0;k<3;k++)
+                    p[j]+=c->source->vertices[v][k]*c->scale/256.*c->basis[k*3+j]/16384.;
+                b[0]=fmin(b[0],p[0]);b[1]=fmax(b[1],p[0]);b[2]=fmin(b[2],p[2]);b[3]=fmax(b[3],p[2]);
+            }
+        }
+        if(b[1]+c->origin[0]-eye[0]<-reach||b[0]+c->origin[0]-eye[0]>reach||
+           b[3]+c->origin[2]-eye[2]<-reach||b[2]+c->origin[2]-eye[2]>reach)continue;
+        unsigned alpha=opacity;
+        if(s->distance_set)alpha=(unsigned)lround(opacity*gp_shadow_distance_fade(c->origin,
+            s->camera.position,s->distance,s->distance_fade));
+        if(alpha)return 1;
+    }
+    return 0;
+}
+int gp_vehicle_shadows_cockpit_blockers(void *context,double minx,double maxx,double minz,double maxz,
+    double floor,double ceiling,uint32_t owner,double (**out)[3][3],size_t *count){
+    gp_vehicle_shadows *s=context;*out=NULL;*count=0;
+    if(!s||!s->camera_ready)return 0;
+    for(;;){
+        size_t found=0;
+        if(gp_native_shadow_surfaces_blockers(s->surfaces,minx,maxx,minz,maxz,floor,ceiling,owner,s->cockpit_player,
+            s->cockpit_blockers,s->cockpit_blockers_capacity,&found)){*out=s->cockpit_blockers;*count=found;return 1;}
+        if(found<=s->cockpit_blockers_capacity)return 0; /* collector unusable */
+        size_t capacity=s->cockpit_blockers_capacity?s->cockpit_blockers_capacity:256;
+        while(capacity<found)capacity*=2;
+        double (*p)[3][3]=realloc(s->cockpit_blockers,capacity*sizeof *p);
+        if(!p)return 0;
+        s->cockpit_blockers=p;s->cockpit_blockers_capacity=capacity;
+    }
 }

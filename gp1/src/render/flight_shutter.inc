@@ -1,18 +1,39 @@
-/* World-only film exposure. Two sharp colour surfaces ping-pong so that the
- * current framebuffer is never sampled while attached for drawing. */
+/* Remastered flight blur (docs/FLIGHT-BLUR.md). The world's depth gives each
+ * pixel's movement across the exposure; the sharp world is copied once and the
+ * gather writes the blurred world back before the cockpit and HUD draw. */
 #include "flight_shutter_glsl.h"
-enum { SHARP_A, SHARP_B, MOTION, QUARTER_MAX, TILE_MAX, NEIGHBOUR_MAX, SHUTTER_TARGETS };
+enum { SHARP, MOTION, BLOCK_MAX, TILE_MAX, NEIGHBOUR_MAX, SHUTTER_TARGETS };
 enum { VELOCITY_PASS, REDUCE_PASS, GATHER_PASS, SHUTTER_PROGRAMS };
+/* The first reduction takes 8 x 8 pixel blocks; the longest trail at Blur
+ * Intensity 100 % is this share of the drawable height, as in the sequel.
+ * 100 % doubles every displacement the exposure records, so it has twice the
+ * 10 December 2026 trails and 50 % has them. */
+enum { SHUTTER_BLOCK=8 };
+static const float shutter_longest_trail=.06f,shutter_full_gain=2.f;
+/* Player speeds (original units per second) where the shutter starts to open
+ * and where it is fully open: the Havoc cruises at about 30,800 under full
+ * thrust (Mission 1, docs/FLIGHT-BLUR.md). The sequel's craft are faster, so
+ * its thresholds are higher; the curve is the same. */
+#define SHUTTER_SLOW 2700.f
+#define SHUTTER_FAST 30000.f
 static struct {
     GLuint texture[SHUTTER_TARGETS], fbo[SHUTTER_TARGETS], depth, program[SHUTTER_PROGRAMS];
-    GLint projection, planes, rotation, translation, bounds, reduce_stage, pixels, scene_rect, interval, middle_time;
-    int width,height,view[4],logical_w,logical_h,samples,write,valid,pending,failed;
+    GLint projection, planes, rotation, translation, bounds, craft_matrix, craft_offset, craft_low, craft_high;
+    GLint reduce_stage, reduce_block, pixels, reduce_longest;
+    GLint scene_rect, gather_pixels, gather_longest, tile_size;
+    int width,height,view[4],logical_w,logical_h,samples,valid,pending,failed,tile_block;
+    float longest;
     Uint32 last_world_ms;
     float impact;
     gp_shutter_pose current,previous;
 } shutter;
 static int shutter_enabled;
+/* [Graphics] BlurIntensity as a share of the longest trails, 0.1..1. */
+static float shutter_share=1.f;
 static void shutter_reset(void){shutter.valid=shutter.pending=0;}
+void gp_render_shutter_intensity(int percent){
+    shutter_share=(percent<10?10:percent>100?100:percent)/100.f;
+}
 void gp_render_shutter_enable(int enabled){
     if(shutter_enabled!=!!enabled){shutter_reset();shutter.failed=0;}
     shutter_enabled=!!enabled;
@@ -22,9 +43,18 @@ void gp_render_shutter_pose(const gp_shutter_pose *pose){
     if(!pose){shutter_reset();return;}
     shutter.current=*pose;shutter.pending=1;
 }
+/* The legacy renderer cannot run the shutter, and Graphics Setup greys the
+ * row out there. A settings file that still asks for it draws as Off. */
+static void shutter_legacy_frame(void){
+    static int logged;
+    if(shutter_enabled&&!logged){
+        logged=1;
+        fprintf(stderr,"[shutter] Remastered flight blur needs the OpenGL 3.0 renderer; the legacy renderer draws flight without blur\n");
+    }
+}
 static void shutter_begin(void){
     /* GP1 opens auxiliary render frames between successive flight worlds. Only
-     * a complete world owns a history sample or can invalidate its pose. */
+     * a complete world owns a pose or can invalidate the previous one. */
     shutter.pending=0;
     if(!shutter_enabled && shutter.width)shutter_close();
 }
@@ -66,54 +96,128 @@ static int shutter_allocate(int w,int h){
             shutter.rotation=gl_GetUniformLocation(p,"eyeToPrevious");
             shutter.translation=gl_GetUniformLocation(p,"eyeOffset");
             shutter.bounds=gl_GetUniformLocation(p,"sceneRect");
+            shutter.craft_matrix=gl_GetUniformLocation(p,"craftFromEye");
+            shutter.craft_offset=gl_GetUniformLocation(p,"craftOffset");
+            shutter.craft_low=gl_GetUniformLocation(p,"craftLow");
+            shutter.craft_high=gl_GetUniformLocation(p,"craftHigh");
         }else if(i==REDUCE_PASS){
             shutter_sampler(p,"vectors",0);shutter.pixels=gl_GetUniformLocation(p,"viewportPixels");
-            shutter.reduce_stage=gl_GetUniformLocation(p,"stage");
+            shutter.reduce_stage=gl_GetUniformLocation(p,"stage");shutter.reduce_block=gl_GetUniformLocation(p,"block");
+            shutter.reduce_longest=gl_GetUniformLocation(p,"maximumLength");
         }else{
-            shutter_sampler(p,"sceneImage",0);shutter_sampler(p,"motionImage",1);
-            shutter_sampler(p,"tileImage",2);shutter_sampler(p,"previousScene",3);
-            shutter.scene_rect=gl_GetUniformLocation(p,"sceneRect");shutter.interval=gl_GetUniformLocation(p,"frameToShutter");
-            gl_Uniform2f(gl_GetUniformLocation(p,"viewportScale"),1,1);
-            shutter.middle_time=gl_GetUniformLocation(p,"middleTime");
+            shutter_sampler(p,"sceneImage",0);shutter_sampler(p,"motionImage",1);shutter_sampler(p,"tileImage",2);
+            shutter.scene_rect=gl_GetUniformLocation(p,"sceneRect");
+            shutter.gather_pixels=gl_GetUniformLocation(p,"viewportPixels");
+            shutter.gather_longest=gl_GetUniformLocation(p,"maximumLength");
+            shutter.tile_size=gl_GetUniformLocation(p,"tileSize");
         }
     }
+    /* A tile is at least the longest trail at full intensity: the 3 x 3
+     * tiles around a pixel hold every surface whose trail can reach it, at
+     * any Blur Intensity. */
+    shutter.longest=fmaxf(4.f,shutter_longest_trail*h);
+    shutter.tile_block=(int)ceilf(shutter.longest/SHUTTER_BLOCK);
+    if(shutter.tile_block<1)shutter.tile_block=1;
+    const int tile=SHUTTER_BLOCK*shutter.tile_block;
     gl_ActiveTexture(GL_TEXTURE0);
     if(r.info.samples){gl_GenTextures(1,&shutter.depth);shutter_texture(shutter.depth,GL_DEPTH24_STENCIL8,w,h);}
     gl_GenTextures(SHUTTER_TARGETS,shutter.texture);gl_GenFramebuffers(SHUTTER_TARGETS,shutter.fbo);
     for(int i=0;i<SHUTTER_TARGETS;i++){
-        int div=i>=TILE_MAX?16:i==QUARTER_MAX?4:1;
-        shutter_texture(shutter.texture[i],i<MOTION?GL_RGB8:GL_RGBA16F,(w+div-1)/div,(h+div-1)/div);
+        int div=i>=TILE_MAX?tile:i==BLOCK_MAX?SHUTTER_BLOCK:1;
+        shutter_texture(shutter.texture[i],i==SHARP?GL_RGB8:GL_RGBA16F,(w+div-1)/div,(h+div-1)/div);
         gl_BindFramebuffer(GL_FRAMEBUFFER,shutter.fbo[i]);
         gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,shutter.texture[i],0);
-        if(i<MOTION && shutter.depth)gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,shutter.depth,0);
+        if(i==SHARP && shutter.depth)gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,shutter.depth,0);
         if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Flight shutter framebuffer incomplete");
     }
     shutter.width=w;shutter.height=h;
-    fprintf(stderr,"[shutter] Remastered flight blur %dx%d, 4/10/14 ms world exposure\n",w,h);
+    fprintf(stderr,"[shutter] Remastered flight blur %dx%d: trails up to %.0f px at full intensity, %d px tiles\n",w,h,shutter.longest,tile);
     return check_gl("flight shutter allocation");
 }
-/* Invert the actual projection basis. It can contain scale as well as rotation. */
-static int shutter_transform(const gp_shutter_pose *a,const gp_shutter_pose *b,float rot[9],float offset[3]){
-    double m[3][3],co[3][3],prior[3][3];
-    for(int i=0;i<3;i++)for(int j=0;j<3;j++){m[i][j]=a->basis[3*j+i]/16384.;prior[i][j]=b->basis[3*j+i]/16384.;}
+/* The exposure before the presented world, in milliseconds, and the share of
+ * the camera's own turn within it. Hovering keeps a short 4 ms shutter; it
+ * opens smoothly to 10 ms towards full speed. A hit opens it towards 19 ms
+ * and lets the whole turn blur. Same curve as the sequel's FrameInterpolation::shutter. */
+static void shutter_exposure(float speed,float impact,float *ms,float *rotation){
+    const float slow=SHUTTER_SLOW,fast=SHUTTER_FAST;
+    float x=fminf(1.f,fmaxf(0.f,(speed-slow)/(fast-slow))),ramp=x*x*(3-2*x);
+    float fields=.2f+.3f*ramp;
+    impact=fminf(1.f,fmaxf(0.f,impact));
+    fields+=(.95f-fields)*impact;
+    *ms=20.f*fields;*rotation=.35f+.65f*impact;
+}
+/* m[i][j] = basis[3j+i] / 16384: the eye's world-to-eye rotation and the
+ * craft's model-to-world rotation share this layout. */
+static void shutter_basis(const int16_t basis[9],double m[3][3]){
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++)m[i][j]=basis[3*j+i]/16384.;
+}
+static int shutter_invert(double m[3][3],double out[3][3]){
+    double co[3][3];
     for(int i=0;i<3;i++)for(int j=0;j<3;j++)
         co[i][j]=m[(i+1)%3][(j+1)%3]*m[(i+2)%3][(j+2)%3]-m[(i+1)%3][(j+2)%3]*m[(i+2)%3][(j+1)%3];
     double det=m[0][0]*co[0][0]+m[0][1]*co[0][1]+m[0][2]*co[0][2];
     if(fabs(det)<1e-8)return 0;
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++)out[i][j]=co[j][i]/det;
+    return 1;
+}
+static int shutter_craft_known(const gp_shutter_pose *p){return p->craft_high[0]>p->craft_low[0];}
+/* Eye space to the craft's own axes: local = A * eye + b, with
+ * world = eye position + inverse(view) * eye and local = inverse(C) * (world - craft). */
+static int shutter_craft(const gp_shutter_pose *a,float matrix[9],float offset[3]){
+    double view[3][3],craft[3][3],from_eye[3][3],to_craft[3][3];
+    shutter_basis(a->basis,view);shutter_basis(a->craft_basis,craft);
+    if(!shutter_invert(view,from_eye)||!shutter_invert(craft,to_craft))return 0;
     for(int i=0;i<3;i++){
-        double t=0;
-        for(int k=0;k<3;k++)t+=prior[i][k]*((double)a->position[k]-b->position[k]);
-        offset[i]=(float)t;
-        if(fabs(t)>131072)return 0;
+        double b=0;
+        for(int k=0;k<3;k++)b+=to_craft[i][k]*((double)a->position[k]-a->craft[k]);
+        offset[i]=(float)b;
         for(int j=0;j<3;j++){
-            double value=0;for(int k=0;k<3;k++)value+=prior[i][k]*co[j][k]/det;
-            rot[j*3+i]=(float)value;
+            double v=0;for(int k=0;k<3;k++)v+=to_craft[i][k]*from_eye[k][j];
+            matrix[j*3+i]=(float)v;
         }
     }
-    return rot[0]+rot[4]+rot[8]>2.5f;
+    return 1;
+}
+/* Invert the actual projection basis; it can contain scale as well as
+ * rotation. rot and offset map the presented eye to the shutter-opening eye.
+ * The camera keeps its whole movement but only `share` of its turn, so a turn
+ * reads as a gentle sweep while speed still streaks the city. */
+static int shutter_transform(const gp_shutter_pose *a,const gp_shutter_pose *b,double share,float rot[9],float offset[3]){
+    double m[3][3],inverse[3][3],prior[3][3],turn[3][3],step[3];
+    shutter_basis(a->basis,m);shutter_basis(b->basis,prior);
+    if(!shutter_invert(m,inverse))return 0;
+    /* turn = prior * inverse(m): the camera's own turn across the exposure. */
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        double value=0;for(int k=0;k<3;k++)value+=prior[i][k]*inverse[k][j];
+        turn[i][j]=value;
+    }
+    if(turn[0][0]+turn[1][1]+turn[2][2]<=2.5)return 0;
+    double cosine=fmin(1,fmax(-1,(turn[0][0]+turn[1][1]+turn[2][2]-1)/2)),angle=acos(cosine),sine=sin(angle);
+    double partial[3][3]={{1,0,0},{0,1,0},{0,0,1}};
+    if(sine>1e-9){
+        double ax=(turn[2][1]-turn[1][2])/(2*sine),ay=(turn[0][2]-turn[2][0])/(2*sine),az=(turn[1][0]-turn[0][1])/(2*sine);
+        double t=share*angle,c=cos(t),s=sin(t),v=1-c;
+        double q[3][3]={{c+ax*ax*v,ax*ay*v-az*s,ax*az*v+ay*s},{ay*ax*v+az*s,c+ay*ay*v,ay*az*v-ax*s},{az*ax*v-ay*s,az*ay*v+ax*s,c+az*az*v}};
+        memcpy(partial,q,sizeof q);
+    }
+    /* offset = partial * m * (a - b): the movement seen from the damped eye. */
+    for(int i=0;i<3;i++){
+        step[i]=0;for(int k=0;k<3;k++)step[i]+=m[i][k]*((double)a->position[k]-b->position[k]);
+    }
+    for(int i=0;i<3;i++){
+        double t=0;for(int k=0;k<3;k++)t+=partial[i][k]*step[k];
+        offset[i]=(float)t;
+        if(fabs(t)>131072)return 0;
+        for(int j=0;j<3;j++)rot[j*3+i]=(float)partial[i][j];
+    }
+    return 1;
 }
 static void shutter_bind(int unit,GLuint texture){
     gl_ActiveTexture(GL_TEXTURE0+unit);gl_BindTexture(GL_TEXTURE_2D,texture);
+}
+static double shutter_distance(const int32_t a[3],const int32_t b[3]){
+    double x=(double)a[0]-b[0],y=(double)a[1]-b[1],z=(double)a[2]-b[2];
+    return sqrt(x*x+y*y+z*z);
 }
 static int shutter_composite(void){
     if(!gp_render_shutter_enabled()||!shutter.pending||r.frame_phase!=GP_RENDER_GAME)return 1;
@@ -132,51 +236,72 @@ static int shutter_composite(void){
     }
     int view[]={r.info.x,h-r.info.y-r.info.height,r.info.width,r.info.height};
     unsigned dt=a.time_ms-b.time_ms;
-    float rot[9],offset[3];
     Uint32 host_ms=SDL_GetTicks();
+    int valid=a.focal_x>0&&a.focal_y>0&&a.near_z>0&&a.far_z>a.near_z;
+    if(!valid){shutter_reset();goto restore;}
     int usable=shutter.valid&&host_ms-shutter.last_world_ms<=250&&dt>0&&dt<=150&&a.mission==b.mission&&a.player==b.player&&
         a.focal_x==b.focal_x&&a.focal_y==b.focal_y&&a.origin_x==b.origin_x&&a.origin_y==b.origin_y&&
         a.near_z==b.near_z&&a.far_z==b.far_z&&r.info.samples==shutter.samples&&
         r.info.logical_width==shutter.logical_w&&r.info.logical_height==shutter.logical_h&&
-        !memcmp(view,shutter.view,sizeof view)&&shutter_transform(&a,&b,rot,offset);
-    int valid=a.focal_x>0&&a.focal_y>0&&a.near_z>0&&a.far_z>a.near_z;
-    if(!valid){shutter_reset();goto restore;}
-    const GLenum colour=GL_COLOR_ATTACHMENT0;
-    gl_Disable(GL_SCISSOR_TEST);gl_BindFramebuffer(GL_READ_FRAMEBUFFER,scene->framebuffer);
-    gl_ReadBuffer(colour);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,shutter.fbo[shutter.write]);
-    gl_BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT|(usable && r.info.samples?GL_DEPTH_BUFFER_BIT:0),GL_NEAREST);
+        !memcmp(view,shutter.view,sizeof view);
+    float rot[9],offset[3],exposure=0,share=0;
     if(usable){
         /* The OEM health counter has 5001 units at full health. A 10% hit
-         * reaches the sequel's longest shutter. Decay in simulation time. */
+         * reaches the longest shutter. Decay in simulation time. */
         float hit=fminf(1.f,fmaxf(0.f,((float)b.health-(float)a.health)/500.f));
         shutter.impact=fmaxf(hit,fmaxf(0.f,shutter.impact-dt/100.f));
-        float middle=10.f+9.f*shutter.impact,earliest=fminf(20.f,middle*1.4f);
+        /* Speed from the player's craft, or the eye when the craft is unknown. */
+        double moved=shutter_craft_known(&a)&&shutter_craft_known(&b)?shutter_distance(a.craft,b.craft):shutter_distance(a.position,b.position);
+        shutter_exposure((float)(moved*1000./dt),shutter.impact,&exposure,&share);
+        static int trace=-1;if(trace<0)trace=getenv("GP_SHUTTER_TRACE")!=NULL;
+        if(trace)fprintf(stderr,"[shutter] t=%u dt=%u speed=%.0f exposure=%.1fms turn=%.2f intensity=%.0f%% craft=%d\n",
+                         a.time_ms,dt,moved*1000./dt,exposure,share,shutter_share*100,shutter_craft_known(&a));
+        usable=shutter_transform(&a,&b,share,rot,offset);
+    }
+    if(usable){
+        const GLenum colour=GL_COLOR_ATTACHMENT0;
+        gl_Disable(GL_SCISSOR_TEST);gl_BindFramebuffer(GL_READ_FRAMEBUFFER,scene->framebuffer);
+        gl_ReadBuffer(colour);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,shutter.fbo[SHARP]);
+        gl_BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT|(r.info.samples?GL_DEPTH_BUFFER_BIT:0),GL_NEAREST);
         float sx=(float)view[2]/(w*(float)r.info.logical_width),sy=(float)view[3]/(h*(float)r.info.logical_height);
         float x0=(view[0]+.5f)/w,y0=(view[1]+.5f)/h,x1=(view[0]+view[2]-.5f)/w,y1=(view[1]+view[3]-.5f)/h;
+        /* The player's craft in the presented eye; no box when it is unknown. */
+        float craft_matrix[9]={1,0,0,0,1,0,0,0,1},craft_offset[3]={0,0,0},low[3]={0,0,0},high[3]={0,0,0};
+        if(shutter_craft_known(&a)&&shutter_craft(&a,craft_matrix,craft_offset))
+            for(int i=0;i<3;i++){low[i]=a.craft_low[i];high[i]=a.craft_high[i];}
         gl_Viewport(0,0,w,h);gl_Disable(GL_DEPTH_TEST);gl_DepthMask(GL_FALSE);
         gl_Disable(GL_BLEND);gl_Disable(GL_STENCIL_TEST);gl_Disable(GL_CULL_FACE);gl_Disable(GL_POLYGON_OFFSET_FILL);
         gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);gl_BindVertexArray(r.vao);
         gl_BindFramebuffer(GL_FRAMEBUFFER,shutter.fbo[MOTION]);gl_UseProgram(shutter.program[VELOCITY_PASS]);
         shutter_bind(0,r.info.samples?shutter.depth:scene->depth);
         gl_Uniform4f(shutter.projection,(float)view[0]/w+a.origin_x*sx,(float)(view[1]+view[3])/h-a.origin_y*sy,a.focal_x*.5f*sx,a.focal_y*.5f*sy);
-        gl_Uniform4f(shutter.planes,a.near_z*16.f,a.far_z*16.f,earliest/dt,0);
+        gl_Uniform4f(shutter.planes,a.near_z*16.f,a.far_z*16.f,exposure/dt,0);
         gl_UniformMatrix3fv(shutter.rotation,1,GL_FALSE,rot);gl_Uniform3f(shutter.translation,offset[0],offset[1],offset[2]);
-        gl_Uniform4f(shutter.bounds,x0,y0,x1,y1);gl_DrawArrays(GL_TRIANGLES,0,3);
-        gl_UseProgram(shutter.program[REDUCE_PASS]);gl_Uniform2f(shutter.pixels,w,h);
+        gl_Uniform4f(shutter.bounds,x0,y0,x1,y1);
+        gl_UniformMatrix3fv(shutter.craft_matrix,1,GL_FALSE,craft_matrix);gl_Uniform3f(shutter.craft_offset,craft_offset[0],craft_offset[1],craft_offset[2]);
+        gl_Uniform3f(shutter.craft_low,low[0],low[1],low[2]);gl_Uniform3f(shutter.craft_high,high[0],high[1],high[2]);
+        gl_DrawArrays(GL_TRIANGLES,0,3);
+        /* The fastest and second motions of each 8 x 8 block, tile and tile
+         * neighbourhood. Blur Intensity scales every displacement and the
+         * longest trail. */
+        const float gain=shutter_full_gain*shutter_share,longest=shutter.longest*shutter_share;
+        gl_UseProgram(shutter.program[REDUCE_PASS]);gl_Uniform2f(shutter.pixels,gain*w,gain*h);
+        gl_Uniform1f(shutter.reduce_longest,longest);
+        const int tile=SHUTTER_BLOCK*shutter.tile_block,blocks[]={SHUTTER_BLOCK,shutter.tile_block,3},divs[]={SHUTTER_BLOCK,tile,tile};
         for(int i=0;i<3;i++){
-            int div=i?16:4;gl_Viewport(0,0,(w+div-1)/div,(h+div-1)/div);
-            gl_BindFramebuffer(GL_FRAMEBUFFER,shutter.fbo[QUARTER_MAX+i]);shutter_bind(0,shutter.texture[MOTION+i]);
-            gl_Uniform1i(shutter.reduce_stage,i);gl_DrawArrays(GL_TRIANGLES,0,3);
+            gl_Viewport(0,0,(w+divs[i]-1)/divs[i],(h+divs[i]-1)/divs[i]);
+            gl_BindFramebuffer(GL_FRAMEBUFFER,shutter.fbo[BLOCK_MAX+i]);shutter_bind(0,shutter.texture[MOTION+i]);
+            gl_Uniform1i(shutter.reduce_stage,i);gl_Uniform1i(shutter.reduce_block,blocks[i]);gl_DrawArrays(GL_TRIANGLES,0,3);
         }
         gl_BindFramebuffer(GL_FRAMEBUFFER,scene->framebuffer);gl_DrawBuffers(1,&colour);
         gl_Viewport(0,0,w,h);gl_UseProgram(shutter.program[GATHER_PASS]);
-        gl_Uniform4f(shutter.scene_rect,x0,y0,x1,y1);gl_Uniform1f(shutter.interval,dt/earliest);
-        gl_Uniform1f(shutter.middle_time,middle/earliest);
-        shutter_bind(0,shutter.texture[shutter.write]);shutter_bind(1,shutter.texture[MOTION]);
-        shutter_bind(2,shutter.texture[NEIGHBOUR_MAX]);shutter_bind(3,shutter.texture[1-shutter.write]);
+        gl_Uniform4f(shutter.scene_rect,x0,y0,x1,y1);gl_Uniform2f(shutter.gather_pixels,gain*w,gain*h);
+        gl_Uniform1f(shutter.gather_longest,longest);gl_Uniform1i(shutter.tile_size,tile);
+        shutter_bind(0,shutter.texture[SHARP]);shutter_bind(1,shutter.texture[MOTION]);
+        shutter_bind(2,shutter.texture[NEIGHBOUR_MAX]);
         gl_DrawArrays(GL_TRIANGLES,0,3);
     }else shutter.impact=0;
-    shutter.previous=a;shutter.last_world_ms=host_ms;shutter.valid=1;shutter.pending=0;shutter.write=1-shutter.write;
+    shutter.previous=a;shutter.last_world_ms=host_ms;shutter.valid=1;shutter.pending=0;
     memcpy(shutter.view,view,sizeof view);shutter.samples=r.info.samples;
     shutter.logical_w=r.info.logical_width;shutter.logical_h=r.info.logical_height;
 restore:

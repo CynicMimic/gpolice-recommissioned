@@ -424,52 +424,47 @@ FrameInterpolation::Applied::~Applied() {
     if(session_)FrameInterpolation::write(*session_,original_);
 }
 
-// Draw exposure samples in simulation time. The same shutter covers the same
-// motion regardless of how often the window is presented.
-bool FrameInterpolation::draw(Session& s,Renderer& renderer,
-                              woj::frontend::FlightExposure& shutter,display::BlurMode mode,
+FrameInterpolation::Shutter FrameInterpolation::shutter(double speed,double impact) {
+    // Hovering keeps a short 4 ms shutter, so only fast traffic and quick
+    // turns soften. It opens smoothly to 10 ms at the Havoc's full-thrust
+    // cruise (about 45,400 units per second on Back on Patrol).
+    constexpr double slow=4000,fast=45000;
+    const double x=std::clamp((speed-slow)/(fast-slow),0.,1.),ramp=x*x*(3-2*x);
+    Shutter out{.2+.3*ramp,.35};
+    // A hit opens the shutter towards 19 ms and lets the whole shake blur,
+    // the remastered form of the original game's impact feedback.
+    impact=std::clamp(impact,0.,1.);
+    out.fields+=(.95-out.fields)*impact;
+    out.rotation+=(1-out.rotation)*impact;
+    return out;
+}
+
+double FrameInterpolation::speed(const Session& s,double alpha) const {
+    constexpr double fields_per_second=50;
+    auto distance=[](Vec3 a,Vec3 b){return std::sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z));};
+    const double now=distance(previous_.flight.position,s.flight.position)*fields_per_second;
+    if(!older_ || older_->fields+1!=previous_.fields || spread(older_->flight.position,previous_.flight.position)>teleport)
+        return now;
+    // Blend the two field speeds, so the shutter changes smoothly across a field.
+    const double before=distance(older_->flight.position,previous_.flight.position)*fields_per_second;
+    return before+(now-before)*std::clamp(alpha,0.,1.);
+}
+
+// The exposure is measured in simulation time. The same shutter covers the
+// same motion regardless of how often the window is presented.
+bool FrameInterpolation::draw(Session& s,Renderer& renderer,display::BlurMode mode,
                               double alpha,const SDL_Point* cursor) {
-    using Sample=woj::frontend::FlightExposure::Sample;
-    if(mode==display::BlurMode::remastered && can_expose(s)) {
-        const double impact=s.panel.camera_shake.blur_shock?
-            std::clamp(s.panel.camera_shake.amplitude/450.,0.,1.):0.;
-        const double duration=.5+.45*impact;
-        const double earliest=std::min(1.,duration*1.4);
-        if(renderer.prepare_motion()) {
-            if(renderer.plan_shutter_history(s.flight,s.panel,(double(s.fields)-1+alpha)*20.,duration*20.,earliest*20.)) {
-                const auto pose=apply(s,alpha,true);
-                renderer.frame(s.scenario,s.flight,s.panel,cursor);
-                return stats().blended;
-            }
-            {
-                const auto pose=apply(s,alpha-earliest,true);
-                renderer.record_shutter_open(s.scenario,s.flight,s.panel);
-            }
-            const auto pose=apply(s,alpha,true);
-            renderer.motion_frame(s.scenario,s.flight,s.panel,float(duration/earliest),cursor);
-            return stats().blended;
+    if(mode==display::BlurMode::remastered && can_expose(s) && renderer.prepare_motion()) {
+        const double impact=s.panel.camera_shake.blur_shock?s.panel.camera_shake.amplitude/450.:0.;
+        const auto open=shutter(speed(s,alpha),impact);
+        {
+            const auto pose=apply(s,alpha-open.fields,true);
+            renderer.record_shutter_open(s.scenario,s.flight,s.panel);
         }
-        const auto rect=renderer.layout_for(false).output;
-        if(shutter.prepare(rect.w,rect.h)) {
-            // Hold the cockpit at the leading pose throughout the exposure.
-            // Relative engine and aircraft motion still comes from each field.
-            const auto cockpit=[&] {
-                const auto pose=apply(s,alpha,true);
-                return renderer.cockpit_pose(s.flight);
-            }();
-            auto sample=[&](Sample pass,double lag) {
-                const auto pose=apply(s,alpha-lag,true);
-                const Renderer::ExposurePass exposure{shutter,pass,cockpit};
-                renderer.frame(s.scenario,s.flight,s.panel,cursor,&exposure);
-            };
-            sample(Sample::near,duration*.4);
-            sample(Sample::highlights,std::min(1.,duration*1.4));
-            sample(Sample::middle,duration);
-            sample(Sample::present,0);
-            return stats().blended;
-        }
+        const auto pose=apply(s,alpha,true);
+        renderer.motion_frame(s.scenario,s.flight,s.panel,float(open.rotation),cursor);
+        return stats().blended;
     }
-    renderer.reset_shutter_history();
     if(alpha<1) {
         const auto pose=apply(s,alpha);
         renderer.frame(s.scenario,s.flight,s.panel,cursor);

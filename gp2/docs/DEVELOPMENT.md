@@ -1,10 +1,27 @@
 # Weapons of Justice public development record
 
+<a id="beta-3-blur-shadows"></a>
+
+## 11 December 2026 · Speed-scaled flight blur, Blur Intensity, cockpit shadows and hard shadow edges
+
+The `beta-3` branch carries this work and replaces `performance-rewrite`. It is not a release; `main` still holds the Beta 2 source. Unlike the shadow rewrites below, these changes alter the picture on purpose, as options.
+
+* **Remastered flight blur grows with speed.** **Options → Graphics Setup → Blur Mode → Remastered (Beta)** now blurs the world more the faster you fly. It keeps the cockpit sharp, and in third-person view the player's own craft too ([frontend_blur.cpp](../native/mission/frontend_blur.cpp), [shutter_shader.hpp](../native/mission/shutter_shader.hpp)). The first game uses the same technique.
+* **Blur Intensity.** `[Graphics] BlurIntensity`, 10–100 with a default of 100, sets the length of the trails. 100 is twice the 10 December blur, which is now 50. The row follows Blur Mode in Graphics Setup and is greyed out unless Blur Mode is Remastered and post-processing is available. `./play --blur-intensity N` applies a value for one launch, and `--set-display` saves it ([display_config.cpp](../native/mission/display_config.cpp), [graphics_menu.cpp](../native/mission/graphics_menu.cpp), [play](../play), [template](../config/GPoliceWOJ.ini)).
+* **Shadow names and cockpit shadows.** Graphics Setup names the shadow choices as the first game does: Off (0), Low (1 or 2), Medium (3), High (4) and Extreme (5). Medium and above also shade the inside of the cockpit, at the caster's real size, when a craft is above you. The cockpit's screens and lamps stay bright and glow in the bloom. `WOJ_COCKPIT_SHADOWS=off` turns off only the cockpit part for one launch ([shadows.cpp](../native/mission/shadows.cpp), [render.cpp](../native/mission/render.cpp), [bloom_catalog.cpp](../native/mission/bloom_catalog.cpp)).
+* **Soft shadows retired.** Shadow edges are always hard. A visual review found that the unfinished feathering:
+  * kept a hard but fainter outline;
+  * faded with camera distance;
+  * depended on resolution rather than height;
+  * cost about four times as much as hard shadows.
+
+  G-Police casts its shadows straight down by convention, and hard edges suit its look and technical limits better. `[Shadows] SoftnessPixels` (0–512 drawable pixels) now applies only with the hidden `EnableAbandonedSoftShadows = true`.
+
 <a id="shadow-rewrites"></a>
 
 ## 10 December 2026 · Faster vehicle shadows and no stall on the first flight frame
 
-The `performance-rewrite` branch carries this work. It is not a release; `main` still holds the Beta 2 source. Pictures are unchanged.
+The `performance-rewrite` branch carries this work. It is not a release; `main` still holds the Beta 2 source. Pictures are unchanged. *(11 December 2026: now on `beta-3`, which replaces `performance-rewrite`.)*
 
 * **Vehicle shadows cost less CPU time.** The same three ideas as the first game's shadow work are adapted to [shadows.cpp](../native/mission/shadows.cpp).
   * Receiver capture stores one copy of each pose instead of two matrices per captured range, and finds its sources and range bounds through hash tables.

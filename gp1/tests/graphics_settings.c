@@ -12,6 +12,18 @@ int main(void){
  set(&c,"Graphics","BlurMode","remastered");
  gp_graphics_label(&c,GP_GRAPHICS_BLUR,blur_label,sizeof blur_label);
  assert(!strcmp(blur_label,"Remastered (Beta)"));
+ /* Blur Intensity: 10..100 %, 100 the strongest and the default. It sets
+  * Remastered's trails only, so Off greys it out and keeps the value. */
+ assert(gp_config_int(&c,"Graphics","BlurIntensity")==100&&!gp_graphics_disabled(&c,GP_GRAPHICS_BLUR_INTENSITY));
+ gp_graphics_label(&c,GP_GRAPHICS_BLUR_INTENSITY,blur_label,sizeof blur_label);assert(!strcmp(blur_label,"100%"));
+ assert(!gp_graphics_can_step(&c,GP_GRAPHICS_BLUR_INTENSITY,1)&&gp_graphics_step(&c,GP_GRAPHICS_BLUR_INTENSITY,-1));
+ assert(gp_config_int(&c,"Graphics","BlurIntensity")==99);
+ set(&c,"Graphics","BlurIntensity","10");assert(!gp_graphics_can_step(&c,GP_GRAPHICS_BLUR_INTENSITY,-1));
+ {char e[256];assert(gp_config_set(&c,"Graphics","BlurIntensity","9",e,sizeof e)&&gp_config_set(&c,"Graphics","BlurIntensity","101",e,sizeof e));}
+ assert(gp_config_int(&c,"Graphics","BlurIntensity")==10);
+ set(&c,"Graphics","BlurMode","off");
+ {GPConfig old=c;assert(gp_graphics_disabled(&c,GP_GRAPHICS_BLUR_INTENSITY)&&!gp_graphics_step(&c,GP_GRAPHICS_BLUR_INTENSITY,1));assert(!memcmp(&old,&c,sizeof c));}
+ set(&c,"Graphics","BlurMode","remastered");set(&c,"Graphics","BlurIntensity","100");
  const char *sections[]={"Display","Camera","Graphics","Graphics","Bloom","Shadows"};
  const char *keys[]={"Width","FOVDegrees","VSyncMode","GammaCorrection","Strength","OpacityPercent"};
  const char *values[]={"1920","83","on","+6","41","37"};
@@ -30,7 +42,7 @@ int main(void){
   if(gp_graphics_disabled(&c,row)){assert(!gp_graphics_step(&c,row,1));assert(!memcmp(&c,&old,sizeof c));continue;}
   int direction=gp_graphics_can_step(&c,row,1)?1:-1;
   assert(gp_graphics_step(&c,row,direction));
-  if(row==GP_GRAPHICS_WINDOW_MODE||row==GP_GRAPHICS_BLUR||row==GP_GRAPHICS_FOV||row==GP_GRAPHICS_VSYNC||row==GP_GRAPHICS_GAMMA||row==GP_GRAPHICS_BLOOM_STRENGTH||row==GP_GRAPHICS_SHADOW_OPACITY||row==GP_GRAPHICS_FPS)assert(gp_graphics_identify(&c)==p);else assert(gp_graphics_identify(&c)==-1);
+  if(row==GP_GRAPHICS_WINDOW_MODE||row==GP_GRAPHICS_BLUR||row==GP_GRAPHICS_BLUR_INTENSITY||row==GP_GRAPHICS_FOV||row==GP_GRAPHICS_VSYNC||row==GP_GRAPHICS_GAMMA||row==GP_GRAPHICS_BLOOM_STRENGTH||row==GP_GRAPHICS_SHADOW_OPACITY||row==GP_GRAPHICS_FPS)assert(gp_graphics_identify(&c)==p);else assert(gp_graphics_identify(&c)==-1);
  }
  /* Every finite control stops at both ends without wrapping or changing bytes. */
  for(int row=0;row<GP_GRAPHICS_COUNT;row++){
@@ -89,6 +101,7 @@ int main(void){
  gp_graphics_capabilities(1,0,1,0,1);
  assert(gp_graphics_disabled(&c,GP_GRAPHICS_BLOOM));
  assert(gp_graphics_disabled(&c,GP_GRAPHICS_BLUR));
+ set(&c,"Graphics","BlurMode","remastered");assert(gp_graphics_disabled(&c,GP_GRAPHICS_BLUR_INTENSITY));
  assert(!gp_graphics_value_available(&c,GP_GRAPHICS_AA));
  assert(!gp_graphics_value_available(&c,GP_GRAPHICS_HAZE));
  assert(gp_graphics_step(&c,GP_GRAPHICS_AA,1));
@@ -101,6 +114,7 @@ int main(void){
  gp_graphics_capabilities(4,1,1,1,1);
  assert(!gp_graphics_disabled(&c,GP_GRAPHICS_BLOOM));
  assert(!gp_graphics_disabled(&c,GP_GRAPHICS_BLUR));
+ assert(!gp_graphics_disabled(&c,GP_GRAPHICS_BLUR_INTENSITY));
  /* OpenGL 2.1 whose fragment limit cannot hold the haze program (R300/R400):
   * Atmospheric is unavailable and the Extreme preset keeps original haze. */
  set(&c,"Native","OpenGLVersion","2.1");set(&c,"Graphics","Haze","original");

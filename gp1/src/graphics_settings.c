@@ -11,10 +11,11 @@
 #include <string.h>
 const char *const gp_graphics_presets[]={"original","low","medium","high","extreme"};
 const GPGraphicsOption gp_graphics_options[GP_GRAPHICS_COUNT]={
- {"Preset","Graphics","Preset","original|low|medium|high|extreme","Original|Low|Medium|High|Extreme","Preserves resolution, blur, FOV, V-Sync, gamma and both intensity sliders.",0,0},
+ {"Preset","Graphics","Preset","original|low|medium|high|extreme","Original|Low|Medium|High|Extreme","Preserves resolution, blur, FOV, V-Sync, gamma, intensity and opacity sliders.",0,0},
  {"Window Mode","Display","Fullscreen","false|true","Windowed|Fullscreen","Choose how the selected resolution fills the display.",0,0},
  {"Resolution","Display","ResolutionMode",NULL,NULL,"Desktop or a mode supported by this display. Keep or revert within 15 seconds.",0,0},
- {"Blur Mode","Graphics","BlurMode","off|remastered","Off|Remastered (Beta)","Flight motion blur. Keeps cockpit instruments sharp. Requires the modern renderer.",0,0},
+ {"Blur Mode","Graphics","BlurMode","off|remastered","Off|Remastered (Beta)","Blur grows with flight speed; cockpit, HUD and craft stay sharp. Modern renderer.",0,0},
+ {"Blur Intensity","Graphics","BlurIntensity",NULL,NULL,"Remastered trail length; 100% is strongest. Remembered while Blur Mode is Off.",10,100},
  {"Field of View","Camera","FOVDegrees",NULL,NULL,"Horizontal angle at 4:3. Wider screens show more at the sides.",70,90},
  {"V-Sync","Graphics","VSyncMode","off|on","Off|On","Synchronises presentation with display refresh to reduce tearing.",0,0},
  {"Anti-Aliasing","Graphics","AntiAliasing","off|smaa|msaa2|msaa4","Off|SMAA|MSAA 2x|MSAA 4x","Smooths world edges. The menu remains sharp.",0,0},
@@ -80,7 +81,7 @@ int gp_graphics_identify(const GPConfig *c){
   if(same)return p;
  }return -1;
 }
-int gp_graphics_disabled(const GPConfig *c,int row){return (row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
+int gp_graphics_disabled(const GPConfig *c,int row){return (row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_BLUR_INTENSITY&&(gp_config_legacy_renderer(c)||strcmp(gp_config_string(c,"Graphics","BlurMode"),"remastered")))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
 int gp_graphics_value_available(const GPConfig *c,int row){
  if(gp_graphics_disabled(c,row))return 0;
  const GPGraphicsOption *o=&gp_graphics_options[row];

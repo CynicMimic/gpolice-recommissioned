@@ -73,6 +73,9 @@ int gp_render_scene_shaders(void);
 int gp_render_atmosphere_shaders(void);
 void gp_render_legacy_effects_configure(int enabled);
 int gp_render_legacy_effects_available(void);
+/* Request a stencil buffer for the legacy window: cockpit shadows at
+ * Shadows Medium and above (docs/SHADOWS.md#cockpit-shadows). Before the window. */
+void gp_render_legacy_stencil_configure(int enabled);
 void gp_render_legacy_configure(int enabled);
 void gp_render_version_configure(int version);
 void gp_render_version_reporter(void (*report)(const char*));
@@ -149,8 +152,17 @@ typedef struct {
     float near_z,far_z;
     uint32_t time_ms,mission,player;
     int32_t health;
+    /* The player's craft: its world position, model basis (16384 is 1) and
+     * mesh bounds about that position in its own axes (craft_high[0] <=
+     * craft_low[0] when unknown). The flight blur keeps the craft sharp and
+     * measures speed from it. */
+    int32_t craft[3];
+    int16_t craft_basis[9],craft_low[3],craft_high[3];
 } gp_shutter_pose;
 void gp_render_shutter_enable(int enabled);
+/* [Graphics] BlurIntensity, 10..100: the Remastered trails' length in percent
+ * of the longest (100 doubles the 10 December 2026 blur). */
+void gp_render_shutter_intensity(int percent);
 /* Distant-ground composites for known coarse ground textures (GroundDetail). */
 void gp_render_ground_textures(int enabled);
 int gp_render_shutter_enabled(void);

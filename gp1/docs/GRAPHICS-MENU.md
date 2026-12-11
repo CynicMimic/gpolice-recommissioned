@@ -1,5 +1,9 @@
 # Graphics Setup
 
+**11 December 2026 · Blur Intensity.** A slider directly below Blur Mode sets the length of Remastered's trails from 10 % to 100 %, saved as `[Graphics] BlurIntensity` (default 100). 100 % is the strongest: twice the 10 December 2026 blur, which is now 50 %. Its help line reads “Remastered trail length; 100% is strongest. Remembered while Blur Mode is Off.” It is greyed out, keeping its value, while Blur Mode is Off and on the legacy renderer. The Preset help now reads “Preserves resolution, blur, FOV, V-Sync, gamma, intensity and opacity sliders.” Presets do not change it. [How it works (reference)](HISTORICAL-REFERENCES.md#ref-62a9d476667a)
+
+**10 December 2026 · Blur Mode.** The row, its choices and `[Graphics] BlurMode = off|remastered` are unchanged; Remastered now selects the speed-scaled flight blur shared with Weapons of Justice. Its help line reads “Blur grows with flight speed; cockpit, HUD and craft stay sharp. Modern renderer.” It is still greyed out on the legacy renderer. A settings file that asks for Remastered there draws as Off and logs `[shutter] Remastered flight blur needs the OpenGL 3.0 renderer; …` once. [Flight blur (reference)](HISTORICAL-REFERENCES.md#ref-03a41be948f6) · [Menu schema](../src/graphics_settings.c)
+
 Graphics Setup is the native, scrollable graphics menu for **G-Police:
 Recommissioned**. It replaces the original graphics page while retaining the
 original entry, background-resource ownership and return-to-options cleanup.
@@ -73,6 +77,9 @@ Changing them does not turn a matching quality preset into Custom.
 | Control | Choices / range | Medium |
 | --- | --- | --- |
 | Resolution | Desktop and enumerated display modes, at least 640×480, at most 8192×8192 | Desktop |
+| [Blur Mode (reference)](HISTORICAL-REFERENCES.md#ref-dcbc540f5793) | Off or Remastered (Beta), modern renderer. Since 10 December 2026 Remastered blurs with flight speed and keeps the cockpit, HUD and player's craft sharp. | Off |
+| [Blur Intensity (reference)](HISTORICAL-REFERENCES.md#ref-62a9d476667a) | Since 11 December 2026: 10–100 %, the length of Remastered's trails. Greyed out while Blur Mode is Off and on the legacy renderer. | 100 % |
+
 | Field of View | 70–90 horizontal degrees at a 4:3 reference aspect | 80 |
 | V-Sync | Off / On | Off |
 | Anti-Aliasing | Off, SMAA, MSAA 2×, MSAA 4× | SMAA |
@@ -92,7 +99,12 @@ Changing them does not turn a matching quality preset into Custom.
 
 Bloom intensity is disabled but remembered while Bloom is Off. Enhanced shadow
 opacity is disabled but remembered for Off and Original; Original receives its
-authored opacity rather than the enhanced opacity slider. Unlocked Draw Distance
+authored opacity rather than the enhanced opacity slider. *(10 December 2026.)*
+Medium, High and Extreme also shade the inside of the cockpit when a caster is
+above the player ([cockpit shadows](SHADOWS.md#cockpit-shadows)). The legacy
+renderer requests the stencil buffer this needs at launch, so after raising
+Shadows from Off, Original or Low to Medium or above there, restart for cockpit
+shadows; until then only they are skipped, with a log line. Unlocked Draw Distance
 disables and remembers View Depth. Its maximum is finite, 8,388,608 engine units;
 it neither loads the whole world nor increases original region/traffic budgets.
 Further retains the checked atmosphere-scale-1 distance extension.
@@ -112,6 +124,8 @@ at the sides. The existing debug camera remains a session override.
 ## Presets
 
 The [8 November before-and-after report](TRAFFIC-SHADOW-4K-20261108.md) compares full-density traffic, shadow costs and all three haze modes on every named preset at 3840 × 2160.
+
+The [11 December frame-rate measurements](FRAMERATE-4K-1080P-20261211.md) step from every option at maximum down through these presets at 1920 × 1080 and 3840 × 2160, and give each option's cost. In the city the frame rate follows the number of faces drawn, so View Depth, Unlocked distance, Full Detail and `GroundDetail` cost most. Further against Very Far is the whole Medium-to-Low step. At 4K, SMAA costs more GPU time than 4× MSAA, so Medium and Low run slower than High and Extreme in open views.
 
 The [9 December traffic density report](TRAFFIC-PERFORMANCE-20261209.md) measures what each Traffic Density setting costs in four flight states. It covers every shadow tier at 640 × 480, 1920 × 1080 and 3840 × 2160, and describes the exact lookup changes that made High traffic cheaper. The setting, its choices and its default are unchanged.
 

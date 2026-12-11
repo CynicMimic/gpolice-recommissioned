@@ -98,6 +98,8 @@ def display_arguments(args):
         out += ["--shadow-softness", str(args.shadow_softness)]
     if args.blur_mode:
         out += ["--blur-mode", args.blur_mode]
+    if args.blur_intensity is not None:
+        out += ["--blur-intensity", str(args.blur_intensity)]
     if args.bloom:
         out += ["--bloom", args.bloom]
     if args.bloom_strength is not None:
@@ -173,6 +175,8 @@ def main():
                           help="horizontal field of view in degrees across the 4:3 picture, as in the first game "
                                "(original: the PlayStation view, about 65 degrees in the city)")
     settings.add_argument("--blur-mode", choices=("off","original","remastered","false","true"), help="flight blur mode for this launch")
+    settings.add_argument("--blur-intensity", type=int, choices=range(10, 101), metavar="10..100",
+                          help="Remastered blur trail length in percent (100, the default, is the strongest; 50 is the 10 December 2026 blur)")
     graphics = parser.add_argument_group("graphics settings (native game; see docs/GRAPHICS.md)")
     graphics.add_argument("--vsync", choices=("off", "on"), help="synchronise frames with the display refresh")
     graphics.add_argument("--anti-aliasing", choices=("off", "smaa", "msaa2", "msaa4"),
@@ -220,8 +224,11 @@ def main():
                           help="[Shadows] DrawDistancePercent; see docs/SHADOWS.md")
     graphics.add_argument("--shadow-opacity", type=int, choices=range(0, 101), metavar="0..100",
                           help="[Shadows] OpacityPercent; see docs/SHADOWS.md")
+    # Retired 10 December 2026: still accepted, hidden from --help, and only
+    # effective with the hidden [Shadows] EnableAbandonedSoftShadows flag.
+    # docs/SHADOWS.md#retired-soft-shadows
     graphics.add_argument("--shadow-softness", type=int, choices=range(0, 513), metavar="0..512",
-                          help="[Shadows] SoftnessPixels; see docs/SHADOWS.md")
+                          help=argparse.SUPPRESS)
     graphics.add_argument("--bloom", choices=("true", "false"),
                           help="the first game's selective bloom: a soft halo around lamps, lit windows, signs, "
                                "fire and effects (true, the default)")

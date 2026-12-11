@@ -12,6 +12,14 @@ This branch carries the first game's frame-rate work since the Beta 2 source. It
 
 An experimental OpenGL 4 shadow submission was built and measured during this work. It drew the same pictures but was slower, so it is not included.
 
+**11 December 2026 · Now on `beta-3`.** The public `beta-3` branch replaces `performance-rewrite`. It carries everything above, and `main` still holds the Beta 2 source. It also adds:
+
+* **Speed-scaled flight blur and Blur Intensity.** Remastered blur grows with flight speed and keeps the cockpit, HUD and player's craft sharp. A slider below Blur Mode sets the trail length ([speed-scaled blur](#speed-scaled-flight-blur), [Blur Intensity](#blur-intensity)). These change the picture on purpose, as options.
+* **Cockpit shadows.** At Medium shadows and above, craft overhead shade the cockpit, while its screens and lamps stay lit and glow ([entry](#cockpit-shadows)).
+* **Soft shadows retired.** Shadow edges are always hard; the unfinished option is kept only behind a hidden flag ([entry](#soft-shadows-retired)).
+* **Rewrite 3, first stages.** `GP_RESIDENT_WORLD=1` draws city cells through a native path with identical pictures and game state. It is a test switch and off by default ([plan](GPU-RESIDENT-GEOMETRY.md), [entries](#resident-a0-a1)).
+* **Frame rate at 1080p and 4K.** Measurements from maximum settings down, beside Weapons of Justice ([guide](FRAMERATE-4K-1080P-20261211.md)).
+
 <a id="optimisation-rule"></a>
 
 **Optimisation rule.** Since 6 December 2026 every optimisation in both games follows this rule. The guides record how each change met it.
@@ -24,7 +32,766 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 
 The ThinkPad T43 measures where the port is slow. Fixes must be general improvements, not T43-specific tuning.
 
-**Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md). The dated entries below are the development record for this work, newest first.
+**Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md) · [GPU-resident geometry](GPU-RESIDENT-GEOMETRY.md) · [Frame rate at 1080p and 4K](FRAMERATE-4K-1080P-20261211.md). The dated entries below are the development record for this work, newest first.
+
+<a id="blur-intensity"></a>
+## 11 December 2026 · Blur Intensity slider, with the Remastered blur twice as strong by default
+
+**Request.** On 11 December 2026 the user asked to double the intensity of the blur and to add a slider to the graphics settings, with the doubled intensity as its highest level. During the work they added that the slider must be greyed out when Blur Mode is Original or Off. This game has no Original mode, so here it is greyed out with Off. Weapons of Justice got the same change. [GP2 record (reference)](HISTORICAL-REFERENCES.md#ref-4829cd5aa34a)
+
+The work is on `fidelity` from `d28cc90`, uncommitted, on top of the uncommitted [speed-scaled blur](#speed-scaled-flight-blur). Nothing was installed. *(Later on 11 December 2026: it was [installed together with Rewrite 3 (reference)](HISTORICAL-REFERENCES.md#ref-0fa9bcfbe591), then committed as `be9e2b2` and [merged with Rewrite 3 (reference)](HISTORICAL-REFERENCES.md#ref-47411f9492fa).)* The players in `build/` and `build32/` are the ones installed at 18:30 from the `performance-rewrite` worktree (`29781bc9…`, `6da73d9e…`). They add that branch's Rewrite 3 to the 07:16 players and draw the same blur pictures; that install is recorded on `performance-rewrite`. The comparisons below use the 07:16 players, `9117507a…` and `9d087d24…`, which are the speed-blur kit's final builds.
+
+**Change.**
+
+* **Setting.** [config_schema.inc](../src/config_schema.inc) adds `[Graphics] BlurIntensity`, an integer from 10 to 100 with a default of 100. [GPoliceNative.ini](../config/GPoliceNative.ini) and [GPoliceLegacy.ini](../config/GPoliceLegacy.ini) carry it with a comment.
+* **Menu.** [graphics_settings.h](../src/graphics_settings.h) adds `GP_GRAPHICS_BLUR_INTENSITY` after `GP_GRAPHICS_BLUR`, and [graphics_menu.c](../src/graphics_menu.c) shows it there.
+  * [graphics_settings.c](../src/graphics_settings.c) defines the row: “Blur Intensity”, 10 to 100, shown as `N%`, with the help line “Remastered trail length; 100% is strongest. Remembered while Blur Mode is Off.”
+  * `gp_graphics_disabled` greys it out on the legacy renderer and whenever `BlurMode` is not `remastered`.
+  * Presets do not change it. The Preset help now reads “Preserves resolution, blur, FOV, V-Sync, gamma, intensity and opacity sliders.”
+* **Renderer.** [flight_shutter.inc](../src/render/flight_shutter.inc) adds `gp_render_shutter_intensity` (declared in [native_render.h](../src/render/native_render.h)). [main.c](../src/main.c) calls it at start and after Graphics Setup, beside `gp_render_shutter_enable`.
+  * The composite multiplies `viewportPixels` by `shutter_full_gain` (2) × the intensity share, and the longest trail by the share.
+  * `shutter_longest_trail` is now 0.06, and tiles are sized from it. The allocation log reads `trails up to N px at full intensity`, and `GP_SHUTTER_TRACE` adds `intensity=N%`.
+  * [flight_shutter_glsl.h](../src/render/flight_shutter_glsl.h) raises the gather's sample cap from 12 to 24.
+* **Tests.**
+  * [tests/flight_shutter_pixels.c](../tests/flight_shutter_pixels.c) runs its earlier checks at 50 % and adds an intensity section (406 checks, was 380).
+  * [tests/graphics_settings.c](../tests/graphics_settings.c) covers the row's default, label, steps, limits, greying out, legacy and 3.0 renderers, and presets.
+  * [tests/graphics_menu_input.c](../tests/graphics_menu_input.c) checks that neither the slider nor the arrows act while it is greyed out.
+
+**Why a gain rather than a longer exposure.** This is the same reasoning as in the sequel. Scaling the reconstructed displacement gives the same trail as a longer exposure for steady motion. It leaves the exposure curve, the 35 % turn share and the hit response unchanged, and the slider needs no new targets.
+
+**The graphics-feature rule.** This is a feature at the user's request, not an optimisation, so part 2 of the [rule](DEVELOPMENT.md#optimisation-rule) applies:
+* On the legacy renderer the slider is greyed out with Blur Mode.
+* A settings file that asks for Remastered there still draws as Off and logs once.
+* There is one code path for every system, and its cost is measured below.
+
+**Builds.** `.local/blur-intensity-20261211/build.sh 64|32 [targets]` builds into that folder. It installs nothing.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64 `gpolice-native` | `f7da1c12938d7a3665b37b0974afde03dd7922d8941350ad95e5fce11e69eed1` |
+| i686 `gpolice-native` | `ba07fad243a55e6b905aca2d0bd917b9ca9a76f1a5c103f3a54501efc066c94b` |
+| Compared against | x86-64 `9117507a…`, i686 `9d087d24…` (07:16 players, the 10 December blur) |
+
+**Data and machine.** PC OEM v1.19.2 snapshot `26102bf8…` with its data view. `scripts/bench_shadows.py run` gave each flight a fresh private HOME and XDG tree, empty saves and a private INI from `config/GPoliceNative.ini` (`48e7389e…`). The overrides were `--mode hard` (Shadows 5), `Overlay.ShowFPS=false`, `Graphics.BlurMode=remastered` and, where stated, `Graphics.BlurIntensity`. Video was SDL offscreen with NVIDIA EGL, at 1920 × 1080, with dummy audio, on the GTX 1660 SUPER, pinned to CPUs 3–5 and 9–11. `build/GPoliceNative.ini` and the saves were not read or changed.
+
+**Checks.**
+
+* `flight-shutter-pixels-test MSAA SMAA`: 406 checks pass with `0 0`, `0 1`, `2 0` and `4 0` on x86-64, and `0 0`, `0 1` and `2 0` on i686 with the private i386 libraries. The earlier checks, at 50 %, give the 10 December fixture's spill figures exactly: full 457.4, slower 215.0, hit 492.1, turn 213.3, turn with a hit 546.1; with SMAA, 434.9, 205.4 and 472.6. The new section checks:
+  * hovering stays sharp at 100 %;
+  * full speed trails 12 pixels at 100 % and 3 pixels at 25 % at 240 rows, with nothing beyond either trail.
+* Full suite in the offline environment (`ctest-all.sh`), x86-64: `native-configuration`, `native-graphics-settings`, `native-graphics-menu-integration`, `native-graphics-menu-input` and `legacy-configuration` pass.
+  * The first run failed 12 of 131. Two of those were `menu-fonts-pack` and `hud-phosphor-art`, because this new build folder lacked the `assets` link that their `../assets` paths need. With the link added, both pass.
+  * The rest are as before: the two mouse tests, three tests not run, and five GL pixel tests that abort there for want of a display. Those five pass when run directly on the offscreen driver.
+
+**Pictures.** The 10 December capture route (`.local/speed-blur-20261210/blur-route.txt`, `--step-ms 7`, Remastered, hard shadows) was flown with the new x86-64 player at 50 % and 100 %. `pics.py` gives the mean absolute RGB difference from the 10 December Off captures, against the 07:16 player's captures from the install check:
+
+| Capture | 100 % | 50 % | 10 December blur (07:16 player) | Pixels over 8 levels, 100 % / 50 % / 10 December |
+| --- | ---: | ---: | ---: | ---: |
+| Hover | 0.000 | 0.000 | 0.000 | 0 % / 0 % / 0 % |
+| After 6 s of thrust (stopped against a building) | 0.000 | 0.000 | 0.000 | 0 % / 0 % / 0 % |
+| Full speed, turning beside a building | 10.22 | 8.03 | 8.05 | 32.4 % / 27.1 % / 27.1 % |
+| First view change (no cockpit) | 5.27 | 2.75 | 2.76 | 20.0 % / 10.6 % / 10.6 % |
+| Overhead chase view | 6.05 | 4.18 | 4.20 | 19.8 % / 13.6 % / 13.6 % |
+| Rear chase view | 4.81 | 2.72 | 2.72 | 16.6 % / 9.7 % / 9.7 % |
+| Rear chase view, turning | 4.92 | 2.77 | 2.77 | 17.1 % / 10.0 % / 10.0 % |
+
+* **100 %.** The chase views roughly double their difference from Off. The full-speed turn rises less, because its trails were already near the 50 % limit and reach the longer limit at 100 %. Hovering and the stop stay exactly sharp. The craft's box still keeps its own pixels, since the gain changes only displacements. This was not measured separately at 100 %.
+* **50 % against the 07:16 player.** Hover, the stop and both rear chase captures are byte-identical. The others differ slightly:
+  * the full-speed turn by a mean of 0.70, with 2.2 % of pixels more than 8 levels apart and a largest step of 110;
+  * the first view change by 0.05 (0.17 %, largest step 85);
+  * the overhead view by 0.17 (0.53 %, largest step 76).
+* **Diagnostic (observed).** These differences come from the larger tiles, sized for 100 %, and the 24-sample cap. `diag-build.sh both` binds `diag-src/both/flight_shutter.inc` and `flight_shutter_glsl.h` over the sources inside the build sandbox only. Those copies have 10 December tiles (`.03f*h`) and the 12-sample cap. The resulting x86-64 player, `1017a362…`, flew the route at 50 % (`diag-fly.sh`), and all seven captures were pixel-identical to the 07:16 player's (largest step 0). Which of the two contributes more was not separated. The same diagnostic in the sequel gave the same result. [GP2 record (reference)](HISTORICAL-REFERENCES.md#ref-4829cd5aa34a)
+
+**Frame rate.** The route was `.local/speed-blur-20261210/blur-bench-route.txt`, as on 10 December: hover, full thrust, a fast turn, the overhead chase view and a chase turn, in real time at 1920 × 1080, uncapped, pinned to CPUs 3–5 and 9–11.
+* **The template.** The 07:16 player refuses the current template's new key (`[config] line 31: unknown option [Graphics] BlurIntensity`, exit 64), so both players read the `d28cc90` template. `chain-gp1.sh` runs `bench_base.py`, a private copy of `scripts/bench_shadows.py` that reads `template-d28cc90.ini`. The new player therefore ran at its default, 100 %, unless `Graphics.BlurIntensity=50` was given.
+* **The order.** x86-64 ran two blocks: base, new, new 50 %, new 50 %, new, base, then later base, new, new, base. i686 ran one block: base, new, new, base. The FPS is the runner's per-section figure (`result.json`).
+
+x86-64, FPS:
+
+| Section | 07:16 player (four runs) | New, 100 % (four runs) | New, 50 % (two runs) | 100 % against 07:16, mean |
+| --- | ---: | ---: | ---: | ---: |
+| Hover | 129.5 / 132.5 / 127.7 / 125.7 | 123.8 / 128.2 / 121.7 / 126.2 | 126.1 / 125.2 | −3.0 % |
+| Full thrust | 188.1 / 192.6 / 189.1 / 191.9 | 187.2 / 192.8 / 187.6 / 187.9 | 186.1 / 192.3 | −0.8 % |
+| Full speed, turning | 169.0 / 173.6 / 162.2 / 165.4 | 168.7 / 170.7 / 163.2 / 167.9 | 169.5 / 170.0 | +0.0 % |
+| Overhead chase view | 342.5 / 379.2 / 370.1 / 390.8 | 341.3 / 349.5 / 382.2 / 331.2 | 338.5 / 377.4 | −5.3 % |
+| Chase view, turning | 377.0 / 378.5 / 357.1 / 386.1 | 377.1 / 376.2 / 367.1 / 375.3 | 379.2 / 371.0 | −0.2 % |
+
+i686, FPS:
+
+| Section | 07:16 player | New, 100 % | New against 07:16, mean |
+| --- | ---: | ---: | ---: |
+| Hover | 98.3 / 95.5 | 94.7 / 95.7 | −1.8 % |
+| Full thrust | 143.0 / 145.7 | 140.4 / 144.9 | −1.2 % |
+| Full speed, turning | 124.8 / 129.3 | 125.8 / 125.6 | −1.1 % |
+| Overhead chase view | 307.1 / 283.7 | 292.8 / 305.1 | +1.2 % |
+| Chase view, turning | 297.0 / 291.8 | 293.3 / 311.0 | +2.6 % |
+
+* **Most of the flight is unchanged.** Full thrust, the fast turn and the chase turn are within 1 % on x86-64. In this game the translated engine sets the frame time, and the blur's GPU work mostly hides behind it.
+* **Hover and the overhead view are slower on x86-64,** by 3.0 % and 5.3 % across both blocks. The first block alone gave −3.8 % and −4.3 %, the second −2.2 % and −6.2 %.
+  * Runs of the same player varied by 5 % in hover and up to 15 % in the overhead view.
+  * At 50 % hover was 4.1 % slower too, against −0.6 to −0.9 % elsewhere, so the hover difference is not from the longer trails.
+  * The overhead view at 50 % was within 1 % in the first block, so the longer trails probably cost something there. The sequel measured about 0.08 ms a frame, which is 2 to 3 % at 370 FPS.
+* **i686** stays within −1.8 to +2.6 %. This is similar to the 10 December comparison of two blurs of equal cost, −3.8 to +1.9 %.
+* **Discarded attempts.** Two earlier attempts were deleted and rerun; the tables use only the clean runs.
+  * `chain.sh`'s first runs compared against `build/gpolice-native`, which is the 18:30 player with Rewrite 3, and it exited 64 on the new template.
+  * When that script was stopped, one of the new player's flights kept running beside the next attempt's runs.
+
+**Reproduce.** Everything private is in `gp1/.local/blur-intensity-20261211/` (with an `assets` link to `../../assets`):
+* `build.sh 64|32 [targets]`, `ctest.sh` and `ctest-all.sh`;
+* `flights/` with the captures and `pics.py` to compare them;
+* `bench/` with the timing;
+* `chain.sh`, which ran the pictures for both games and the sequel's timing;
+* `chain-gp1.sh`, which ran this game's timing;
+* `diag-build.sh`, `diag-src/`, `diag-fly.sh` and `diag64/` for the 50 % diagnostic;
+* `diag-chain.sh`, which ran both games' diagnostics and the second timing block.
+
+<a id="resident-a1-memo"></a>
+## 11 December 2026 · Rewrite 3: a material memo for resident faces pays for the stack work, with identical pictures
+
+**Request.** After the [stack report](#resident-a1-stack), the user answered "continue and yes delete unneeded files" to the question whether to start the resident buffers and the material memo next, and to the offer to delete the allocator traces. This session did both in the `performance-rewrite` worktree. Nothing is committed, merged or installed, and T43 testing stays deferred.
+
+**Deleted.** The allocator traces, their dumps, the superseded players and the captures of the first A1 flights: about 9.6 GB of the private kit `gp1/.local/rewrite3`, which then held 6.4 GB.
+
+**What was measured first.** A private build read the cycle counter between the steps of each resident face's submission. About 300 ns a face went to these steps ([guide](GPU-RESIDENT-GEOMETRY.md#the-material-memo)):
+
+- the material's words through the checked owner reader and the events: 85 ns;
+- the vehicle-shadow receiver capture: 75 to 90 ns;
+- batching, with the flushes and OpenGL submission: 50 to 90 ns;
+- the renderer's packet checks: 33 ns.
+
+The material step was the cheapest exact cut, so it came first.
+
+**What changed.**
+
+- **[engine_bridge.c](../src/render/engine_bridge.c).** `gp_native_engine_textured_submit()` takes a reader for the words a face's material events read. Resident faces use it, and a memo of the last face's events. When a face's input words and starting state equal the last memoised face's, it takes that face's events, end state and result, and counts the same number of transitions. The owner words are still committed to the guest mirror for every face. `GP_MATERIAL_ORACLE=1` now also runs the full step for every hit and stops on any difference. The decoder path is unchanged.
+- **[engine_textured_material.h](../src/render/engine_textured_material.h).** `gp_engine_material_words`, the words the events read.
+- **[resident_world_draw.c](../src/render/resident_world_draw.c).** The reader copies those words straight from guest memory after the texture identity, whose first use can run guest code. Each predicted face's record is cleared only up to its corners, which are read only as far as the face's count writes them. The 1,000-pass log line gives the memo's hits and misses.
+
+**How it was checked.** Max and Extreme city sections and the Max full route, fixed clock, 1,920 × 1,080, private HOME, INI and saves, offscreen with silent audio. Players x86-64 `b7796123…` and i686 `f32e723a…`; the first x86-64 material oracle used `ac130dc7…`, the memo before the smaller clear.
+
+- **Material oracle.** With the switch on, every memo hit also ran the full step, and none differed: Max city sections on x86-64 (35,378,697 hits of 44,477,888 resident faces) and i686 (35,391,293 of 44,492,960), Extreme (3,382,744 of 6,002,532) and the full route (36,822,688 of 46,254,672).
+- **Draw oracle.** On x86-64 2,779,868 cells and on i686 2,780,810, with no difference beyond the known first-pass list cases.
+- **Pictures and frame logs.** Every flight drew the captures known for its start count, at Max and Extreme, on both builds and on the full route. Every pair's frame logs were identical.
+- **Guest dumps at an equal pace.** At 1,645 frames, switch-on and switch-off dumps matched at passes 2,000, 5,000 and 7,000, apart from the two areas that always differ and from bytes that also vary between flights of one player and switch. Those are the mission timestamp at `505624`, an allocator word and heap bytes in one switch-on flight, and a few words at `52D3EC` in one switch-off flight ([guide](GPU-RESIDENT-GEOMETRY.md#the-material-memo)).
+- **Timing, x86-64.** Switch on, alternating the player before the memo with the new one: `city-turn` 12.16 → 11.53 ms and `city-ahead` 22.95 → 21.56 ms, 5 to 6 % less work. That is more than the stack work cost (0.19 and 0.38 ms). Against the current path, the switch now saves 23 % in `city-turn` (15.16 → 11.68 ms) and 26 % in `city-ahead` (29.46 → 21.74 ms). On the full route it saves 28 % in the intro and 16 to 19 % in the climb, dive and level sections.
+- **Timing, i686.** The same alternating flights: `city-turn` 17.38 → 16.69 ms and `city-ahead` 32.87 → 31.37 ms, 4 to 5 % less work.
+- **The bridge's stages** (`GP_ENGINE_PERF`). The material stage fell from 0.14 to 0.09 µs a resident face, and the resident path's drawing steps from 2.34 to 1.98 ms a pass.
+- **CTest.** 126 of 131 on both architectures, the five known failures.
+
+**How the rule is met.** Pictures are byte-identical in every pair with equal start counts, on both builds. The memo is exact by construction: it reuses a result only for the same inputs and starting state, and the oracle confirmed every hit. One path serves every system. The gain comes from work every system does for each resident face. The T43 is not measured; its testing stays deferred.
+
+**Not done.**
+
+- **The resident buffers proper:** keeping each shape's faces and UVs on the graphics card, one copy of the corners and draws of identical state in runs. They take on the batching and submission measured above. The receiver capture belongs to stage A4.
+- **The random-input harness.**
+- **The switch's default** stays off until the user accepts the change.
+
+<a id="resident-a1-stack"></a>
+## 11 December 2026 · Rewrite 3: the last guest-dump difference was a stack word, and the resident path now leaves it as the loop does
+
+**Request.** After the [resident path report](#resident-a1-path), the user answered "yes, then continue to next steps" to the question whether to log the allocator's calls by thread to settle the last dump difference. This session did that in the `performance-rewrite` worktree. Nothing is committed, merged or installed, and T43 testing stays deferred.
+
+**What was found.** Details are in the [guide](GPU-RESIDENT-GEOMETRY.md#the-stack-the-loop-leaves).
+
+- **Not the audio thread.** A private build logged every call of the game's allocator routines with its thread, caller and registers. In paced flights with equal start counts, the main thread made the same 9.49 million calls, with the same routine, caller and argument, with the switch off and on. The audio-thread guess in the [resident path entry](#resident-a1-path) was wrong.
+- **An uninitialised stack word.** The allocator's state first differed after a call of `4BFC6C` from `471ED4` with the same registers in both builds. `4BFC6C` compares an eviction stamp read from a local it never writes, 32 bytes below its entry stack pointer. With the switch off, that word held stack addresses pushed by the lifted face loop's callees; with it on, other leftovers. They differed in 622 of 6,278 calls.
+- **The loop's footprint.** A measuring mode (`GP_RESIDENT_STACK_LOG`, oracle only) filled the stack below each city cell's call with a pattern and logged it after the loop. The loop writes 134 of the 140 bytes below its call and nothing deeper. Each word comes from `489158`, from `489434` for the last drawn face, or from `47F888`, `4707BC` and `471174` after the last callback.
+
+**What changed.**
+
+- **[resident_world_draw.c](../src/render/resident_world_draw.c).** The computation now writes those 140 bytes as the loop would, from the registers at the call, each face's fade path and lighting, the last texture object and `52A327`. The resident path writes them after the last face. For each face it also keeps the registers and stack that the loop's callback finds, including the light loop's calls to `4C2414` and `482180`.
+- **[oem_runtime.c](../src/render/oem_runtime.c).** `call_engine`, through which the bridge calls guest code, now calls an optional hook first. The resident path sets it. When a texture's first use calls `47F8B8` inside a resident face, that code gets the callback's stack, registers and stack pointer, and the path puts its own registers back after the face.
+- **The oracle.** After each cell it compares the 140 bytes and checks that nothing changed from 140 to 1,024 bytes below. At each face's callback it compares the stack pointer, `eax`, the six registers and the 140 bytes.
+
+**How it was checked.** Max, city sections, fixed clock, 1,920 × 1,080, private HOME, INI and saves, offscreen with silent audio.
+
+- **Oracle.** x86-64 `4670aeb0…`: 2,780,810 cells and 44,492,960 faces, with no difference in the faces, end state, back-edges, stack after each cell, or registers and stack at each callback. The 7 first-pass cells where a texture's first use runs guest code inside the loop showed the known cache-list differences, and 3 of them a changed byte below the footprint. The oracle does not predict that guest code; the resident path runs it.
+- **Guest dumps at an equal pace.** Five flights at 50 ms a frame, three with the switch off and two with it on. One switch-off and both switch-on flights started at 1,644 frames and drew the same captures; the others started at 1,645. Between the 1,644-frame flights, beyond the run-to-run noise of each build, the allocator's data and its heap page now match. Six bytes remain outside the two areas that always differ, and neither difference comes from the switch. One is a mission timestamp at `505624`, one fixed-clock frame apart, whose other value an earlier switch-off flight also showed. The other is five heap bytes that differed in one switch-off flight only. Each switch-on flight made 31 guest calls inside resident faces, all in the first 1,000 game passes.
+- **The switch on i686, on Extreme and on the full route** ([guide](GPU-RESIDENT-GEOMETRY.md#the-switch-on-extreme-and-the-full-route)). The oracle found no difference on i686 (2,780,810 cells), on Extreme (1,148,320 cells, including 153,796 hazed faces) or on the full mission-1 route at Max (2,890,917 cells), apart from 4 to 10 first-pass list cases each, all in boot passes 1 and 3. In every pair with equal start counts the `world-after` and emission captures were byte-identical with the switch off and on. That covers Max city sections on x86-64 and i686, Extreme after four extra flights, and the full route, and the captures matched across the two builds. Every pair's frame logs were identical from the first `city-turn` frame, through 7,905 frames on the full route.
+- **Timing, without the part timer** (two flights a side). Max city sections: x86-64 `city-turn` 15.13 → 12.08 ms and `city-ahead` 29.25 → 22.75 ms (20 and 22 % less work); i686 20.70 → 17.61 and 40.47 → 32.94 (15 and 19 %). Extreme city sections: 7.20 → 6.66 and 9.28 → 8.59 (8 and 7 %), because Extreme draws about a seventh as many city faces. The full route also gains in the intro's flight over the city (20.45 → 15.92 ms) and in the climb, dive and level sections (13 to 14 %); the sky, ground and forward sections do not change.
+- **The bridge's stages** (`GP_ENGINE_PERF=1`, one flight a side, x86-64, whole-flight means). Per face, texture identity 0.04 µs, material events 0.14 µs and the draw call 0.28 µs, with the switch off or on. Per game pass the switch removes 1.64 ms of decoding (2.26 → 0.62 ms). The resident path's computation took 0.65 ms a pass and its drawing steps 2.34 ms. So the resident buffers' target, the per-face submission, is about 3.6 times the computation that replaced the lifted loop ([guide](GPU-RESIDENT-GEOMETRY.md#the-bridges-stages)).
+- **What the stack work costs.** Four alternating switch-on flights of the player from before this work (`d5eb6ef9…`) and the final player: 0.19 ms more work a frame in `city-turn` (11.94 → 12.13 ms) and 0.38 ms more in `city-ahead` (22.51 → 22.89 ms), about 1.6 % of the frame and 6 % of the switch's gain. It comes from tracking the loop's registers, writing its stack words and keeping each face's callback state. It is left for the resident buffers, which restructure the per-face work.
+- **Final players.** The final source adds a check that the guest-call hook stages state only for the thread drawing the face. x86-64 `b0a9230d…`: oracle on the Max city sections, 2,779,868 cells with no difference and 4 first-pass list cases. i686 `524e914f…`: a switch-on flight drew the x86-64 capture for its start count, with 31 guest calls. Extreme flights of the x86-64 player gave the matched captures above.
+- **CTest.** 126 of 131 on both architectures, the five known failures. The i686 tests need the private toolchain's library path, as the flights do.
+
+**How the rule is met.** Pictures are byte-identical in every matched pair on both builds, at Max and Extreme. One path serves every system, with no reduced variant, and a declined cell still runs the lifted loop. The gain comes from work every system does for each city face. The T43 is not measured; its testing stays deferred.
+
+**Not done.**
+
+- **The resident buffers and the material memo** on both renderers, which take on the per-face submission measured above. They were not started in this session. *(Later on 11 December 2026: the material memo was added; [see the later entry](#resident-a1-memo).)*
+- **The random-input harness.**
+- **The switch's default** stays off until the user accepts the change.
+
+<a id="resident-a1-path"></a>
+## 11 December 2026 · Rewrite 3: the resident path draws city cells without the lifted loop, with identical pictures
+
+**Request.** After the [A0 and first A1 report](#resident-a0-a1), the user said "good job, continue". This session continued stage A1 in the `performance-rewrite` worktree. Nothing is committed, merged or installed, and T43 testing stays deferred.
+
+**What changed.** Details are in the [guide](GPU-RESIDENT-GEOMETRY.md#stage-a1-resident-path-11-december-2026).
+
+- **The switch.** `GP_RESIDENT_WORLD=1`, off by default, makes `gp_resident_world_faces()` return 1 at `476DD6` for every city cell the computation takes, so the lifted `489158` is skipped. [resident_world_draw.c](../src/render/resident_world_draw.c) then does what the loop does:
+  - each face goes through the bridge's own submission;
+  - the face's texture reference, `52A327` and cache-list steps of `48A5F7`–`48A68C`;
+  - the back-edges at the loop's own points, handing the machine over when one falls due;
+  - after the last face, the projected vertex records and scratch words.
+
+  A declined cell runs the lifted loop.
+- **The bridge.** In [engine_bridge.c](../src/render/engine_bridge.c), `textured_variant()` is split into the decoder and `textured_submit()`, which the resident path reaches through `gp_native_engine_textured_submit()`. The fade word for fog is now a parameter, read from `53E070` on the decoder path, so the decoder path does the same work as before.
+- **Registers.** `gp_resident_world_faces` is now a `publish` handoff in [lifted-native-handoffs.json](../evidence/lifted-native-handoffs.json), because a texture's first draw calls guest code on the guest stack. `scripts/integrate_register_handoffs.py` regenerated the four lifted units that call it.
+- **Oracle.** `GP_RESIDENT_ORACLE` now also checks the loop's back-edges (leaving out those of guest code the bridge runs) and replays the cache-list steps on a private overlay.
+- **Guest dumps.** [model_oracle.c](../src/model_oracle.c)'s dump line now gives the stack pointer.
+- **Pace.** [bench_input.c](../src/bench_input.c) gains `GP_BENCH_PACE_MS`, benchmark only and off by default. With the fixed clock, it holds each gameplay frame to a fixed wall-clock time, so the real-time threads see the same time per frame in builds of different speed ([BENCH-DETERMINISM-20261209.md](BENCH-DETERMINISM-20261209.md#fixed-clock)).
+
+**How it was checked.** Max, city sections, fixed clock, 1,920 × 1,080, private HOME, INI and saves, offscreen with silent audio.
+
+- **Oracle.** x86-64 `e81c1098…`: 2,780,810 city cells and 44,492,960 faces with no face, end-state or back-edge difference. The cache-list replay differed in 7 objects of the first game pass, where a texture's first use runs `47F8B8` inside the loop and the resident path makes the same call. The i686 player `e750eb86…` gave the same counts and results.
+- **Pictures.** In twelve x86-64 flights, six with the switch off and six on, every flight whose mission start took 1,645 frames drew the same `world-after` and emission captures (`ac7f7649…`), and so did every flight at 1,644 frames (`8cbf42a2…`). The baseline `d6406c1e…` drew the same 1,645-frame capture, and the first piece's player `6e3cbb1c…` the same 1,644-frame one. On i686, two switch-off and two switch-on flights at 1,644 frames drew the same captures, and two more switch-on flights drew the same as each other at 1,645 frames; both match the x86-64 captures at those counts byte for byte.
+- **Frame logs.** Every switch pair, and the baseline against the switch on, drew the same draws, triangles, packets, casters and shadow groups in every city frame.
+- **Guest dumps.** They are not byte-identical. Details are in the [guide](GPU-RESIDENT-GEOMETRY.md#guest-dumps-at-an-equal-pace).
+  - **First attempt.** The first version took an object's back-edges after its last face. That moved hand-overs past the cache-list moves, and the dumps differed by 135,307 bytes in the texture cache manager and its heap. Taking them at the loop's points removed that.
+  - **Speed.** Without a pace, what remained beyond run-to-run noise followed speed. For example, the radio-message timer `531778` kept 3,500 ms with the switch on, 3,003 with it off, and 2,506 in a slower lifted flight (the oracle). Five textures of the cache list were in a different order.
+  - **At an equal pace** (50 ms a frame, four x86-64 flights of `d5eb6ef9…`, alternating), the radio timer, the texture cache list and the main stack below its pointer were identical in all four flights at passes 2,000, 5,000 and 7,000. Beyond the noise, 3 or 4 bytes still differ in the game allocator's data area at `8002A0`–`8003B0`, and 68 to 104 bytes in the heap page its word at `8003B0` points into. Each build reproduces its own values. The rest of the 823, 108 and 441 bytes is in two areas that differ run to run anyway.
+  - **Cause not shown** *(superseded later on 11 December 2026: the cause was an uninitialised stack word, not the audio thread; see [the later entry](#resident-a1-stack))*. City drawing calls game code only through the texture lookup in the shared submission. The likely cause is the audio thread, which runs the game's stream reader in real time ([mss.c (reference)](HISTORICAL-REFERENCES.md#ref-95eebe6b11da)) and can reach the allocator before or after a main-thread allocation depending on how long the frame's work takes. That is not yet shown. The next check is a log of the allocator's calls by thread.
+
+**Timing.** Workstation, Max, 1,080p, the city sections. Without the part timer, the work per frame fell:
+
+| Build | `city-turn` | `city-ahead` |
+| --- | --- | --- |
+| x86-64 | 15.12 → 11.96 ms (×1.26) | 29.17 → 22.34 ms (×1.31) |
+| i686 | 20.53 → 16.92 ms (×1.21) | 39.51 → 31.84 ms (×1.24) |
+
+With `GP_FRAME_PARTS=cpu` (two flights a side), the engine part fell by 1.7 to 5.0 ms and the bridge part by 1.8 to 4.0 ms; drawing and shadows did not change. The bridge part now holds the computation and the per-face submission. The [guide](GPU-RESIDENT-GEOMETRY.md#timing) has the table. The plan's estimate for all of Phase A was 1.5 to 1.9 times; models and the resident buffers are still to come.
+
+**How the optimisation rule is met.**
+
+1. **Pictures.** Byte-identical captures, through the same submission with the same values.
+2. **Every system.** One path for x86-64 and i686 and for both renderers, which share the submission. There is no reduced path, and a declined cell runs the lifted loop.
+3. **General gain.** It removes CPU work every system does for each city face: the lifted loop and the decoder. Measured on the workstation only; the T43 stays deferred.
+
+**Builds and tests.** The flights above used players x86-64 `e81c10984d5c2639…` and i686 `e750eb860e9834e2…`. The final players, x86-64 `d5eb6ef93d2b4952…` and i686 `51f95046e87da109…`, add only the pace switch. All are built from the private trees `gp1/.local/rewrite3/build` and `build32`. The full CTest suite, run the same way as for the [first piece](#resident-a0-a1), gave 126 of 131 on both builds, before and after the pace switch, with the same five known failures. `lifted-native-register-handoffs` passes with the `publish` change.
+
+**Not done.**
+
+- Resident buffers on both renderers and the material memo. The per-face identity, material and batching work remains.
+- The switch on Extreme and on the full route.
+- The random-input harness.
+- The allocator call log that would explain the last dump difference *(done later on 11 December 2026, [later entry](#resident-a1-stack))*.
+- The switch's default stays off until the user accepts the change.
+
+<a id="resident-a0-a1"></a>
+## 11 December 2026 · Rewrite 3: stage A0 passes its gate, and stage A1's computation matches the current path exactly
+
+**Request.** The session that planned Rewrite 3 started this one to begin it: stage A0 of the [plan](GPU-RESIDENT-GEOMETRY.md), and stage A1 if A0 passed its gate. The work stays in the `performance-rewrite` worktree. Nothing is committed, merged or installed, and T43 testing stays deferred.
+
+**Setting up the worktree.**
+
+- `gp1/generated` and `gp1/third_party/pcrecomp` were copied from the `shadow-gpu` worktree, and `gp1/local` links to the main checkout's. The main checkout's `generated` differs from `shadow-gpu`'s only in `recomp_0050.c`, by `fidelity`'s cockpit-shadow hooks. The integration scripts are unchanged between `0481623` and `cf81532` apart from `bench_shadows.py`, so `shadow-gpu`'s copy matches this branch.
+- The worktree's `.local/toolchain` links to the main checkout's, so `bench_shadows.py` finds the i686 runtime libraries.
+- Both private build trees (`gp1/.local/rewrite3/build` and `build32`) first rebuilt the committed `02ddd9a` players byte for byte: x86-64 `d6406c1e…` with the system GCC 13.3, i686 `ac7736e2…` with the main checkout's `tools/cc32` and the i686 toolchain file. CTest then gave the recorded result on both, except one test that failed because the hand-off manifest was edited during the run; it passed once the hooks were integrated.
+
+**What changed in the code.**
+
+- **Hooks around the face loops.** [integrate_resident_world.py](../scripts/integrate_resident_world.py), run by [lift.sh](../scripts/lift.sh), adds `gp_resident_world_faces()` before and `gp_resident_world_faces_done()` after each lifted call of `489158`, and the `linked` pair around each call of `48866C`. That is 8 call sites and 64 lifted copies; [resident-world-integration.json (reference)](HISTORICAL-REFERENCES.md#ref-77f9d655a075) records them. The four functions are in the [hand-off manifest](../evidence/lifted-native-handoffs.json). They return 0, so the lifted loops always run.
+- **Survey** (`GP_RESIDENT_SURVEY`, [resident_world.c](../src/render/resident_world.c)). It counts, for each game pass, what the face loops met and drew, and what stage A1 could take. Its inputs come from three small observers: every face the bridge draws ([engine_bridge.c](../src/render/engine_bridge.c), [engine_polygon_variants.c](../src/render/engine_polygon_variants.c)), retained shadow receivers ([native_shadow_surfaces.c](../src/render/shadows/native_shadow_surfaces.c)), and the route section ([bench_input.c](../src/bench_input.c)).
+- **A1 computation and draw oracle** (`GP_RESIDENT_ORACLE`, [resident_world_draw.c](../src/render/resident_world_draw.c)). For each city cell, before the ordinary loop runs, it builds the shape cache and works out every face's corners, tint, texture, opacity and visibility, and the guest state the loop will leave. Then it compares them with what the bridge decodes and the guest holds afterwards. Two entry points serve it: `gp_engine_textured_corner()` in [engine_textured_variants.c](../src/render/engine_textured_variants.c) runs the decoder's own vertex conversion on one record; `gp_native_engine_world_view()` and `gp_native_engine_decoded_observer()` in the bridge give it the world view and each decoded face.
+- Everything new is off unless its variable is set. Nothing here draws or writes guest memory.
+
+**Players.**
+
+| Player | x86-64 | i686 |
+| --- | --- | --- |
+| Rebuilt `02ddd9a` (baseline) | `d6406c1e…` | `ac7736e2…` |
+| A0 survey, first flights | `c26508cd…` | `f70868c1…` |
+| A0 survey, shape changes by owner | `b63195c4…` | `703c0377…` |
+| A1 oracle flights | `31cf2a52…` | `8d6a6a32…` |
+| Final, this entry's source | `6e3cbb1c…` | `d13db245…` |
+
+The final players differ from the oracle players only in how the polygon-variant observer is set. That move fixed a link failure of `native-polygon-variants-test`, which `cmake --build` of every target found.
+
+**Method.** Each flight is `scripts/bench_shadows.py run --mode hard --step-ms 7` (fixed game clock) through the private `gp1/.local/rewrite3/fly.py`. That wrapper takes its cases from the main checkout's private `framerate-4k-20261211/sweep.py`, which it reads and never edits: `max` (hard shadows and the Max options) and `P-extreme` (the Extreme preset). Each flight ran at 1920×1080 with SDL offscreen on NVIDIA EGL, dummy audio, CPUs 3–5 and 9–11, and a fresh private HOME, XDG tree, saves and INI. Nothing read or wrote `build/GPoliceNative.ini`. The route is `bench/t43-mission1.txt`, or a private copy of its sections up to `city-ahead`. Disc: English PC OEM v1.19.2 prepared image `26102bf8…`.
+
+```bash
+cd gp1/.local/rewrite3
+python3 -B fly.py a0-max-64 max players/a0-64 env=GP_RESIDENT_SURVEY="$PWD/flights/a0-max-64.survey.csv"
+python3 -B survey_report.py flights/a0-max-64.survey.csv flights/a0-max-64
+python3 -B fly.py a1o-max-64 max players/a1o-64 route="$PWD/routes/t43-city.txt" env=GP_RESIDENT_ORACLE=1
+```
+
+**Stage A0 results.** The [plan's results section](GPU-RESIDENT-GEOMETRY.md#stage-a0-results-11-december-2026) answers all eight questions. In short:
+
+- `476248` fills the lattice once a frame.
+- `489434` neither clips nor tests back faces. A cell that straddles a frustum plane goes wholly to `48866C`, which is the clipping loop: the plan's "linked faces".
+- City cells are lit, with a light table that changes from cell to cell.
+- No code outside the drawing path reads the face loop's per-face writes.
+
+| Max, per frame | `city-turn` | `city-ahead` |
+| --- | ---: | ---: |
+| Face draws from the two face loops | 11,525 | 24,374 |
+| Faces A1 can take | 7,856 | 16,824 |
+| Share | 68.2 % | **69.0 %** |
+
+The share was the same on i686. Extreme takes 33.6 % and 32.8 %, because its shorter distance leaves fewer city cells and relatively more models. **The gate (60 % at Max `city-ahead`, no per-face reader) is passed.**
+
+**Stage A1 results.** The [A1 section](GPU-RESIDENT-GEOMETRY.md#stage-a1-progress-11-december-2026) describes the computation and the oracle. Five oracle flights compared 10,257,980 city cells and 138,899,555 faces, with no difference in the decoded faces or in the end state:
+
+- x86-64 and i686 at Max on the city sections;
+- x86-64 at Max and at Extreme on the full route (157,388 faces dropped by the haze at Extreme, all reproduced);
+- x86-64 at Extreme with `GP_HAZE_MODE=original`, which turns the radial haze off so the fade division runs: 1,319,031 faded faces.
+
+No city cell was declined. Nothing draws through the resident path yet.
+
+**Picture check.** Nothing in this entry changes drawing, so the check asks whether the instrumented player draws the same frames as the baseline.
+
+- **First attempt, not a comparison.** The private route `routes/t43-city-cap.txt` used the route's `capture` steps. They fire on wall-clock time, so each flight captured a different game frame (game clock 66.2, 70.2 and 66.8 s for the first capture).
+- **Method used.** The bloom pass's world-frame capture (`GP_BLOOM_CAPTURE_DIR`, `GP_BLOOM_CAPTURE_FRAME=1800`), Max, the city sections. `compare_pictures.py` and `compare_frames.py` in the private kit do the comparisons.
+- **Same player `6e3cbb1c…`, oracle off and on.** All five flights (four off, one on) started on 1,644 frames. `world-after` (`8cbf42a2…`) and the emission buffer were byte-identical in all five.
+- **Baseline `d6406c1e…`.** Four of five flights started on 1,645 frames, and their `world-after` was `ac7f7649…` every time. The fifth started on 1,644, but it captured frame 1,801, which drew no bloom source, so nothing was written. So no baseline capture shares a start count with an instrumented one, and the two builds' captures fall on different route frames. A byte comparison across the two builds is still outstanding. A1's drawing will be checked with a same-player switch (`GP_RESIDENT_WORLD`), which this split does not affect.
+- **Frame logs, aligned on the first `city-turn` frame.** The baseline and the instrumented player, with the oracle off and on, drew the same draws, triangles, packets, shadow casters and shadow groups in every frame: 2,839 to 2,847 frames a pair.
+- **`world-before` varies between runs.** This capture is taken before the bloom pass. It differed between runs of the same player with the same start count, by one 8-bit step in a few pixels (3 in the pair measured), while `world-after` matched. The baseline does the same, so this is a property of that capture, not of this change. It was not investigated further.
+
+**Tests.** Every target was built in both trees, and the full CTest suite was run with a private HOME and XDG tree, SDL offscreen and dummy audio, and NVIDIA EGL (i686 with the sysroot's libraries). Both gave 126 of 131, the recorded result. The five failures are the known ones: three not run because the worktree has no `.venv` (`optional-resource-overrides`, `verified-oem-callback-integration`, `native-graphics-capabilities-original`), and the two stale mouse-menu tests (`native-mouse-menu-integration`, `native-mouse-original-hit-testing`). `lifted-native-register-handoffs` passes with the four new hooks.
+
+**How the optimisation rule is met.** Nothing in this entry changes what is drawn. The hooks return 0, so the lifted loops run as before, and the survey and oracle only read. The picture check above shows the instrumented player draws byte-identical frames with the oracle off and on, and the same geometry as the baseline in every frame; the byte comparison across the two builds is still outstanding. The resident drawing that A1 will add must meet the rule with its own same-player picture comparison; the oracle is the first part of that proof.
+
+**Next.** The rest of A1, as listed in the [plan](GPU-RESIDENT-GEOMETRY.md#what-remains-for-a1): resident buffers and per-object drawing on both renderers behind `GP_RESIDENT_WORLD`; the material memo; the per-face texture reference and cache-list effects; back-edge counts; the receiver test; then picture, guest-dump and timing checks.
+
+<a id="gpu-resident-plan"></a>
+## 11 December 2026 · Render thread on the roadmap, a plan for GPU-resident geometry, and the work moved to `performance-rewrite`
+
+**Request.** Later on 11 December the user asked for three things:
+
+- the render thread to go on the roadmap;
+- an assessment of where and how to move GP1's geometry to the graphics card, with everything recorded;
+- a new thread to begin the rewrite.
+
+They then asked for this thread and the next to work on `performance-rewrite`.
+
+**Branch.** This thread's work had been written into the main checkout, which is on `fidelity` with other uncommitted `fidelity` work. It was moved to a new worktree, `.local/worktrees/performance-rewrite`, on branch `performance-rewrite` at `cf81532`. The moved work was:
+
+- the frame-rate guide and its evidence JSON;
+- the dated sections in both games' development records, the GP1 handoff, README, graphics-menu guide and gap assessment;
+- the SMAA and render-thread roadmap items.
+
+Only those sections moved; the `fidelity` checkout keeps everything else it had. A copy of each moved section is in the main checkout's private `.local/thread-move-20261211/`. The frame-rate guide notes that its players carried two `fidelity` changes this branch lacks: cockpit shadows (`d28cc90`) and the uncommitted speed-scaled blur.
+
+**Roadmap.** Two beta 3 goals were added to the [roadmap (reference)](HISTORICAL-REFERENCES.md#ref-a4f64f9b420a): the render thread (variant A, after or with Rewrite 3) and GPU-resident geometry.
+
+**Assessment.** No game code changed, and nothing was built, flown or timed. [Plan](GPU-RESIDENT-GEOMETRY.md)
+
+- **Sources read:** the lifted routines `476A0C`, `476DFC`, `47725C` and `47762C` in the main checkout's `gp1/generated/recomp_0074.c`; their callers and callees across `gp1/generated`; the bridge (`engine_bridge.c`, `engine_textured_variants.c`); and the renderer's scene shader.
+- **Profile split:** `classify_city.py` (private, `gp1/.local/framerate-gap-20261209/`) over the 11 December Max 1080p profile, `CITY_ONLY=1`, sections `city-turn,city-ahead`: 1,418 frames, 14.092 ms of CPU a frame, 12.183 ms in the world pass.
+
+**Findings.**
+
+- **Where the world pass goes:**
+  - City cells (`476A0C`) take 7.76 ms (6.99 ordinary faces, 0.77 linked faces).
+  - Models (`487988`) take 3.54 ms (2.93 and 0.61).
+  - Other work takes 0.89 ms.
+  - Per-face work in all is about 10.5 ms.
+- **City cells take their vertices from a per-frame lattice at `5338B0`** and never call the model transform `4875B8`. So the 9 December world-geometry survey covered models only.
+- **The graphics card already receives whole-pixel positions, plus a depth and reciprocal worked out in C,** for every world face. The current path clips on the graphics card.
+
+**Plan.**
+
+- **Phase A** keeps faces, texture coordinates and material runs resident on the graphics card. Each vertex's position is still computed by the existing C code, so pictures are identical by construction. Its derived gain is 1.5 to 1.9 times the city frame rate.
+- **Phase B** would move positions into vertex programs. The integer screen positions can be exact, but the float inputs may differ in the last bit, so Phase B needs a pixel comparison and possibly the user's decision.
+- **Stages A0–A5 and B**, with gates and effort, are in the [plan](GPU-RESIDENT-GEOMETRY.md#stages-gates-and-effort).
+
+**Labelled passages.** The 9 December "not exact" verdict was labelled with this date in the [gap assessment](FRAMERATE-GAP-ASSESSMENT-20261209.md#rewrite-3--gpu-resident-world-geometry-as-woj-does-it), the [rewrites guide](FRAMERATE-REWRITES.md#rewrite-3--world-geometry-survey) and the [frame-rate guide](FRAMERATE-4K-1080P-20261211.md#are-major-rewrites-needed).
+
+**Next.** Stage A0 begins in a new session on this worktree.
+
+<a id="framerate-4k-1080p"></a>
+## 11 December 2026 · Frame rate at 1080p and 4K, from maximum settings down, against Weapons of Justice
+
+**Request.** The user asked for frame-rate tests of GP1 at 4K and 1080p: settings at maximum first, then reduced. The aims were to find what makes the frame rate drop, to assess optimisation techniques, and to judge whether major rewrites are needed to reach the frame rates seen in Weapons of Justice. No source changed. Nothing was installed or committed. [Guide](FRAMERATE-4K-1080P-20261211.md) · [Evidence (reference)](HISTORICAL-REFERENCES.md#ref-3baa176ae96f)
+
+**Builds and data.**
+
+| Item | Identity |
+| --- | --- |
+| GP1 x86-64, installed player used in place | `9117507ad151698d7a525a15e07fe481e7f38612d37f719c2b6b4dcdedbcdcf9` (87 flights) |
+| GP1 i686 | `9d087d24e6ac5431b2212bed838204293182d00f4689bbc8c80504f072f8e0d9` (4 flights) |
+| Weapons of Justice x86-64 | `861e6993bf4aaa78466fc52f21250afd9d470aec501da549c8e592d5d06983ab` (12 flights) |
+| Disc | English PC OEM v1.19.2 prepared image `26102bf8…` |
+| GP1 route | `bench/t43-mission1.txt` `ac122d48…` |
+| WOJ input | `verification/t43/bench-patrol.pad` `e3eb1cb2…` |
+
+Every GP1 `result.json` records the hash above, so no flight used another player.
+
+**Method.** Each GP1 flight is `scripts/bench_shadows.py run` with a private HOME, saves and INI. It used SDL offscreen video on NVIDIA EGL, dummy audio and CPUs 3–5 and 9–11, with one `--ini` per option. The cases are in the private `.local/framerate-4k-20261211/sweep.py`, and the order flown is in `chain.sh`, `chain2.sh` and `chain3.sh`. At each of 1920 × 1080 and 3840 × 2160 the sweep flew:
+
+- three Max repeats;
+- 16 leave-one-out flights;
+- the ladder through the five presets to a floor;
+- seven single-change splits;
+- `GP_FRAME_PARTS=cpu` and `=finish` flights;
+- a SIGPROF-sampled profile of Max;
+- i686 flights of Max and Extreme.
+
+At 4K only, it also flew five splits of the Low preset. nvidia-smi sampled the GPU every 250 ms. WOJ flew `./play --native --first-mission --resolution RES --windowed --vsync off --frame-rate uncapped --frame-queue 1|driver` with three profiles: its shipped INI, an Extreme-matched profile and a Max-matched profile. It used private homes and the INI passed with `--config`. All flights ran on 11 December 2026 between 07:52 and 10:10 AEST.
+
+**Results (measured).**
+
+- **Max.** 1080p ran `city-turn` / `city-ahead` at 92.4 / 43.6 FPS; 4K at 87.7 / 40.2. Over open ground: 512 FPS at 1080p, 154.6 at 4K. The city is CPU-bound at both sizes: the swap takes 0.02 ms and the GPU is 25–58 % busy.
+- **The city frame follows the face count.** Every city frame of the Max repeats fits 1.14 ms + 1.193 ms per 1,000 packets at 1080p, and 1.39 ms + 1.243 ms at 4K.
+- **The settings that change the face count cost most** (`city-ahead`):
+  - Unlocked distance: 9.0–10.3 ms.
+  - Full Detail: 4.9–5.7 ms.
+  - Full ground: 5.0 ms.
+  - Further against Very Far view depth at Medium: 4.3 ms. This is the whole Medium-to-Low step.
+  - Near against Very Far at Original: 1.5 ms.
+- **Other settings, compared at the same packet count:**
+  - Shadows Extreme: 1.2–1.9 ms.
+  - At 4K only, bloom, blur and anti-aliasing: 0.7–1.1 ms each.
+  - Everything else: within noise.
+- **4K over open ground:**
+  - SMAA: 2.7–3.0 ms, against 4× MSAA's 1.9 ms. Medium and Low are therefore slower than High and Extreme there.
+  - Remastered blur: 2.5 ms.
+  - Bloom: 1.5 ms.
+  - Full Detail: 3.9 ms (0.1 ms at 1080p; cause not found).
+- **Frame parts at Max, 1080p `city-ahead`:** `bridge` 13.84, `engine` 8.17, `draw` 2.97, `shadows` 1.32 ms.
+- **Profile, Max city frames:** the port's own world-pass work takes 9.21 of 14.09 ms (65 %). The recompiled original takes 2.97 ms (21 %).
+- **i686:** 1.27–1.55 times slower than x86-64 in the city.
+- **Low at 4K** runs `city-turn` slowly for its first 7–8 s. This is GPU work left over from loading frames drawn at about 2,000 FPS. With mipmapped filters the same backlog shows instead as one 2–11 s final load frame. A GPU wait before each present removes it (121 FPS from the first second). It was seen offscreen only.
+- **WOJ, same day.**
+  - 1080p `city-turn` / `city-ahead`:
+
+    | Profile | FrameQueue 1 | Driver queue | GP1 |
+    | --- | --- | --- | --- |
+    | Extreme | 347.9 / 369.0 | 446.2 / 477.8 | 153.5 / 94.6 |
+    | Max | 202.8 / 173.8 | 293.0 / 217.8 | 92.4 / 43.6 |
+    | Shipped | 269.1 / 296.0 | — | 167.1 / 102.5 (Medium) |
+
+  - 4K: Extreme 180.1 / 198.8 at FrameQueue 1, Max 89.5 / 94.5, shipped 115.3 / 133.1.
+  - In the city WOJ is 2.2–5.1 times faster at 1080p and 1.0–2.9 times at 4K. Outside the city GP1 is as fast or faster, except over the ground at 4K against WOJ's driver queue.
+  - All 12 WOJ flights exited 0 with no shadow error.
+
+**Assessment (derived).**
+
+- Matching WOJ's 1080p city still needs a 74–75 % cut in GP1's `city-ahead` frame. Only GPU-resident geometry (Rewrite 3, not pixel-exact) reaches that.
+- At 4K, an exact native pipeline plus cheaper GPU effects would come close: about 170–175 FPS against WOJ's 199.
+- New exact candidates:
+  - **SMAA blending weights limited to edge pixels.** Exact by construction, every SMAA-capable system.
+  - **A pipelined render thread.** Up to 16–22 % of the city CPU frame on multi-core CPUs, none on a single core, so it is the user's decision.
+  - **Limiting loading frames,** after a check in a real window.
+
+[Techniques table](FRAMERATE-4K-1080P-20261211.md#optimisation-techniques-assessed) · [Verdict](FRAMERATE-4K-1080P-20261211.md#are-major-rewrites-needed)
+
+**Later on 11 December 2026: SMAA on the roadmap, and the render thread worked out.** The user asked for the SMAA change to go on the roadmap. It is now a beta 3 goal for both games in the [roadmap (reference)](HISTORICAL-REFERENCES.md#ref-a4f64f9b420a), because Weapons of Justice's `smaa_pass` in `gp2/native/mission/graphics.cpp` also runs the weight pass on every pixel.
+
+The user also asked for the render-thread option to be expanded, and whether it would help if more of GP1's rendering moved to the GPU. Nothing was built or flown; the figures are derived from this entry's Max city profile and WOJ's flights. [Section](FRAMERATE-4K-1080P-20261211.md#a-render-thread-now-and-after-a-gpu-resident-world)
+
+- **Source facts.**
+  - Every OpenGL call is in the renderer's own files, behind 79 `gp_render_*` functions.
+  - Normal play reads nothing back from the GPU.
+  - The bridge's textured-face entry writes no guest memory.
+  - WOJ draws from one thread.
+- **OpenGL alone on a second thread** makes the Max city frame about 15–20 % shorter.
+- **Moving the bridge's decoding as well,** from copied face inputs, gives up to 1.4–1.8 times the frame rate. That is comparable to the exact native pipeline, and overlaps it.
+- **After GPU-resident geometry,** a render thread still helps at 1080p on a CPU with a spare core: the frame is 20–35 % shorter, a larger share of a much smaller frame. At 4K, GP1's own GPU effects set the pace, so it helps little.
+- **Costs in every case.** Up to one game-thread frame of extra latency. No gain on one core, where the same commands would run in place. Pictures stay identical only if each face's inputs are copied complete.
+- **Recommended order.** Decide Rewrite 3 first.
+
+In the guide's verdict, the line "both together: still roughly half WOJ's figure" was corrected, with its date: the exact pipeline plus the OpenGL thread gives about 4.2 ms, and WOJ stays 1.5–2 times faster.
+
+**Not done.** The T43 was not measured (deferred). Nothing was built to test a technique. The `forward` section is excluded because its scene changes with the frame rate. One flight was made per case, except Max (three) and Low at 4K (two). The private reports are `report.py`, `loo.py` and `resid.py`, with `summary.json`, in `.local/framerate-4k-20261211/`; WOJ's are `report-woj.py` and `summary-woj-*.json` in `gp2/.local/framerate-4k-20261211/`.
+
+<a id="speed-scaled-flight-blur"></a>
+## 10 December 2026 · Speed-scaled flight blur from Weapons of Justice, with the player's craft kept sharp
+
+**Request.** On 10 December 2026 the user asked for the following:
+
+* Rewrite Weapons of Justice's Remastered blur for G-Police: pleasing, subtle, stronger with speed, and optimised. [GP2 record (reference)](HISTORICAL-REFERENCES.md#ref-7c6dbb9d8d13)
+* Then port it to this game and add an option for it in the settings. The user chose to reuse the existing **Blur Mode** row.
+* Ignore the cockpit, and the player's craft in third-person view.
+* Test the frame rate in both games.
+
+The work is on `fidelity` from `d28cc90`, uncommitted. Nothing was installed: every build went into a private folder, and `build/` and `build32/` still hold `984f059b…` and `a99611a6…`. *(11 December 2026: the final builds were [installed for testing (reference)](HISTORICAL-REFERENCES.md#ref-60498fea458c).)* [Guide (reference)](HISTORICAL-REFERENCES.md#ref-03a41be948f6)
+
+**Change.**
+
+* **Passes.** [flight_shutter.inc](../src/render/flight_shutter.inc) was rewritten.
+  * It has five targets: the sharp copy, motion (RGBA16F), and the block, tile and neighbour maxima. It has three programs, a 3 % trail limit and 8-pixel blocks.
+  * `shutter_exposure` holds the speed curve: 2,700 to 30,000 units per second, a 0.2 + 0.3 field ramp, a 0.35 turn share and a 0.95-field hit ceiling.
+  * `shutter_transform` applies the partial camera turn (Rodrigues) and keeps the whole movement. `shutter_craft` maps eye space to the craft's axes.
+  * `shutter_legacy_frame` logs once when the legacy renderer is asked for Remastered.
+  * The previous-scene history, its ping-pong targets and the 65 % weights were removed. `GP_SHUTTER_TRACE=1` prints speed, exposure and turn share per world.
+* **Shaders.** In [flight_shutter_glsl.h](../src/render/flight_shutter_glsl.h), the motion shader adds the craft box test. The reduction and gather shaders were generated from GP2's `shutter_shader.hpp` by a script. It removed the SMAA blend, because GP1 runs SMAA later on the whole image, and reads the centre colour with `texelFetch`.
+* **Pose.** `gp_shutter_pose` in [native_render.h](../src/render/native_render.h) gains `craft`, `craft_basis`, `craft_low` and `craft_high`. `shutter_camera()` in [native_shadow_live.c](../src/render/shadows/native_shadow_live.c) reads the player root's position (`root+0x68`) and basis (`root+0x36`) and the craft type, as the shadow code does. `gp_native_shadow_craft_bounds` in [native_shadow_mesh.c](../src/render/shadows/native_shadow_mesh.c) gives the Havoc's or Venom's mesh bounds. The Havoc's are x ±1,664, y ±1,675 and z −7,140 to 3,170; the Venom's are x ±2,697, y −1,092 to 1,248 and z −6,145 to 3,654. A 64-unit margin is added.
+* **Menu.** The row's help line in [graphics_settings.c](../src/graphics_settings.c) now reads “Blur grows with flight speed; cockpit, HUD and craft stay sharp. Modern renderer.”, at 81 characters. The row, choices, key and grey-out are unchanged. `native_render.c` calls the legacy notice.
+* **Tests.** [tests/flight_shutter_pixels.c](../tests/flight_shutter_pixels.c) was rewritten (380 checks). [tests/native_shadow_live.c](../tests/native_shadow_live.c) stubs the new bounds function.
+
+**Craft mask.** The first version masked a sphere of radius 7,800 (Havoc) or 6,800 (Venom) around the craft's root. The root lies near the nose and the meshes reach 7,140 units behind it, so the sphere covered a large empty space ahead of the craft. It was replaced by the craft's own box. In the Mission 1 chase views both kept the craft identical to Off, and with the box the road blurs right up to the hull.
+
+**Speeds (observed).** `GP_SHUTTER_TRACE` on Mission 1 at a fixed 7 ms step: hovering 140–710 units per second, and full thrust (W held) 30,700–31,300. Hence 2,700 and 30,000 here, against 4,000 and 45,000 in the sequel.
+
+**The graphics-feature rule.** This is a new effect at the user's request, not an optimisation, so part 2 of the [rule](DEVELOPMENT.md#optimisation-rule) applies. The legacy renderer (OpenGL 1.4–2.1) greys the row out, as before, and now also logs once when a settings file asks for Remastered there: `[shutter] Remastered flight blur needs the OpenGL 3.0 renderer; the legacy renderer draws flight without blur`. A failed allocation logs `[shutter] Keeping sharp world: …` and draws sharp.
+
+**Builds.** `.local/speed-blur-20261210/build.sh 64|32 [targets]` runs `tools/build gp1` in the offline build environment into that folder's `build64` or `build32`. It installs nothing.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64 `gpolice-native`, final | `9117507ad151698d7a525a15e07fe481e7f38612d37f719c2b6b4dcdedbcdcf9` |
+| i686 `gpolice-native`, final | `9d087d24e6ac5431b2212bed838204293182d00f4689bbc8c80504f072f8e0d9` |
+| Installed, compared against | x86-64 `984f059b…`, i686 `a99611a6…` |
+
+**Data and machine.** PC OEM v1.19.2 snapshot `26102bf8…` with its data view. The runs used `scripts/bench_shadows.py run`, which gives each flight a fresh private HOME and XDG tree, empty saves and a private INI from `config/GPoliceNative.ini`. Overrides were `--mode hard` (Shadows 5), `Overlay.ShowFPS=false` and the stated `Graphics.BlurMode`. Video was SDL offscreen with NVIDIA EGL, at 1920 × 1080, with dummy audio. The GPU is a GTX 1660 SUPER with NVIDIA 580.196.07, on the OpenGL 3.2 renderer.
+
+**Checks.**
+
+* `flight-shutter-pixels-test MSAA SMAA`: 380 checks pass with `0 0`, `0 1`, `2 0` and `4 0` on x86-64, and `0 0`, `0 1` and `4 0` on i686 with the private i386 libraries. GP1 accepts MSAA 0, 2 or 4, and SMAA only without MSAA.
+* Full suite in the offline environment (`ctest-all.sh`): 121 of 131 pass. The failures are the known two mouse tests and three tests that were not run. The other five are GL pixel tests that abort there for want of a display. Those five, and the three SMAA and aspect tests that skip there, pass when run directly on the offscreen driver.
+* The configuration and settings subset (`ctest.sh`) passes 9 of 10, as before. `optional-resource-overrides` is not run.
+
+**Flights and pictures.** The route was `.local/speed-blur-20261210/blur-route.txt`: hover, hold W, turn with D, then cycle views with C, with captures. The flights were `--step-ms 7`, so every player saved the same game frame. Mean absolute RGB difference from Off:
+
+| Capture | New | Installed (old blur) | Pixels over 8 levels, new / old |
+| --- | ---: | ---: | ---: |
+| Hover | 0.000 | 0.022 | 0 % / 0.06 % |
+| After 6 s of thrust (the craft had stopped against a building) | 0.000 | 0.023 | 0 % / 0 % |
+| Full speed, turning beside a building | 8.05 | 5.38 | 27.1 % / 21.4 % |
+| First view change (no cockpit) | 2.76 | 1.89 | 10.6 % / 6.7 % |
+| Overhead chase view | 4.20 | 2.32 | 13.6 % / 7.0 % |
+| Rear chase view | 2.72 | 3.36 | 9.7 % / 12.4 % |
+| Rear chase view, turning | 2.77 | 3.30 | 10.0 % / 12.7 % |
+
+In both chase views the craft's pixels equal Off, while the old blur smeared it. Its additive engine glows blur at their edges with the road behind them.
+
+**Frame rate.** The route was `.local/speed-blur-20261210/blur-bench-route.txt`, in real time with no captures. It hovers for 8 s, holds W for 8 s, turns right for 4 s at full speed, switches to the overhead chase view for 8 s, then turns for 4 s. Runs were at 1920 × 1080, uncapped, pinned to CPUs 3–5 and 9–11, in the order installed, new, new Off, new Off, new, installed on x86-64, and installed, new, new, installed on i686. The FPS is the runner's per-section figure (`result.json`).
+
+x86-64, FPS (first / second run):
+
+| Section | Installed, Remastered | New, Remastered | New, Off | New against installed, mean |
+| --- | ---: | ---: | ---: | ---: |
+| Hover | 131.2 / 127.8 | 130.6 / 130.2 | 131.7 / 129.7 | +0.7 % |
+| Full thrust | 198.4 / 192.1 | 193.9 / 195.0 | 199.5 / 195.7 | -0.4 % |
+| Full speed, turning | 168.6 / 172.6 | 166.9 / 172.0 | 169.7 / 171.3 | -0.7 % |
+| Overhead chase view | 384.4 / 356.9 | 387.2 / 345.7 | 393.7 / 387.2 | -1.1 % |
+| Chase view, turning | 381.7 / 364.1 | 376.7 / 371.3 | 378.1 / 396.4 | +0.3 % |
+
+i686, FPS (first / second run):
+
+| Section | Installed, Remastered | New, Remastered | New against installed, mean |
+| --- | ---: | ---: | ---: |
+| Hover | 94.2 / 93.3 | 94.3 / 96.7 | +1.9 % |
+| Full thrust | 144.0 / 143.4 | 139.4 / 145.0 | -1.1 % |
+| Full speed, turning | 127.4 / 126.7 | 129.5 / 124.7 | +0.0 % |
+| Overhead chase view | 284.3 / 293.0 | 259.4 / 295.7 | -3.8 % |
+| Chase view, turning | 292.2 / 290.9 | 273.7 / 296.1 | -2.3 % |
+
+Every difference between the new and installed blur is smaller than the spread between two runs of the same player: up to 10 % in the chase views. In this game the translated original engine sets the frame time, and the blur's GPU work hides behind it. Against Off, the new blur costs nothing measurable while the cockpit view is on screen. In the chase views, at 350–390 FPS, it costs about 3 to 6 % (one run of each was an outlier).
+
+**Legacy renderer (observed).** The `legacy64` flight used `[Native] Renderer = legacy` with Remastered requested. It flew every section, drew flight without blur and logged `[shutter] Remastered flight blur needs the OpenGL 3.0 renderer; the legacy renderer draws flight without blur` once. The runner marks it failed only because it expects the GPU shadow backend, which the legacy renderer does not have.
+
+**Reproduce.** Everything private is in `gp1/.local/speed-blur-20261210/` (with an `assets` link to `../../assets`):
+
+* `build.sh 64|32 [targets]` builds the players;
+* `ctest.sh` and `ctest-all.sh` run the tests;
+* `blur-route.txt` and `flights/` hold the pictures;
+* `blur-bench-route.txt` and `bench/` hold the timing;
+* `chain.sh` runs the final frame-rate sequence for both games.
+
+<a id="cockpit-shadows"></a>
+
+## 10 December 2026 · Cockpit shadows, unshaded cockpit screens and their glow
+
+**Request.** On 10 December 2026, for both games, the user asked for the following:
+
+* At Medium and above, shadows should fall inside the cockpit when the player flies below another craft, at their correct size relative to the world.
+* The screens and other lights in the cockpit should not darken.
+* Bloom may be added to those screens and lights.
+* The work goes on a branch called `fidelity`, and its effect on performance should be tested.
+
+Weapons of Justice was done first, and this game follows it. The work is on `fidelity` from `cf81532`, uncommitted. Nothing was installed. *(Later on 10 December 2026: the final builds were [installed for testing (reference)](HISTORICAL-REFERENCES.md#ref-62e63ecb64e4), and the work was committed on `fidelity`.)*
+
+**Change.**
+
+* **Cockpit pass.** [cockpit_shadows.c](../src/render/shadows/cockpit_shadows.c) captures, places and clips. [cockpit_shadow_render.inc](../src/render/shadows/cockpit_shadow_render.inc) draws, on the 3.2 renderer and the legacy renderer. Two hooks in [native_shadow_live.c](../src/render/shadows/native_shadow_live.c) bracket the original cockpit call. [vehicle_shadows.c](../src/render/shadows/vehicle_shadows.c) supplies the casters, the world blockers and the reach test. [native_shadow_surfaces.c](../src/render/shadows/native_shadow_surfaces.c) supplies the blocker selection. [How it works](SHADOWS.md#cockpit-shadows).
+* **Seam.** [integrate_native_shadows.py](../scripts/integrate_native_shadows.py) wraps all 36 copies of the call at `458A85`. The two hooks are listed as `arguments` handoffs in [lifted-native-handoffs.json](../evidence/lifted-native-handoffs.json). The observers are in [engine_live_material.c](../src/render/engine_live_material.c) and [cockpit_extension.c](../src/cockpit_extension.c).
+* **Legacy stencil.** [legacy_render.inc](../src/render/legacy_render.inc) and [main.c](../src/main.c) request an 8-bit stencil for the legacy window when `[Shadows] Setting` is 3 or more, and record the bits obtained.
+* **Lit masks and glow.** [catalog_cockpit_lit.py](../scripts/catalog_cockpit_lit.py) writes [cockpit_lit_catalog.h (reference)](HISTORICAL-REFERENCES.md#ref-ea6816ff5ea7) and the [evidence (reference)](HISTORICAL-REFERENCES.md#ref-a3fab9686354) (465 identities). [engine_texture.c](../src/render/engine_texture.c) registers the masks, and `bloom_mask` in [bloom_pass.inc](../src/render/bloom_pass.inc) uses them in the interface pass. [Selection and rule](SELECTIVE-BLOOM.md#cockpit-screens-and-lamps--10-december-2026).
+* **Tests.** The new GPU fixture [tests/cockpit_shadows.c](../tests/cockpit_shadows.c) is the `cockpit-shadows-test` target. Like `native-shadow-stencil-test`, it needs a display and is not a CTest test. A reach case was added to [tests/vehicle_shadows.c](../tests/vehicle_shadows.c), and link stubs to six other tests.
+
+**The graphics-feature rule.** Cockpit shadows are a new effect, not an optimisation. Where they cannot run, part 2 of the [rule](DEVELOPMENT.md#optimisation-rule) applies:
+
+* A legacy window without a stencil buffer skips only the cockpit pass and logs why, once.
+* The menu does not grey out Medium to Extreme there, because those tiers still choose their world casters, and the world shadows on that renderer need no stencil.
+* The pass never runs where it cannot execute.
+
+**Builds.** `.local/cockpit-shadows-20261210/build.sh 64|32` runs `tools/build gp1` in the offline build environment into that folder's `build64` or `build32`. It installs nothing. The i686 build's warnings are the existing third-party ones.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64, first complete build | `b5ca8f10ff2d33236415d6b23d790ae688fb4941693f362778e8145a0ad551e7` |
+| i686, first complete build | `90ea0da66578689d07e7997777332ac31af84310574e61d8a9061de6e827e2bf` |
+| Private probe, not in the source | `7ae5bfd0082f7f091b020dbd002bdcf8b71dcd00bc9d58fe44f6db907f395d75`: an earlier tree plus `GP_COCKPIT_SHADOW_PROBE=N`, which adds a caster N units above the eye every frame |
+| Baseline: the installed players from `02ddd9a` | x86-64 `d6406c1e…`, i686 `ac7736e2…` |
+
+**Verification (observed, 10 December 2026).** Settings for every flight:
+
+* NVIDIA GeForce GTX 1660 SUPER, driver 580.196.07, OpenGL 3.2 and the GPU stencil backend;
+* English PC OEM v1.19.2 image `local/original-v2.gpn` (`26102bf8…`);
+* Mission 1 at 1920 × 1080, offscreen, `--step-ms 7`;
+* private homes, saves and INIs, and dummy audio;
+* `[Shadows] Setting=5` unless stated.
+
+Checks on the first complete build:
+
+* **Fixture.** `cockpit-shadows-test` passed on x86-64 with the 3.2 renderer, the legacy renderer (`GP_TEST_LEGACY=1`) and the legacy renderer without a stencil buffer (`GP_TEST_LEGACY=nostencil`), at 0, 2 and 4 samples, and on i686 at 0 and 4 samples. The run command was `.local/cockpit-shadows-20261210/priv.sh env GP_TEST_LEGACY=… build64/cockpit-shadows-test SAMPLES`. The configure step does not offer 8 samples.
+* **Unit tests and checks.** These passed on both architectures: `native-shadow-stencil-test`, `native-shadow-live-test`, `vehicle-shadows-test` and `tests/native_shadow_integration.py`. These also passed:
+  * `scripts/integrate_native_shadows.py --check`: 0 changed;
+  * `scripts/integrate_register_handoffs.py --check`: 154 handoffs verified, 0 updated;
+  * `scripts/catalog_cockpit_lit.py --check`: 465 identities match.
+* **CTest.** On x86-64, 126 of 131 passed. The other five also fail on the baseline: three need a `gp1/.venv` that the sandbox lacks, and two are mouse-menu source checks whose expected values no longer match the source.
+* **Traced flight** (`bench/shadow-capture-mission1.txt`, `GP_SHADOW_TRACE=1`, an earlier build `2fc62108…` with the same capture). The cockpit has 170 opaque faces each frame. There were 9 to 84 other casters, and none within the cockpit's reach (`near=0`): no craft passes over the player on this route.
+* **Probe flight** (probe build, `GP_COCKPIT_SHADOW_PROBE=700`, route `.local/cockpit-shadows-20261210/probe-route.txt`: boot, Mission 1, capture, quit). The trace read `shades=1 pieces=773 runs=120 draws=243`. In the capture, the dashboard and struts darken under the caster, while the screens' symbols and the lamps keep their colour.
+* **Glow** (probe route, installed player against the new one, `GP_BLOOM_TRACE=1`). The new build registered 31 `[cockpit-lit]` images, and the installed one none. With `Graphics.AntiAliasing=off`, 15,898 cockpit pixels brightened and none darkened. With the default SMAA, 36 edge pixels came out one or two levels darker: SMAA finds edges again around the new glow.
+
+**Timing, first complete build** (`.local/cockpit-shadows-20261210/matrix.sh`). This ran `scripts/bench_shadows.py matrix` with `--route bench/shadow-mission1.txt --step-ms 7 --cpus 3-5,9-11 --repeats 1 --parts`, in ABBA order (baseline, candidate, candidate, baseline). FPS is the mean of the two flights of each player:
+
+| Arch | Mode | city-turn | city-ahead | dive | ground | intro | load |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| x86-64 | hard (Setting 5) | 134.1 → 132.8 (−0.9 %) | 103.2 → 102.8 (−0.3 %) | 384.9 → 378.5 (−1.7 %) | 573.1 → 563.8 (−1.6 %) | 126.5 → 124.7 (−1.4 %) | 395.3 → 390.0 (−1.4 %) |
+| x86-64 | medium (Setting 3) | 139.4 → 141.0 (+1.1 %) | 107.3 → 106.6 (−0.7 %) | 420.4 → 412.9 (−1.8 %) | 637.9 → 634.9 (−0.5 %) | 125.4 → 125.6 (+0.1 %) | 404.7 → 401.1 (−0.9 %) |
+| i686 | hard (Setting 5) | 100.1 → 99.5 (−0.6 %) | 77.6 → 77.3 (−0.3 %) | 293.1 → 294.8 (+0.6 %) | 443.8 → 442.0 (−0.4 %) | 93.4 → 94.6 (+1.3 %) | 312.7 → 315.5 (+0.9 %) |
+
+The x86-64 hard flights were consistently a little slower: 0.03 to 0.07 ms a frame. The frame parts put the difference in `bridge` (0.01 to 0.08 ms) and `draw` (up to 0.02 ms), where the cockpit's 170 faces were captured every frame, and 0.01 to 0.02 ms in `shadows`. None of these frames had a caster near the cockpit. So this cost bought no picture.
+
+The `boot` section is left out of the table. It times only the first 30 or so flight frames and skips the first. The one-time shadow setup, about 150 ms in every build, lands either in that skipped frame or in the next. So `boot` read 124.1 → 75.3 FPS at hard and 79.5 → 75.9 at medium, but the total shadow time in the section was 158 to 165 ms in all eight flights.
+
+**Worst case** (probe build against itself, the candidate with `GP_COCKPIT_SHADOW_PROBE=700`, x86-64 hard, the same matrix). Every frame shades the cockpit:
+
+| Section | FPS | `shadows` part, ms |
+| --- | ---: | ---: |
+| city-turn | 131.8 → 127.6 (−3.2 %) | 0.62 → 0.84 |
+| city-ahead | 102.3 → 100.6 (−1.7 %) | 0.66 → 0.77 |
+| dive | 379.9 → 371.1 (−2.3 %) | 0.32 → 0.38 |
+| ground | 563.4 → 553.8 (−1.7 %) | 0.27 → 0.30 |
+| load | 388.8 → 366.7 (−5.7 %) | 0.13 → 0.22 |
+
+The other frame parts did not change, so the pass costs 0.02 to 0.21 ms of processor time a frame while a craft is overhead. Its GPU work stays inside the frame time.
+
+The answer was the sequel's: skip the capture unless some caster is within the cockpit's reach. That build is measured below.
+
+**Reach test (later on 10 December 2026).** `gp_vehicle_shadows_cockpit_near` and the reach check in `gp_native_shadow_live_cockpit_begin` work as described in the [guide](SHADOWS.md#cockpit-shadows). This is an optimisation of the new pass, so part 1 of the rule applies:
+
+* **Same pictures.** A skipped frame is one on which `gp_cockpit_shadows_finish` would have found no caster near the cockpit and drawn nothing. The flights below compare captures with the first complete build.
+* **Every system.** The test runs on both renderers and both shadow backends. The CPU backend computes the footprint, and the GPU backend reads its cached pose bounds. The unit test checks that both give the same answer at the edges.
+* **General gain.** It removes the capture, the placement and the caster transforms from frames with nothing overhead.
+
+A cockpit captured beyond the reach switches the test off for the session, with a log line, so a wrong assumption costs speed, never a shadow. Weapons of Justice received the same guard. It fired there for three of the five cockpits, whose fixed 2,048 reach was too small, so that game now measures each cockpit's reach instead ([its record (reference)](HISTORICAL-REFERENCES.md#ref-30138929758e)). This game's cockpit was measured at 1,920 units at most, and the traced flight below did not log the guard.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64, final | `984f059b4de946b725e399aff01c5ececb53136352a6d07869cd3d11923458b5` |
+| i686, final | `a99611a686b70bd7000a43733a94830b6fd8bbd746ea39eac614a8dc9a2bbfc0` |
+
+Checks on the final build:
+
+* `vehicle-shadows-test` passed on x86-64 and i686, including the new reach cases. The first build attempt failed to compile the test (a second `eye` in `main`). The build script exits with the last target's status, so the failure showed only in the log. It was fixed by renaming the variable, then rebuilt and rerun.
+* `cockpit-shadows-test` passed on all the configurations listed above, on both architectures. So did `native-shadow-stencil-test` and `native-shadow-live-test`.
+* These passed again: `tests/native_shadow_integration.py`; `integrate_register_handoffs.py --check` (154 verified); `integrate_native_shadows.py --exe local/baseline/wine-prefix/drive_c/GPoliceData/GPOLICE.EXE --check` (0 changed); and `catalog_cockpit_lit.py --check` (465).
+
+**Pictures (reach build).** `.local/cockpit-shadows-20261210/pics2.sh` flew `bench/shadow-capture-mission1.txt` at Setting 5 (hard) with the first complete build and with the reach build, on x86-64 and i686. All six captures (`city-turn`, `city-ahead` and `ground` on each architecture) were byte-identical between the two builds. A traced x86-64 flight (`GP_SHADOW_TRACE=1`) logged no cockpit capture and no `cockpit reaches` line: on this route no craft comes within reach. The script's first run lost its captures, because the capture folders did not exist; it now creates them, and the run above is the second.
+
+**Timing of the reach build** (`.local/cockpit-shadows-20261210/matrix2.sh`, observed). This used the same route, settings and ABBA order as the first matrix, against the installed players.
+
+| Arch | Mode | city-turn | city-ahead | dive | ground | intro | load |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| x86-64 | hard (Setting 5) | 131.9 → 133.9 (+1.5 %) | 103.2 → 103.6 (+0.4 %) | 377.3 → 385.8 (+2.2 %) | 566.0 → 570.4 (+0.8 %) | 125.9 → 123.6 (−1.8 %) | 395.9 → 393.0 (−0.7 %) |
+| x86-64 | medium (Setting 3) | 142.9 → 142.2 (−0.5 %) | 109.0 → 108.2 (−0.8 %) | 424.9 → 419.1 (−1.4 %) | 646.3 → 639.1 (−1.1 %) | 127.2 → 126.8 (−0.3 %) | 405.2 → 402.2 (−0.8 %) |
+| i686 | hard (Setting 5) | 101.1 → 100.1 (−1.1 %) | 78.5 → 77.6 (−1.2 %) | 294.2 → 293.5 (−0.2 %) | 448.5 → 445.5 (−0.7 %) | 94.5 → 93.4 (−1.2 %) | 321.5 → 320.8 (−0.2 %) |
+
+On x86-64 hard, the `shadows` part in `city-turn` read 0.63 and 0.58 ms with the installed player and 0.58 and 0.59 with the reach build. The first build's 0.01 to 0.02 ms there, and its `bridge` and `draw` cost, are gone. `boot` again read −5.8, +4.1 and −2.7 % for the reason given above.
+
+The i686 loss sat in `bridge`: 3.50 to 3.52 ms with the installed player and 3.63 to 3.64 ms with the reach build. `bridge` does not contain the reach test or the capture. `.local/cockpit-shadows-20261210/matrix3.sh` therefore ran two more i686 hard matrices:
+
+| Comparison | city-turn | city-ahead | dive | ground | intro | load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A: first complete build → reach build | 99.2 → 100.8 (+1.5 %) | 77.2 → 78.1 (+1.2 %) | 294.2 → 294.4 (+0.1 %) | 442.4 → 444.6 (+0.5 %) | 93.7 → 93.8 (+0.1 %) | 315.3 → 315.7 (+0.1 %) |
+| B: reach build → the same build with `GP_COCKPIT_SHADOWS=0` | 100.1 → 100.2 (+0.2 %) | 77.7 → 77.4 (−0.3 %) | 291.8 → 291.4 (−0.1 %) | 443.0 → 441.7 (−0.3 %) | 93.7 → 93.4 (−0.3 %) | 320.3 → 325.2 (+1.5 %) |
+
+* **A.** The reach build is faster than the first build where that build captured the cockpit: `shadows` went from 1.21 and 1.16 to 1.10 and 1.11 ms in `city-turn`.
+* **B.** This compares one player with itself, so its spread, −0.3 to +1.5 %, is the run-to-run noise. Within that noise, the cockpit pass costs nothing in a normal flight.
+* **`bridge`.** In these runs `bridge` ranged from 3.49 to 3.64 ms for the same builds, so the i686 difference in the matrix above is noise in a part the change does not touch.
+
+**Conclusion (part 1 of the rule).** The reach test meets all three conditions:
+
+* **Same pictures.** The captures above are byte-identical to the first complete build's.
+* **Every system.** It runs on both renderers and backends.
+* **General gain.** It removes the capture from every frame without a craft in reach.
+
+A normal flight is within noise of the installed player. A craft overhead every frame still costs what the worst-case table shows, because such a frame is always within reach.
+
+**Documents.**
+
+* [Shadow guide: cockpit shadows](SHADOWS.md#cockpit-shadows) (new section, with dated notes in the settings tables).
+* [Selective bloom: cockpit screens and lamps](SELECTIVE-BLOOM.md#cockpit-screens-and-lamps--10-december-2026) (new section).
+* [Graphics Setup](GRAPHICS-MENU.md), the [README](../README.md) and the [handoff (reference)](HISTORICAL-REFERENCES.md#ref-711bab18dc01).
+* Weapons of Justice's matching change is [in its record (reference)](HISTORICAL-REFERENCES.md#ref-30138929758e).
+
+<a id="soft-shadows-retired"></a>
+
+## 10 December 2026 · Soft shadows retired behind a hidden flag
+
+**Request.** The user decided to retire soft shadows after a visual review of Weapons of Justice's feather, which was adapted from this game's and uses the same algorithm. The instruction was to lock it behind a hidden INI flag and document what to add to enable it. The documents must explain that it was unfinished and abandoned, and why: hard shadows suit G-Police's aesthetic and technical limitations better. The user asked for the same in this game ("look in original gp too"). [Review and reasoning (reference)](HISTORICAL-REFERENCES.md#ref-a93294690852)
+
+**Change.**
+
+* [`config_schema.inc`](../src/config_schema.inc) marks `[Shadows] SoftnessPixels` as retired (status 2). It adds `[Shadows] EnableAbandonedSoftShadows`, a boolean that defaults to `false`, also with status 2. The schema is strict, so the flag has to be a real key.
+* `gp_config_shadow_softness` in [`config.c`](../src/config.c) returns `SoftnessPixels` only when the flag is `true`. [`main.c`](../src/main.c) uses it for the startup render options and for Graphics Setup's `gp_render_update`. At startup it logs either that a radius was ignored or that the feature was unlocked.
+* [`config/GPoliceNative.ini`](../config/GPoliceNative.ini) and [`config/GPoliceLegacy.ini`](../config/GPoliceLegacy.ini) no longer list `SoftnessPixels`.
+* [`tests/config.c`](../tests/config.c) checks the following:
+  * neither key is in the template it is given;
+  * a radius alone and the flag alone stay hard;
+  * the flag unlocks the radius, from a call and from a file;
+  * an invalid flag value is rejected.
+* The `soft` mode of [`scripts/bench_shadows.py`](../scripts/bench_shadows.py) sets the flag.
+* The renderer, the feather shaders, `GP_SHADOW_FEATHER` and the GPU fixtures, which set `gp_render_options.shadow_softness` directly, are unchanged.
+
+**Builds.** These are private builds from the working tree on `performance-rewrite` (`3c5288b` plus these changes). `.local/soft-retire-20261210/build.sh 64|32` runs `tools/build gp1` in the offline build environment, into `.local/soft-retire-20261210/build64` or `build32`. It installs nothing.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64 `gpolice-native` | `d6406c1e630552010939d6be5052720fe21f20f4803bb7fa77321135b2380e6b` |
+| i686 `gpolice-native` | `ac7736e21188cc36f8152347e2989502872178ae174bca1a2dce917d8dc63858` (built; not flown) |
+| Installed, unchanged | x86-64 `80be201e…`, i686 `5573ac66…` *(later on 10 December 2026: replaced by these players, committed as `02ddd9a`; [install entry (reference)](HISTORICAL-REFERENCES.md#ref-ec8b19858f8d))* |
+
+**Verification (observed, 10 December 2026).**
+
+* **Tests.** `.local/soft-retire-20261210/ctest.sh` built every target in the offline environment and ran `ctest -R "configuration|settings|world-options|graphics-menu|resource-overrides"`. These nine tests passed:
+  * `native-configuration` (`config-test` with the native template);
+  * `legacy-configuration`;
+  * `native-keyboard-settings` and `native-world-options`;
+  * `native-settings-migration` and `native-settings-persistence`;
+  * `native-graphics-settings`, `native-graphics-menu-integration` and `native-graphics-menu-input`.
+
+  `optional-resource-overrides` did not run, because it needs `gp1/.venv`, which the sandbox lacks; it does not touch shadows.
+* **Pictures.** `.local/soft-retire-20261210/flights.sh` ran `scripts/bench_shadows.py run … --bits 64 --route bench/shadow-capture-mission1.txt` (`bf4a4cce…`) with `--step-ms 7 --cpus 3-5,9-11 --ini Overlay.ShowFPS=false` and `GP_BENCH_CAPTURE_DIR`. Settings:
+  * Mission 1 at 1920 × 1080, offscreen.
+  * NVIDIA GeForce GTX 1660 SUPER, driver 580.196.07, OpenGL 3.2, GPU stencil backend.
+  * English PC OEM v1.19.2 image `local/original-v2.gpn` (`26102bf8…`).
+  * Private homes, saves and INIs, dummy audio.
+
+  "Before" is a copy of the installed `80be201e…`.
+
+  | Flight | Compared with | Identical captures |
+  | --- | --- | ---: |
+  | After, hard | before, hard | 3/3 |
+  | After, hard with `SoftnessPixels=6` (locked) | before, hard | 3/3 |
+  | After, `--mode soft` (flag and 6 px) | before, `SoftnessPixels=6` | 3/3 |
+  | Before, `SoftnessPixels=6` | before, hard | 0/3 (the feather is visible) |
+
+  The logs showed `[config] retired [Shadows] SoftnessPixels=6` and `EnableAbandonedSoftShadows=false`, the ignored-radius message, and the unlocked message.
+* **Not repeated.** *(Later on 10 December 2026: the [install entry (reference)](HISTORICAL-REFERENCES.md#ref-ec8b19858f8d) added i686 picture comparisons.)* The first attempt (`flights-failed-no-assets`) exited with status 64 in every flight, including the unchanged player. The copied players had no `../assets` beside them, so the menu master pack was missing. A link `.local/soft-retire-20261210/assets -> ../../assets` fixed it. No i686 flights, Mesa runs or frame-time measurements were made. Hard shadows run the same code as before, and the feather costs nothing at radius 0.
+
+**Documents.**
+
+* [Shadow guide: retired soft shadows](SHADOWS.md#retired-soft-shadows) (new section).
+* Dated labels in the [README](../README.md), [configuration](NATIVE-CONFIG.md), [baseline](NATIVE-BASELINE.md), [testing](TESTING.md), [renderer](NATIVE-RENDERER.md), [renderer tiers (reference)](HISTORICAL-REFERENCES.md#ref-22495be41dd5), [engine architecture](ENGINE-ARCHITECTURE.md) and [roadmap (reference)](HISTORICAL-REFERENCES.md#ref-0d96796e2b2a).
+* A new question in the [documentation index](README.md).
+* Weapons of Justice's matching change is [in its record (reference)](HISTORICAL-REFERENCES.md#ref-f00b0e40b6d0).
 
 <a id="woj-reference-shadows-20261210"></a>
 

@@ -394,7 +394,11 @@ shadow workload measurements, not whole-game FPS predictions.
 ## Adjustable shadow widths — 2026-11-03
 
 `[Shadows] SoftnessPixels` accepts integer values 0–512 and defaults to 0 (hard)
-when absent. Positive widths remain experimental/debug options. Configuration tests check custom values, boundaries and rejection of
+when absent. Positive widths remain experimental/debug options. *(10 December 2026:
+soft shadows are retired. A game run applies the width only with the hidden
+`EnableAbandonedSoftShadows=true`; `config-test` checks that lock and that neither key is in the template,
+and `bench_shadows.py --mode soft` sets the flag. The GPU fixtures set the
+renderer's radius directly and are unaffected. [Retired soft shadows](SHADOWS.md#retired-soft-shadows).)* Configuration tests check custom values, boundaries and rejection of
 fractions/out-of-range values. The private GPU runner accepts
 `--widths 0 1 12 17 24 48 511 512` to add correctness-only fixtures at 0/2/4
 samples. Each compares every pixel against an independent discrete Gaussian

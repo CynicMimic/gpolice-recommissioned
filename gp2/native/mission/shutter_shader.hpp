@@ -1,13 +1,27 @@
 #pragma once
+// Remastered flight blur (docs/FRONTEND-BLUR.md). The scene shader writes each
+// pixel's screen displacement across the whole exposure. These programs reduce
+// that field to tiles and gather a fading trail behind moving surfaces.
 namespace woj::mission::shutter_shader {
-// Carry the fastest motion and a materially different moving direction
-// through both 4x4 reductions and the neighbouring 16-pixel tiles.
+// The longest trail at Blur Intensity 100 %, as a share of the drawable
+// height (1080p: 65 pixels). The intensity shortens it in proportion.
+inline constexpr float longest_trail=0.06f;
+// Blur Intensity 100 % doubles every displacement the exposure records, so the
+// strongest setting has twice the 10 December 2026 trails and 50 % has them.
+inline constexpr float full_intensity_gain=2.f;
+// Stage 0 reduces block x block full-resolution vectors, stage 1 reduces those
+// blocks into tiles and stage 2 takes each tile's 3 x 3 neighbourhood. Every
+// stage keeps the fastest motion and a second motion that differs from it.
+// viewportPixels turns a recorded displacement into pixels and carries the
+// intensity gain; maximumLength is the longest trail at this intensity.
 inline constexpr const char* maximum=R"GLSL(
 uniform sampler2D vectors;
 uniform vec2 viewportPixels;
-uniform int stage;
+uniform float maximumLength;
+uniform int stage, block;
 out vec4 result;
 float length2(vec2 v){return dot(v,v);}
+vec2 limited(vec2 v){float l=length(v);return l>maximumLength?v*(maximumLength/l):v;}
 float distinctness(vec2 candidate,vec2 primary){
     return min(length2(candidate),length2(candidate-primary));
 }
@@ -20,165 +34,118 @@ void consider(vec2 v,inout vec2 primary,inout vec2 secondary){
 void main(){
     ivec2 size=textureSize(vectors,0);
     ivec2 anchor=ivec2(gl_FragCoord.xy);
-    ivec2 base=stage==2?anchor-ivec2(1):anchor*4;
-    int count=stage==2?3:4;
+    int count=stage==2?3:block;
+    ivec2 base=stage==2?anchor-ivec2(1):anchor*block;
     vec2 primary=vec2(0),secondary=vec2(0);
     for(int y=0;y<count;++y)for(int x=0;x<count;++x){
-        vec4 v=texelFetch(vectors,clamp(base+ivec2(x,y),ivec2(0),size-1),0);
-        if(stage==0){if(v.w>0.99)consider(v.xy*viewportPixels,primary,secondary);}
+        ivec2 at=base+ivec2(x,y);
+        if(stage!=2 && (at.x>=size.x || at.y>=size.y))continue;
+        vec4 v=texelFetch(vectors,clamp(at,ivec2(0),size-1),0);
+        if(stage==0){if(v.w>0.99)consider(limited(v.xy*viewportPixels),primary,secondary);}
         else {consider(v.xy,primary,secondary);consider(v.zw,primary,secondary);}
     }
     result=vec4(primary,secondary);
 }
 )GLSL";
-// When real pre-HUD scene images bracket every shutter time, reconstruct
-// in time. Historical silhouettes include disoccluded colour and moving lights.
-inline constexpr const char* history=R"GLSL(
-uniform sampler2D leading, nearA,nearB,middleA,middleB,earlyA,earlyB,coverage;
-uniform vec4 fraction;
-#ifdef DIRECT_HISTORY
-layout(rgba8) uniform writeonly image2D saveSharp;
-uniform vec4 leadingTap;
-#endif
-#ifdef SMAA_GLSL_3
-uniform sampler2D blendWeights;
-#else
-in vec2 texcoord;
-#endif
-out vec4 colour;
-void main(){
-    ivec2 pixel=ivec2(gl_FragCoord.xy);
-#ifdef SMAA_GLSL_3
-    vec4 offset;SMAANeighborhoodBlendingVS(texcoord,offset);
-    vec3 current=SMAANeighborhoodBlendingPS(texcoord,offset,leading,blendWeights).rgb;
-#else
-    vec3 current=texelFetch(leading,pixel,0).rgb;
-#endif
-#ifdef DIRECT_HISTORY
-    if(leadingTap.w>0.5)imageStore(saveSharp,pixel,vec4(current,1));
-#endif
-    if(texelFetch(coverage,pixel,0).w<0.99){colour=vec4(current,1);return;}
-#ifdef DIRECT_HISTORY
-    vec3 nearHi=leadingTap.x>0.5?current:texelFetch(nearB,pixel,0).rgb;
-    vec3 midHi=leadingTap.y>0.5?current:texelFetch(middleB,pixel,0).rgb;
-    vec3 earlyHi=leadingTap.z>0.5?current:texelFetch(earlyB,pixel,0).rgb;
-#else
-    vec3 nearHi=texelFetch(nearB,pixel,0).rgb,midHi=texelFetch(middleB,pixel,0).rgb,earlyHi=texelFetch(earlyB,pixel,0).rgb;
-#endif
-
-    vec3 nearColour=mix(texelFetch(nearA,pixel,0).rgb,nearHi,fraction.x);
-    vec3 middle=mix(texelFetch(middleA,pixel,0).rgb,midHi,fraction.y);
-    vec3 early=mix(texelFetch(earlyA,pixel,0).rgb,earlyHi,fraction.z);
-    colour=vec4(mix(current,mix(mix(middle,early,early),nearColour,0.65),0.35),1);
-}
-)GLSL";
-// Each historical tap uses the current surface motion. At an occlusion
-// edge also look along the neighbourhood's dominant motion, and admit a
-// nearer surface only where its own trajectory reaches the destination.
+// A trailing exposure: time t runs from 0 (the presented pose) to 1 (the
+// shutter opening) and weighs 1 - t, so trails fade out behind moving surfaces.
+// At time t a pixel shows the surface that is now at pixel + velocity * t:
+// its own surface, or a nearer one arriving along a neighbourhood motion.
 inline constexpr const char* gather=R"GLSL(
 uniform sampler2D sceneImage, motionImage, tileImage;
 uniform vec4 sceneRect;
-uniform vec2 viewportScale;
-uniform float middleTime;
+uniform vec2 viewportPixels;
+uniform float maximumLength;
+uniform int tileSize;
 #ifdef SMAA_GLSL_3
 uniform sampler2D blendWeights;
-vec3 sceneColour(vec2 uv) {
+vec3 sharpColour(vec2 uv) {
     vec4 offset;
     SMAANeighborhoodBlendingVS(uv,offset);
     return SMAANeighborhoodBlendingPS(uv,offset,sceneImage,blendWeights).rgb;
 }
 #else
 in vec2 texcoord;
-vec3 sceneColour(vec2 uv){return texture(sceneImage,uv).rgb;}
+vec3 sharpColour(vec2 uv){return texture(sceneImage,uv).rgb;}
 #endif
 out vec4 colour;
-vec4 surface(vec2 uv) {
-    vec4 s=texture(motionImage,uv);s.xy*=viewportScale;
+vec2 drawable,low,high;
+float depth;
+vec2 own;
+float sameMotion;
+vec3 current;
+vec2 limited(vec2 v){float l=length(v);return l>maximumLength?v*(maximumLength/l):v;}
+vec4 surface(vec2 p){
+    vec4 s=texelFetch(motionImage,ivec2(p),0);
+    s.xy=limited(s.xy*viewportPixels);
     if(s.z<=0.0)s.z=32.0;
     return s;
 }
-struct Trail {vec3 rgb;float alpha;float depth;};
-// Reproject four texel centres separately. Bilinear colour alone mixes the
-// cockpit or background into a thin foreground edge before its depth test.
-Trail foreground(vec2 uv,vec4 local,vec2 direction,float time,vec2 pixels) {
-    vec2 reach=clamp(uv+direction*time,sceneRect.xy,sceneRect.zw);
-    vec2 grid=reach*pixels-0.5;
-    ivec2 anchor=ivec2(floor(grid)),lo=ivec2(sceneRect.xy*pixels),hi=ivec2(sceneRect.zw*pixels);
-    vec2 f=fract(grid);
-    float weights[4];
-    Trail hit=Trail(vec3(0),0.0,0.0);
-    for(int i=0;i<4;++i){
-        ivec2 offset=ivec2(i%2,i/2);
-        vec2 b=mix(vec2(1)-f,f,vec2(offset));
-        vec4 source=texelFetch(motionImage,clamp(anchor+offset,lo,hi),0);
-        float depth=source.z>0.0?source.z:32.0;
-        float error=length((source.xy*viewportScale-direction)*pixels*time);
-        float admission=(1.0-smoothstep(1.0,3.0,error))*smoothstep(0.015,0.12,local.z-depth);
-        weights[i]=source.w>0.99?b.x*b.y*admission:0.0;
-        hit.alpha+=weights[i];hit.depth+=weights[i]*depth;
-    }
-    if(hit.alpha<=0.0)return hit;
-    hit.depth/=hit.alpha;
-    if(hit.alpha>0.999){
-        hit.rgb=sceneColour(reach);hit.alpha=1.0;
-    } else {
-        for(int i=0;i<4;++i)if(weights[i]>0.0){
-            ivec2 texel=clamp(anchor+ivec2(i%2,i/2),lo,hi);
-            hit.rgb+=weights[i]*sceneColour((vec2(texel)+0.5)/pixels);
-        }
-        hit.rgb/=hit.alpha;
-    }
-    return hit;
+// This pixel's own surface, which was at pixel + offset when it showed here.
+// A nearer surface moving differently now hides that point: keep the
+// presented colour rather than borrow the occluder's. The cockpit and the
+// player's craft (coverage 0) are not part of the world: a sample that lands
+// on them is dropped (alpha 0), so the world blurs evenly up to their edges.
+vec4 ownColour(vec2 offset){
+    if(dot(offset,offset)<0.25)return vec4(current,1);
+    vec2 p=clamp(gl_FragCoord.xy+offset,low,high);
+    vec4 s=surface(p);
+    if(s.w<0.99)return vec4(0);
+    if(s.z+0.08<depth && length(s.xy-own)>sameMotion)return vec4(current,1);
+    // The texel itself: filtering would mix in a cockpit neighbour.
+    return vec4(texelFetch(sceneImage,ivec2(p),0).rgb,1);
 }
-vec3 samplePose(vec2 uv,vec4 local,vec4 directions,float time,vec3 current,vec2 pixels,bvec2 edge) {
-    vec2 at=clamp(uv+local.xy*time,sceneRect.xy,sceneRect.zw);
-    vec4 source=surface(at);
-    // The velocity belongs to the current source texel. Under a bank or
-    // perspective expansion it varies across a surface. Solve
-    // source = destination + time * velocity(source) once more where the
-    // first lookup is on that same surface.
-    vec2 correction=(source.xy-local.xy)*time;
-    float error=length(correction*pixels);
-    if(source.w>0.99 && abs(source.z-local.z)<0.30 && error>0.12 &&
-       error<0.35+0.20*length(local.xy*pixels*time)){
-        vec2 refined=clamp(at+correction,sceneRect.xy,sceneRect.zw);
-        vec4 other=surface(refined);
-        if(other.w>0.99 && abs(other.z-source.z)<0.15){
-            at=refined;source=other;
-        }
-    }
-    vec3 base=sceneColour(at);
-    if(source.w<0.99 || (source.z+0.08<local.z && error>2.0))base=current;
-    Trail first=Trail(vec3(0),0.0,32.0),second=first;
-    if(edge.x)first=foreground(uv,local,directions.xy,time,pixels);
-    if(edge.y)second=foreground(uv,local,directions.zw,time,pixels);
-    // Parallel candidates that hit the same surface must not count its
-    // partial coverage twice. At an actual crossing compose front-to-back.
-    if(abs(first.depth-second.depth)<0.08 && first.alpha>0.0 && second.alpha>0.0){
-        if(second.alpha>first.alpha)first=second;
-        second.alpha=0.0;
-    }
-    if(second.depth>first.depth){Trail swap=first;first=second;second=swap;}
-    return mix(mix(base,first.rgb,first.alpha),second.rgb,second.alpha);
+struct Hit {vec3 rgb;float alpha;float depth;};
+// A nearer surface found along a neighbourhood motion covers this pixel at
+// time t when its own trajectory passes here.
+// Measured from the centre of the texel read, so no surface is credited with
+// a pixel it did not reach.
+Hit arriving(vec2 direction,float t){
+    vec2 p=floor(clamp(gl_FragCoord.xy+direction*t,low,high))+0.5;
+    vec4 s=surface(p);
+    float miss=length(p-gl_FragCoord.xy-s.xy*t);
+    float alpha=s.w>0.99?(1.0-smoothstep(0.6,1.5,miss))*smoothstep(0.015,0.12,depth-s.z):0.0;
+    return Hit(alpha>0.0?texelFetch(sceneImage,ivec2(p),0).rgb:vec3(0),alpha,s.z);
 }
+float noise(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}
 void main() {
-    vec3 current=sceneColour(texcoord);
-    vec4 local=surface(texcoord);
-    if(local.w<0.99 || any(lessThan(texcoord,sceneRect.xy)) || any(greaterThan(texcoord,sceneRect.zw))) {
-        colour=vec4(current,1);return;
+    current=sharpColour(texcoord);
+    if(any(lessThan(texcoord,sceneRect.xy)) || any(greaterThan(texcoord,sceneRect.zw))){colour=vec4(current,1);return;}
+    vec4 tile=texelFetch(tileImage,ivec2(gl_FragCoord.xy)/tileSize,0);
+    if(dot(tile.xy,tile.xy)<0.25){colour=vec4(current,1);return;}
+    drawable=vec2(textureSize(sceneImage,0));
+    low=sceneRect.xy*drawable;high=sceneRect.zw*drawable;
+    vec4 here=surface(gl_FragCoord.xy);
+    if(here.w<0.99){colour=vec4(current,1);return;}
+    depth=here.z;own=here.xy;
+    // Motions this close to the pixel's own are followed by its own samples.
+    sameMotion=max(2.0,0.25*length(own));
+    bool first=length(tile.xy-own)>sameMotion;
+    bool second=dot(tile.zw,tile.zw)>0.25 && length(tile.zw-own)>sameMotion && length(tile.zw-tile.xy)>1.0;
+    // About one sample per 2.5 pixels of the longest nearby trail, 3 to 24.
+    int count=int(clamp(ceil(length(tile.xy)/2.5),3.0,24.0));
+    float jitter=noise(gl_FragCoord.xy);
+    vec3 sum=vec3(0);float total=0.0;
+    for(int i=0;i<count;++i){
+        float t=(float(i)+jitter)/float(count);
+        vec4 base=ownColour(own*t);
+        if(base.a==0.0)continue;
+        vec3 c=base.rgb;
+        Hit near=Hit(vec3(0),0.0,32.0),far=near;
+        if(first)near=arriving(tile.xy,t);
+        if(second)far=arriving(tile.zw,t);
+        // Both motions can reach the same surface: count its coverage once.
+        // Otherwise the nearer surface covers the farther one.
+        if(near.alpha>0.0 && far.alpha>0.0 && abs(near.depth-far.depth)<0.08){
+            if(far.alpha>near.alpha)near=far;
+            far.alpha=0.0;
+        }
+        if(far.depth<near.depth){Hit swap=near;near=far;far=swap;}
+        c=mix(mix(c,far.rgb,far.alpha),near.rgb,near.alpha);
+        float weight=1.0-t;
+        sum+=weight*c;total+=weight;
     }
-    vec2 pixels=vec2(textureSize(sceneImage,0));
-    vec4 vectors=texelFetch(tileImage,ivec2(gl_FragCoord.xy)/16,0);
-    vec2 localPixels=local.xy*pixels;
-    bvec2 edge=bvec2(length(vectors.xy-localPixels)>1.0 && dot(vectors.xy,vectors.xy)>0.25,
-                     length(vectors.zw-localPixels)>1.0 && length(vectors.zw-vectors.xy)>1.0 &&
-                     dot(vectors.zw,vectors.zw)>0.25);
-    if(!any(edge) && length(localPixels)<0.01){colour=vec4(current,1);return;}
-    vec4 directions=vectors/vec4(pixels,pixels);
-    vec3 nearColour=samplePose(texcoord,local,directions,middleTime*0.4,current,pixels,edge);
-    vec3 middle=samplePose(texcoord,local,directions,middleTime,current,pixels,edge);
-    vec3 early=samplePose(texcoord,local,directions,1.0,current,pixels,edge);
-    colour=vec4(mix(current,mix(mix(middle,early,early),nearColour,0.65),0.35),1);
+    colour=vec4(total>0.0?sum/total:current,1);
 }
 )GLSL";
 }

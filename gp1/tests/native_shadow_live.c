@@ -4,6 +4,7 @@
 #include "shadows/native_shadow_project.h"
 #include "shadows/native_shadow_surfaces.h"
 #include "shadows/native_shadow_casters.h"
+#include "shadows/cockpit_shadows.h"
 #include "engine_geometry.h"
 #include "win32hle.h"
 #include <assert.h>
@@ -375,7 +376,16 @@ int main(void){
 void gp_native_material_depth_layer(unsigned layer){assert(layer<=2);}
 
 void gp_native_material_world_observer(void (*observer)(const gp_render_vertex *,size_t,const uint32_t *,size_t)){world_observer=observer;}
+/* Cockpit shadows: never active in these tests (no cockpit draw is bracketed). */
+void gp_native_material_cockpit_observer(void (*observer)(uint32_t,int,const gp_render_vertex *,size_t,const uint32_t *,size_t)){(void)observer;}
+int gp_render_cockpit_shadows_available(void){return 0;}
+int gp_render_cockpit_shadows(const gp_render_vertex *v,size_t nv,const gp_cockpit_shadow_draw *d,size_t nd,
+    const gp_cockpit_shadow_run *r,size_t nr,const gp_cockpit_shadow_shade *s,size_t ns){
+    (void)v;(void)nv;(void)d;(void)nd;(void)r;(void)nr;(void)s;(void)ns;return 1;}
+int gp_render_texture_has_cockpit_lit(uint32_t handle){(void)handle;return 0;}
+int gp_render_get_info(gp_render_info *info){memset(info,0,sizeof *info);return 0;}
 double gp_native_shadow_caster_floor(unsigned craft,const int32_t origin[3],const int16_t basis[9]){(void)craft;(void)basis;return origin[1]-1256.;}
+int gp_native_shadow_craft_bounds(unsigned craft,int16_t low[3],int16_t high[3]){(void)craft;(void)low;(void)high;return 0;}
 
 int gp_native_shadow_mesh_receive_surfaces(gp_native_shadow_mesh *mesh,const struct gp_native_shadow_surfaces *surfaces,unsigned opacity){(void)mesh;(void)surfaces;(void)opacity;return 0;}
 

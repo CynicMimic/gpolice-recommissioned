@@ -8,7 +8,7 @@ namespace woj::mission {
 namespace {
 using G=GraphicsMenu;
 constexpr int display_heading=-10,advanced_heading=-11,more_heading=-12;
-constexpr int rows[]={display_heading,G::window_mode,G::resolution,G::blur,G::fov,G::vsync,G::aa,G::filtering,G::gamma,
+constexpr int rows[]={display_heading,G::window_mode,G::resolution,G::blur,G::blur_intensity,G::fov,G::vsync,G::aa,G::filtering,G::gamma,
     advanced_heading,G::depth,G::bloom,G::intensity,G::shadows,G::opacity,G::haze,G::traffic,
     more_heading,G::hud,G::menus,G::detail,G::unlocked,G::fps};
 constexpr int scroll_max=int(std::size(rows))-G::visible_rows;
@@ -68,7 +68,8 @@ void MainMenu::graphics_field(const controls::FieldInput& in,const controls::Con
         graphics_top_=std::clamp(int(std::lround((y-row_y-scroll_grab_)*scroll_max/(track_length-thumb_length))),0,scroll_max);
     } else if(drag_>=0 && drag_!=scrollbar && (x>=0 || y>=0)) {
         auto r=G::Row(drag_);
-        graphics_.select(r,std::clamp(int(std::lround((x-slider_left)*graphics_.maximum(r)/slider_width)),0,graphics_.maximum(r)));
+        const int low=graphics_.minimum(r),high=graphics_.maximum(r);
+        graphics_.select(r,std::clamp(low+int(std::lround((x-slider_left)*(high-low)/slider_width)),low,high));
     }
     if(confirm || (in.click && (hit==G::cancel || hit==G::ok))) {
         if(selected_==G::cancel)finish_graphics(false);
@@ -108,7 +109,8 @@ void MainMenu::graphics_view(Panel::Frontend& p) const {
         p.hits.push_back({arrow_base+2*r,232,y-2,21,17});
         p.hits.push_back({arrow_base+2*r+1,431,y-2,24,17});
         if(G::slider(r)) {
-            const float pos=slider_left+float(slider_width)*graphics_.index(r)/graphics_.maximum(r);
+            const int low=graphics_.minimum(r);
+            const float pos=slider_left+float(slider_width)*(graphics_.index(r)-low)/(graphics_.maximum(r)-low);
             p.fills.push_back({slider_left,y+5,slider_width,2,dim,1});
             p.fills.push_back({pos-2,y+1,4,10,colour,1});
             p.hits.push_back({slider_base+r,slider_left-4,y-2,slider_width+8,17});

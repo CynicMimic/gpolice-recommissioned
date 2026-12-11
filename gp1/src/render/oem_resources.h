@@ -28,4 +28,5 @@ int gp_oem_scene_read(const gp_oem_memory *memory,float near_depth,float far_dep
                       gp_engine_view *out,char *error,size_t error_size);
 /* Real runtime binding to checked host reservations and native OEM dispatch. */
 gp_oem_memory gp_oem_runtime_memory(void);
+void gp_oem_runtime_guest_call_hook(void (*hook)(void));
 #endif
