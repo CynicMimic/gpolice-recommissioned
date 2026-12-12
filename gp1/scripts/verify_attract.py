@@ -28,7 +28,7 @@ home=out/'home';home.mkdir();(out/'saves').mkdir()
 os.environ.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'))
 cfg=configparser.ConfigParser();cfg.optionxform=str;cfg.read(ROOT/'config/GPoliceNative.ini')
 cfg['Display'].update(ResolutionMode='fixed',Width='640',Height='480',OutputWidth='640',OutputHeight='480',GameWidth='640',GameHeight='480',Fullscreen='false',AspectRatio='4:3')
-cfg['Graphics'].update(AntiAliasing='off',VSyncMode='off');cfg['CRT']={'Enabled':'false'};cfg['Shadows']['Setting']='0';cfg['Gameplay']['CivilianShipCollisions']=a.collision
+cfg['Graphics'].update(AntiAliasing='off',VSyncMode='off',BlurMode='off');cfg['CRT']={'Enabled':'false'};cfg['Shadows']['Setting']='0';cfg['Gameplay']['CivilianShipCollisions']=a.collision
 if a.attract_log:cfg['Diagnostics']['AttractLog']='true'
 config=out/'GPoliceNative.ini'
 with config.open('w') as f:cfg.write(f)

@@ -29,4 +29,12 @@ typedef void (*gp_cockpit_surface_observer)(uint32_t texture,int cutout,const gp
 void gp_native_material_cockpit_observer(gp_cockpit_surface_observer observer);
 void gp_native_material_cockpit_draw(uint32_t texture,int cutout,const gp_render_vertex *,size_t,const uint32_t *,size_t);
 int gp_native_material_lines(const gp_render_vertex *vertices,size_t count);
+/* Resident runs (docs/GPU-RESIDENT-GEOMETRY.md#resident-runs): the material
+ * gp_native_material_draw_projected would resolve now, and the draw of a group
+ * of fan faces in that material, equal to one projected draw per face. The
+ * caller keeps per-face draws while gp_native_material_effect_trace() is set. */
+int gp_native_material_effect_trace(void);
+gp_render_material gp_native_material_projected(uint32_t texture,int keyed_texture);
+int gp_native_material_draw_projected_fans(const gp_render_material *material,uint32_t texture,int keyed_texture,
+    const gp_render_fan *fans,size_t count,float visibility,const uint8_t fog[3]);
 #endif

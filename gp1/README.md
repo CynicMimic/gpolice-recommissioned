@@ -1,6 +1,16 @@
 # G-Police: Recommissioned
 
-**City drawing on a new path, as a test switch · 11 December 2026.** Rewrite 3 is the first step towards keeping the city's geometry on the graphics card. Its first stages add `GP_RESIDENT_WORLD=1`, which draws the city blocks through a new native path instead of the translated original loop. The game's default is unchanged: off.
+**Faster city drawing, a render thread and a GPU frame limit, all on by default · 11–13 December 2026.** The city costs the processor much less now, with the same pictures and game state, checked with captures and frame logs on the 64-bit and 32-bit builds. Each part was measured against the build before it, on the development workstation at Max and 1920 × 1080, in the busiest view ahead over the city on the 64-bit build:
+- **Rewrite 3, finished for this round:** about 32 → 50 frames a second. City blocks draw through a native path, and every other face uses a native face routine. `GP_RESIDENT_WORLD=0` returns to the previous drawing. [Completion](docs/GPU-RESIDENT-GEOMETRY.md#rewrite-3-completion)
+- **A render thread:** about 52 → 59. With two or more CPU threads the game's OpenGL calls run on a second thread, in the same order; with one, the game calls OpenGL itself as before. `GP_RENDER_THREAD=0` turns it off. [Render thread](docs/RENDER-THREAD.md)
+- **Resident runs:** about 58 → 64. Faces that share a texture reach the renderer together. `GP_RESIDENT_RUNS=0` turns it off. [Resident runs](docs/GPU-RESIDENT-GEOMETRY.md#resident-runs)
+- **Shadow receivers on a worker thread:** about 64 → 67, with three or more CPU threads. `GP_RECEIVER_THREAD=off` turns it off. [Receiver thread](docs/GPU-RESIDENT-GEOMETRY.md#receiver-thread)
+- **A GPU frame limit:** after each frame the game lets the graphics card fall at most two frames behind (OpenGL 3.2 or `GL_ARB_sync`). In 4K test flights it removed stalls of up to 1.5 seconds when new textures appeared. `GP_GPU_FRAMES=0` turns it off. [GPU frame limit](docs/RENDER-THREAD.md#gpu-frame-limit)
+- **Settings:** none in the menu; the game log names each choice.
+
+**Remastered flight blur on by default · 13 December 2026.** **Options → Graphics Setup → Blur Mode** now starts at **Remastered (Beta)**, as in Weapons of Justice, for a new settings file or one without a `BlurMode` line. A file that names `BlurMode` keeps its choice. Below OpenGL 3.0 and on the legacy renderer the row stays greyed out and the game draws Off. [Graphics Setup](docs/GRAPHICS-MENU.md) · [Configuration](docs/NATIVE-CONFIG.md)
+
+**City drawing on a new path, as a test switch · 11 December 2026.** Rewrite 3 is the first step towards keeping the city's geometry on the graphics card. Its first stages add `GP_RESIDENT_WORLD=1`, which draws the city blocks through a new native path instead of the translated original loop. The game's default is unchanged: off. *(12 December 2026: now on by default; see above.)*
 - **What you see:** the same pictures, pixel for pixel, and the same game state. Captures, frame logs and memory comparisons were checked with the switch off and on, and two built-in checkers compare the new path with the original (`GP_RESIDENT_ORACLE=1`, `GP_MATERIAL_ORACLE=1`).
 - **Speed:** on the development workstation, the switch cut the work of a busy Max city frame by about a quarter on the 64-bit build.
 - **Settings:** none in the menu. Set the environment variable to try it.

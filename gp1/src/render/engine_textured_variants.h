@@ -15,6 +15,16 @@ typedef struct {
     uint8_t opacity;
     int fullbright;
 } gp_engine_textured_variant;
+/* One face of a resident run (Rewrite 3, 12 December 2026;
+ * docs/GPU-RESIDENT-GEOMETRY.md#resident-runs): its fan corners (0, i+1, i+2)
+ * and the fade word 53E070 holds when its callback runs. A run has at most
+ * GP_ENGINE_RUN_FACES faces, the faces a city shape may hold. */
+enum { GP_ENGINE_RUN_FACES=64 };
+typedef struct {
+    const gp_render_vertex *vertices;
+    uint32_t count;
+    uint16_t fade_word;
+} gp_engine_run_face;
 int gp_engine_textured_corner(const gp_engine_view *view,const uint8_t record[32],uint16_t u,uint16_t v,
                               const uint8_t colour[4],gp_render_vertex *out);
 
@@ -29,4 +39,15 @@ int gp_engine_decode_textured_variant(const gp_engine_view *view,uint32_t entry,
 int gp_engine_decode_textured_variant_for_gpu(const gp_engine_view *view,uint32_t entry,
     uint32_t face_address,gp_engine_textured_variant *out,
     char *error,size_t error_size);
+/* Rewrite 3 stage A2 (11 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#stage-a2):
+ * the decoder above for the GPU, with every word read straight from guest
+ * memory at guest + VA instead of through view->read. For the faces the native
+ * face routine 489434 hands over, whose polygon, corner arrays, vertex records
+ * and texture object the lifted face loops have just read or written. Returns 1
+ * with exactly the result gp_engine_decode_textured_variant_for_gpu gives, or 0
+ * where that call would fail or this one cannot vouch for it; the caller then
+ * runs the checked decoder, which rejects with its own message. On 0 the
+ * counted spans of out may have been written. */
+int gp_engine_decode_textured_variant_direct(const gp_engine_view *view,const uint8_t *guest,uint32_t entry,
+    uint32_t face_address,gp_engine_textured_variant *out);
 #endif

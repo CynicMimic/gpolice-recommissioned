@@ -152,7 +152,7 @@ static int bloom_prepare(void){
     }
     bloom.width=w;bloom.height=h;bloom.samples=s;
     fprintf(stderr,"[bloom] Selective world bloom strength=%u; %dx%d samples=%d, soft widened half-resolution halo\n",r.options.bloom_strength,w,h,s);
-    return check_gl("bloom allocation");
+    return check_gl_now("bloom allocation");
 }
 static int bloom_begin_mode(int ui){
     bloom.active=0;

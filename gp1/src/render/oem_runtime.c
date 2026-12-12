@@ -55,3 +55,7 @@ static uint32_t call_engine(void *context,uint32_t entry,uint32_t argument){
     uint32_t saved=g_eax;g_eax=argument;uint32_t result=hle_call_guest(entry,0,NULL);g_eax=saved;return result;
 }
 gp_oem_memory gp_oem_runtime_memory(void){return (gp_oem_memory){NULL,read_memory,write_memory,call_engine};}
+/* Rewrite 3 stage A2 (11 December 2026): host address of guest VA 0, for
+ * the bridge's direct reads (engine_bridge.c, textured faces from the native
+ * face routine). guest + VA is VA's host address, as ADDR(VA) is. */
+const uint8_t *gp_oem_runtime_guest(void){return (const uint8_t *)ADDR(0);}

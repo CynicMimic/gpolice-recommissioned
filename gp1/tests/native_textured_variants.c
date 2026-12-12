@@ -30,6 +30,8 @@ static void invalid(uint32_t entry){
     assert(!gp_engine_decode_textured_variant(&view,entry,0x600500,&out,error,sizeof error));
     assert(error[0]&&!memcmp(&out,&before,sizeof out));
 }
+static uint64_t seed=0x9e3779b97f4a7c15ull;
+static uint32_t rnd(void){seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;return (uint32_t)(seed>>16);}
 int main(void){
     memory=calloc(1,0x700000);assert(memory);
     put32(0x53e000,0x600000);put32(0x53e020,0x620000);
@@ -113,5 +115,56 @@ int main(void){
     put16(0x600008,0);put32(0x62001a,0);invalid(0x49b5e4);
     put32(0x62001a,100u<<16);put32(0x579608,256);invalid(0x49b5f4);
     put32(0x579608,128);invalid(0x496c30);
+    /* Rewrite 3 stage A2 (11 December 2026): the direct decoder against the
+     * checked GPU decoder on random faces, views and records. Both must accept
+     * the same faces and give the same counted output. */
+    size_t accepted=0,refused=0,short_faces=0;
+    const uint32_t entries[]={0x499138,0x499608,0x49b5e4,0x49b5f4,0x496c30};
+    for(unsigned n=0;n<200000;n++){
+        const uint32_t polygon=0x601000+2*(rnd()%0x400),base=0x620000+32*(rnd()%8);
+        const uint32_t count=rnd()%5?3+rnd()%6:rnd()%20;
+        view.origin_x=(int)(rnd()%400)-200;view.origin_y=(int)(rnd()%400)-200;view.depth_bias=(int)(rnd()%200)-100;
+        view.depth_scale=rnd()%3?(float)(rnd()%8192)/4096.f:0;
+        view.near_depth=1+rnd()%4;view.far_depth=view.near_depth+1+rnd()%1200;
+        put32(0x53e000,rnd()%50?polygon:0);put32(0x53e020,rnd()%50?base:0);
+        put16(polygon,(uint16_t)count);
+        for(uint32_t i=0;i<count&&i<20;i++){
+            put16(polygon+2+count*2+i*2,(uint16_t)(rnd()%24));
+            put16(polygon+8+count*4+i*4,(uint16_t)rnd());put16(polygon+10+count*4+i*4,(uint16_t)rnd());
+        }
+        for(uint32_t i=0;i<24;i++){
+            put32(base+i*32,rnd());
+            /* Mostly a depth inside the view's range; sometimes any word. */
+            const int span=(int)(view.far_depth-view.near_depth);
+            const uint32_t raw=rnd()%40?(uint32_t)((int)view.near_depth+(int)(rnd()%(uint32_t)(span+2))-view.depth_bias):rnd(),
+                low=rnd()&0xffff;
+            put32(base+i*32+0x1a,raw<<16|low);
+        }
+        /* A slot past the test memory (and past the image) refuses both ways. */
+        const uint32_t slot=rnd()%8?rnd()%6:0x10000000u+rnd()%0x1000000u,record=0x5429e0+(rnd()%4)*72;
+        put16(0x600504,(uint16_t)(rnd()%4));put32(record+0x44,slot);
+        const uint32_t owner=rnd(),state=0x5694d0+(rnd()%6)*24+8,binding=rnd();
+        put32(0x5429e0+(rnd()%4)*72,owner);put32(state,binding);
+        put32(0x53e01c,rnd());put32(0x53e00c,rnd());put32(0x53e004,rnd());
+        put32(0x579608,rnd()%8?rnd()%256:rnd());
+        const uint32_t entry=entries[rnd()%5];
+        static gp_engine_textured_variant a,b;char error[256];
+        memset(&a,0x5a,sizeof a);memset(&b,0xa5,sizeof b);
+        const int direct=gp_engine_decode_textured_variant_direct(&view,memory,entry,0x600500,&a);
+        const int checked=gp_engine_decode_textured_variant_for_gpu(&view,entry,0x600500,&b,error,sizeof error);
+        if(direct!=checked){fprintf(stderr,"case %u entry=%x direct=%d checked=%d error=%s count=%u polygon=%x base=%x\n",n,entry,direct,checked,error,count,polygon,base);}
+        assert(direct==checked);
+        if(!checked){refused++;continue;}
+        accepted++;if(b.face.vertex_count<3)short_faces++;
+        assert(a.face.vertex_count==b.face.vertex_count&&a.face.index_count==b.face.index_count);
+        assert(a.resource_handle==b.resource_handle&&a.legacy_texture_binding==b.legacy_texture_binding);
+        assert(a.texture_record_address==b.texture_record_address&&a.texture_state_address==b.texture_state_address);
+        assert(a.opacity==b.opacity&&a.fullbright==b.fullbright);
+        assert(!memcmp(a.face.vertices,b.face.vertices,b.face.vertex_count*sizeof b.face.vertices[0]));
+        assert(!memcmp(a.face.indices,b.face.indices,b.face.index_count*sizeof b.face.indices[0]));
+    }
+    printf("Direct decoder: %zu random faces equal to the checked decoder (%zu with under three corners), %zu refused by both\n",
+           accepted,short_faces,refused);fflush(stdout);
+    assert(accepted>50000&&refused>10000&&short_faces>1000);
     free(memory);puts("Native textured variants: four source geometry paths and strict bounds passed");return 0;
 }

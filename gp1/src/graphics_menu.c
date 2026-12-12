@@ -164,7 +164,7 @@ static int next_game_page;
 void gp_graphics_game_page_next(void){next_game_page=1;}
 static void begin(void){
  s.gameplay=next_game_page;next_game_page=0;
- if(!s.capabilities_known && SDL_GL_GetCurrentContext()){
+ if(!s.capabilities_known && gp_render_window()){ /* open renderer; its context may be on the render thread */
   gp_graphics_capabilities(gp_render_max_anisotropy(),gp_render_msaa_supported(2),gp_render_msaa_supported(4),gp_render_scene_shaders(),gp_render_atmosphere_shaders());
   s.capabilities_known=1;
  }

@@ -71,8 +71,8 @@ static gp_render_material resolved(uint32_t texture,int keyed_texture,const gp_r
     if(!gp_engine_material_resolve(&bound->state,!!texture,keyed_texture,1,&material,error,sizeof error))reject(error);
     return material;
 }
-static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float visibility,const uint8_t fog[3],int projected,float emission){
-    gp_render_material material=resolved(texture,keyed_texture,v,n);const uint8_t black[3]={0};
+static gp_render_material draw_material(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,int projected,float emission){
+    gp_render_material material=resolved(texture,keyed_texture,v,n);
     /* Preserve OEM state 4 in the logical material tracker. Native projected
      * world callbacks separately choose GL perspective UV mapping from their
      * supplied RHW; UI/sprite callbacks keep the translated source policy. */
@@ -83,11 +83,18 @@ static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,siz
     }
     material.world_haze=projected&&depth_layer==1&&material.depth_test&&!material.depth_write;
     if(projected&&depth_layer==1&&!texture)material.emission_gain=emission;
-    if(projected&&depth_layer==1&&material.depth_write&&(!material.cutout||!keyed_texture)&&world_observer)
+    return material;
+}
+static void observe(const gp_render_material *material,uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,int projected){
+    if(projected&&depth_layer==1&&material->depth_write&&(!material->cutout||!keyed_texture)&&world_observer)
         world_observer(v,n,idx,ni);
     /* Opaque cockpit triangles, in drawing order (docs/SHADOWS.md#cockpit-shadows). */
-    if(projected&&depth_layer==2&&material.blend==GP_BLEND_OFF&&!material.hud_width&&cockpit_observer)
-        cockpit_observer(texture,material.cutout,v,n,idx,ni);
+    if(projected&&depth_layer==2&&material->blend==GP_BLEND_OFF&&!material->hud_width&&cockpit_observer)
+        cockpit_observer(texture,material->cutout,v,n,idx,ni);
+}
+static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float visibility,const uint8_t fog[3],int projected,float emission){
+    gp_render_material material=draw_material(texture,keyed_texture,v,n,projected,emission);const uint8_t black[3]={0};
+    observe(&material,texture,keyed_texture,v,n,idx,ni,projected);
     if(effect_trace&&texture&&material.blend!=GP_BLEND_OFF&&n){
         unsigned i=0;
         for(;i<effect_seen_count;i++)if(effect_seen[i].texture==texture&&effect_seen[i].blend==material.blend&&effect_seen[i].cutout==material.cutout)break;
@@ -105,6 +112,27 @@ int gp_native_material_draw(uint32_t texture,int keyed_texture,const gp_render_v
 }
 int gp_native_material_draw_projected(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float visibility,const uint8_t fog[3]){
     return draw(texture,keyed_texture,v,n,idx,ni,visibility,fog,1,0);
+}
+/* Resident runs (Rewrite 3, 12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs).
+ * A group of projected faces whose material state, texture, visibility and
+ * fog are equal gives each face the same material, so it is resolved once,
+ * from the state at the group's first face; each face still reaches the
+ * observers in order, and the renderer takes the group in one call that
+ * submits it packet for packet. GP_EFFECT_TRACE prints the state at each
+ * draw, so the caller keeps per-face draws while it is set. */
+int gp_native_material_effect_trace(void){return effect_trace;}
+gp_render_material gp_native_material_projected(uint32_t texture,int keyed_texture){
+    return draw_material(texture,keyed_texture,NULL,0,1,0);
+}
+int gp_native_material_draw_projected_fans(const gp_render_material *material,uint32_t texture,int keyed_texture,
+    const gp_render_fan *fans,size_t count,float visibility,const uint8_t fog[3]){
+    static const uint32_t fan[18]={0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7};
+    const uint8_t black[3]={0};
+    for(size_t i=0;i<count;i++){
+        const size_t n=fans[i].count;
+        observe(material,texture,keyed_texture,fans[i].vertices,n,fan,n>=3&&n<=8?(n-2)*3:0,1);
+    }
+    return gp_render_draw_fans(material,texture,fans,count,visibility,fog?fog:black);
 }
 int gp_native_material_draw_plain(unsigned palette_index,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni){
     const plain_scope *scope=plain_depth?&plain_stack[plain_depth-1]:NULL;

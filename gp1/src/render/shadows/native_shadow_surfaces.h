@@ -54,4 +54,11 @@ int gp_native_shadow_surfaces_stencil(gp_native_shadow_surfaces *,double,double,
 int gp_native_shadow_surfaces_blockers(gp_native_shadow_surfaces *,double minx,double maxx,
     double minz,double maxz,double floor,double ceiling,uint32_t a,uint32_t b,
     double (*out)[3][3],size_t capacity,size_t *count);
+/* Receiver thread (docs/GPU-RESIDENT-GEOMETRY.md#receiver-thread). Configure
+ * before creating any set: GP_RECEIVER_THREAD (auto, on, off) and
+ * GP_RECEIVER_ORACLE=1. Returns 1 when the worker runs. Stop after destroying
+ * every set. Without a configure call every step runs inline. */
+int gp_native_shadow_surfaces_thread_configure(void);
+void gp_native_shadow_surfaces_thread_stop(void);
+void gp_native_shadow_surfaces_thread_counts(uint64_t *steps,uint64_t *faces,uint64_t *waits,uint64_t *compared);
 #endif

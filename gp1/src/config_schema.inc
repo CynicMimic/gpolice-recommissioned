@@ -148,5 +148,5 @@
 {"Frontend","Style","recommissioned",'E',0,0,"original|hd-4x3|recommissioned",1},
 {"Audio","ReducedScannerNoise","true",'B',0,1,"",1},
 {"Audio","RemasteredSound","true",'B',0,1,"",1},
-{"Graphics","BlurMode","off",'E',0,0,"off|remastered",1},
+{"Graphics","BlurMode","remastered",'E',0,0,"off|remastered",1},
 {"Graphics","BlurIntensity","100",'I',10,100,"",1},

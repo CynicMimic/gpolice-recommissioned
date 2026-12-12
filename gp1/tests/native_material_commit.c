@@ -42,6 +42,10 @@ int gp_render_draw_material(const gp_render_material *material,uint32_t texture,
 int gp_render_lines_material(const gp_render_material *material,const gp_render_vertex *v,size_t n){
     (void)material;(void)v;(void)n;return 0;
 }
+int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,const gp_render_fan *fans,size_t count,
+    float visibility,const uint8_t fog[3]){
+    (void)material;(void)texture;(void)fans;(void)count;(void)visibility;(void)fog;return 0;
+}
 
 int main(void){
     owner.initialized=1;

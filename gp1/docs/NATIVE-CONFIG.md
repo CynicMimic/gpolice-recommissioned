@@ -32,7 +32,11 @@ old renderer fields; avoid editing old sampler/AA aliases in schema 2. HUD,
 menu presentation apply in-game without restarting. Gamma, traffic and
 animated-texture selection apply on the next mission load. The six agreed personal
 preferences and Display FPS remain independent of presets. The modern flight shutter
-reads `[Graphics] BlurMode = off|remastered` and defaults to Off. *(11 December 2026:
+reads `[Graphics] BlurMode = off|remastered` and defaults to Off. *(13 December 2026: it defaults to
+Remastered, on the user's instruction that implemented features be on by default
+where the system supports them. Below OpenGL 3.0 and on the legacy renderer the
+row is greyed out and the game draws Off; the legacy profile template keeps `off`.
+A settings file that already names `BlurMode` keeps its value.)* *(11 December 2026:
 `[Graphics] BlurIntensity = 10..100`, default 100, sets the length of Remastered's
 trails. Blur Mode and Blur Intensity are independent of presets too.)*
 [Flight blur configuration (reference)](HISTORICAL-REFERENCES.md#ref-dcbc540f5793). Display FPS uses

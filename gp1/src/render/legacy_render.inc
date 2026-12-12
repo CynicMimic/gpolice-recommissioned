@@ -166,15 +166,32 @@ static void APIENTRY filter_PolygonOffset(GLfloat factor,GLfloat units){
     filter.PolygonOffset(factor,units);filter.factor=factor;filter.units=units;filter.offset_known=1;
 }
 /* After the shared table is loaded for a new context: nothing is known yet. */
-static void legacy_state_filter_install(void){
-    memset(&filter,0,sizeof filter);filter.unit=GL_TEXTURE0;
-    const char *option=getenv("GP_LEGACY_STATE_FILTER");
-    if(option&&!strcmp(option,"0")){fprintf(stderr,"[native-render] Legacy state filter: off (GP_LEGACY_STATE_FILTER=0)\n");return;}
+static int filter_installed,filter_unit_wrapped;
+static void legacy_state_filter_rewrap(void){
+    if(!filter_installed)return;
 #define WRAP(name) do { filter.name=gl_##name;gl_##name=filter_##name; } while(0)
     WRAP(Enable);WRAP(Disable);WRAP(BindTexture);WRAP(DeleteTextures);
     WRAP(DepthMask);WRAP(DepthFunc);WRAP(BlendFunc);WRAP(PolygonOffset);
-    if(gl_ActiveTexture)WRAP(ActiveTexture);
+    if(filter_unit_wrapped)WRAP(ActiveTexture);
 #undef WRAP
+}
+/* The render thread (render_queue.inc) changes the pointers underneath the
+ * filter: unwrap, switch, rewrap. What the filter knows of the context's
+ * state stays true, because the same calls reach the same context. */
+static void legacy_state_filter_unwrap(void){
+    if(!filter_installed)return;
+#define UNWRAP(name) gl_##name=filter.name
+    UNWRAP(Enable);UNWRAP(Disable);UNWRAP(BindTexture);UNWRAP(DeleteTextures);
+    UNWRAP(DepthMask);UNWRAP(DepthFunc);UNWRAP(BlendFunc);UNWRAP(PolygonOffset);
+    if(filter_unit_wrapped)UNWRAP(ActiveTexture);
+#undef UNWRAP
+}
+static void legacy_state_filter_install(void){
+    memset(&filter,0,sizeof filter);filter.unit=GL_TEXTURE0;filter_installed=filter_unit_wrapped=0;
+    const char *option=getenv("GP_LEGACY_STATE_FILTER");
+    if(option&&!strcmp(option,"0")){fprintf(stderr,"[native-render] Legacy state filter: off (GP_LEGACY_STATE_FILTER=0)\n");return;}
+    filter_installed=1;filter_unit_wrapped=gl_ActiveTexture!=NULL;
+    legacy_state_filter_rewrap();
 }
 static int legacy_open(void){
 #define LOAD(result,name,args) do { *(void **)(&legacy_##name)=SDL_GL_GetProcAddress("gl" #name);if(!legacy_##name)return fail("Legacy GL function missing: gl" #name); } while(0);

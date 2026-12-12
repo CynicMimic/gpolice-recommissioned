@@ -22,7 +22,7 @@ target_include_directories(hle PUBLIC "${PCRECOMP}/runtime/win32hle" "${PCRECOMP
   "/usr/include/SDL2")
 target_compile_options(hle PRIVATE -Wno-incompatible-pointer-types)
 target_link_libraries(hle PUBLIC ZLIB::ZLIB -l:libSDL2-2.0.so.0 -l:libSDL2_ttf-2.0.so.0 pthread m)
-add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/render/resident_world.c
+add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/native_faces.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/render/resident_world.c
     src/render/resident_world_draw.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
 # Native i386 Linux can place a PIE at the fixed address of the OEM image.
 # Give the host executable a separate range in the flat 32-bit address space.
@@ -488,7 +488,7 @@ add_executable(native-shadow-mesh-test tests/native_shadow_mesh.c
   src/render/shadows/receiver-mesh.c src/render/shadows/native_shadow_mesh.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c)
 target_include_directories(native-shadow-mesh-test PRIVATE src/render src/render/shadows)
-target_link_libraries(native-shadow-mesh-test PRIVATE m)
+target_link_libraries(native-shadow-mesh-test PRIVATE m pthread)
 target_compile_options(native-shadow-mesh-test PRIVATE -UNDEBUG)
 add_test(NAME native-shadow-mesh COMMAND native-shadow-mesh-test)
 add_executable(native-shadow-project-test tests/native_shadow_project.c
@@ -496,7 +496,7 @@ add_executable(native-shadow-project-test tests/native_shadow_project.c
   src/render/shadows/receiver-mesh.c src/render/shadows/native_shadow_mesh.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c src/render/shadows/native_shadow_project.c)
 target_include_directories(native-shadow-project-test PRIVATE src/render src/render/shadows)
-target_link_libraries(native-shadow-project-test PRIVATE m)
+target_link_libraries(native-shadow-project-test PRIVATE m pthread)
 target_compile_options(native-shadow-project-test PRIVATE -UNDEBUG)
 add_test(NAME native-shadow-project COMMAND native-shadow-project-test)
 add_executable(native-shadow-pixels-test tests/native_shadow_pixels.c
@@ -547,7 +547,7 @@ add_test(NAME native-depth-layers COMMAND native-depth-layers-test)
 add_executable(native-shadow-surfaces-test tests/native_shadow_surfaces.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c)
 target_include_directories(native-shadow-surfaces-test PRIVATE src/render)
-target_link_libraries(native-shadow-surfaces-test PRIVATE m)
+target_link_libraries(native-shadow-surfaces-test PRIVATE m pthread)
 target_compile_options(native-shadow-surfaces-test PRIVATE -UNDEBUG)
 add_test(NAME native-shadow-surfaces COMMAND native-shadow-surfaces-test)
 
@@ -561,7 +561,7 @@ add_executable(vehicle-shadows-test tests/vehicle_shadows.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c
   src/render/shadows/mask.c src/render/shadows/project.c src/render/shadows/receiver-mesh.c)
 target_include_directories(vehicle-shadows-test PRIVATE src/render)
-target_link_libraries(vehicle-shadows-test PRIVATE m)
+target_link_libraries(vehicle-shadows-test PRIVATE m pthread)
 target_compile_options(vehicle-shadows-test PRIVATE -UNDEBUG)
 add_test(NAME vehicle-shadows COMMAND vehicle-shadows-test)
 add_executable(shadow-optimization-test tests/shadow_optimization.c
@@ -569,7 +569,7 @@ add_executable(shadow-optimization-test tests/shadow_optimization.c
   tests/reference/shadow_surfaces_before_opt.c tests/reference/shadow_silhouette_before_opt.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c)
 target_include_directories(shadow-optimization-test PRIVATE src/render src/render/shadows)
-target_link_libraries(shadow-optimization-test PRIVATE m)
+target_link_libraries(shadow-optimization-test PRIVATE m pthread)
 target_compile_options(shadow-optimization-test PRIVATE -UNDEBUG)
 add_test(NAME shadow-optimization COMMAND shadow-optimization-test)
 
@@ -585,7 +585,7 @@ add_executable(shadow-indexes-test tests/shadow_indexes.c
   src/render/shadows/silhouette.c src/render/shadows/mask.c src/render/shadows/project.c
   src/render/shadows/receiver-mesh.c)
 target_include_directories(shadow-indexes-test PRIVATE src/render)
-target_link_libraries(shadow-indexes-test PRIVATE m)
+target_link_libraries(shadow-indexes-test PRIVATE m pthread)
 target_compile_options(shadow-indexes-test PRIVATE -UNDEBUG)
 add_test(NAME shadow-indexes COMMAND shadow-indexes-test)
 add_test(NAME shadow-indexes-linear COMMAND shadow-indexes-test)
@@ -594,7 +594,7 @@ set_tests_properties(shadow-indexes-linear PROPERTIES ENVIRONMENT "GP_CASTER_IND
 add_executable(shadow-receivers-test tests/shadow_receivers.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c)
 target_include_directories(shadow-receivers-test PRIVATE src/render)
-target_link_libraries(shadow-receivers-test PRIVATE m)
+target_link_libraries(shadow-receivers-test PRIVATE m pthread)
 target_compile_options(shadow-receivers-test PRIVATE -UNDEBUG)
 add_test(NAME shadow-receivers COMMAND shadow-receivers-test)
 
@@ -749,6 +749,28 @@ target_link_libraries(legacy-render-test PRIVATE native-render)
 target_compile_options(legacy-render-test PRIVATE -UNDEBUG)
 add_test(NAME legacy-render-pixels COMMAND legacy-render-test)
 set_tests_properties(legacy-render-pixels PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_GL_VERSION_OVERRIDE=1.4")
+# Render thread (docs/RENDER-THREAD.md): the same fixtures with OpenGL called
+# directly, recorded and run in place, and on the render thread, each on
+# Mesa's software renderer so that they run without a display.
+foreach(mode off inplace on)
+    add_test(NAME legacy-render-pixels-thread-${mode} COMMAND legacy-render-test)
+    set_tests_properties(legacy-render-pixels-thread-${mode} PROPERTIES ENVIRONMENT
+        "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_GL_VERSION_OVERRIDE=1.4;GP_RENDER_THREAD=${mode}")
+    add_test(NAME native-batch-pixels-thread-${mode} COMMAND native-batch-pixels-test)
+    set_tests_properties(native-batch-pixels-thread-${mode} PROPERTIES ENVIRONMENT
+        "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;GP_RENDER_THREAD=${mode}")
+endforeach()
+# GPU frame limit (docs/RENDER-THREAD.md#gpu-frame-limit): every fixture runs
+# with the default limit of two frames; these also run the tightest limit with
+# its statistics, on the render thread, through core sync objects and through
+# GL_ARB_sync on the OpenGL 1.4 legacy context.
+add_test(NAME native-batch-pixels-gpu-frames COMMAND native-batch-pixels-test)
+set_tests_properties(native-batch-pixels-gpu-frames PROPERTIES ENVIRONMENT
+    "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;GP_RENDER_THREAD=on;GP_GPU_FRAMES=1;GP_GPU_FRAMES_STATS=1")
+add_test(NAME legacy-render-pixels-gpu-frames COMMAND legacy-render-test)
+set_tests_properties(legacy-render-pixels-gpu-frames PROPERTIES ENVIRONMENT
+    "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_GL_VERSION_OVERRIDE=1.4;GP_RENDER_THREAD=on;GP_GPU_FRAMES=1;GP_GPU_FRAMES_STATS=1")
+add_test(NAME render-queue-generated COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_render_queue.py --check)
 # Private renderer A/B fixtures: explicit output directories; no player state.
 add_executable(legacy-submission-test tests/legacy_submission.c)
 target_link_libraries(legacy-submission-test PRIVATE native-render)

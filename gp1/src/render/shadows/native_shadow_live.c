@@ -124,6 +124,9 @@ int gp_native_shadow_live_configure(unsigned setting,unsigned distance_percent,u
     if(opacity>255||setting>5||distance_percent>100)return 0;
     gp_native_shadow_live_detach();
     live.opacity=opacity;live.setting=setting;live.distance_percent=distance_percent;
+    /* The receiver worker (docs/GPU-RESIDENT-GEOMETRY.md#receiver-thread),
+     * configured before the receiver sets are created. */
+    gp_native_shadow_surfaces_thread_configure();
     live.vehicles=gp_vehicle_shadows_create();
     live.surfaces=gp_native_shadow_surfaces_create();
     live.mesh=gp_native_shadow_mesh_create();
@@ -157,6 +160,7 @@ void gp_native_shadow_live_detach(void){
     gp_cockpit_shadows_destroy(live.cockpit);free(live.cockpit_casters);
     gp_vehicle_shadows_destroy(live.vehicles);
     gp_native_shadow_surfaces_destroy(live.surfaces);
+    gp_native_shadow_surfaces_thread_stop(); /* after the last receiver set */
     gp_native_shadow_mesh_destroy(live.mesh);
     gp_native_shadow_geometry_destroy(live.geometry);
     gp_native_shadow_geometry_destroy(live.pending);

@@ -43,7 +43,7 @@
  * which the computation predicts from the entries, corners, lights and light
  * curves (added later on 11 December 2026).
  *
- * Resident path. GP_RESIDENT_WORLD=1 (off by default) skips the lifted loop
+ * Resident path. On by default (GP_RESIDENT_WORLD=0 turns it off) it skips the lifted loop
  * for every city cell the computation takes, and does what the loop does:
  * each face goes, in the loop's order, to the bridge's own submission
  * (gp_native_engine_textured_submit in engine_bridge.c: texture identity,
@@ -53,7 +53,12 @@
  * loop leaves them, and the predicted back-edges are added to the yield count,
  * handing the machine over when one falls due. An object it cannot take runs
  * the lifted loop unchanged. The oracle and this path are exclusive: with both
- * set the oracle runs and the loop still draws. */
+ * set the oracle runs and the loop still draws.
+ *
+ * Resident runs (12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs,
+ * on unless GP_RESIDENT_RUNS=0): where no guest code can run inside a cell,
+ * its consecutive faces with the same texture state are submitted together
+ * after their guest steps (face_run, run_flush). */
 #include "win32hle.h"
 #include "recomp_types.h"
 #include "engine_geometry.h"
@@ -77,6 +82,11 @@ int gp_native_engine_textured_submit(uint32_t entry, uint32_t address, const gp_
                                      uint16_t fade_word,
                                      void (*direct)(uint32_t record, uint32_t address, gp_engine_material_words *out));
 void gp_native_engine_material_memo_counts(uint64_t *hits, uint64_t *misses);
+int gp_native_engine_identity_ready(const gp_engine_textured_variant *decoded);
+int gp_native_engine_textured_run(uint32_t entry, uint32_t address, const gp_engine_textured_variant *shared,
+                                  const gp_engine_run_face *faces, size_t count,
+                                  void (*direct)(uint32_t record, uint32_t address, gp_engine_material_words *out));
+int gp_native_material_effect_trace(void);
 
 void gp_native_engine_decoded_observer(void (*observer)(uint32_t, uint32_t, const gp_engine_textured_variant *),
                                        void (*submitted)(void));
@@ -145,7 +155,7 @@ typedef struct {
     rw_face f[RW_FACES];
 } rw_shape;
 
-typedef struct {
+typedef struct rw_draw_s {
     uint32_t entry, address, record, state, binding, handle;
     uint32_t desc;          /* the face's descriptor P: [P] is the texture object */
     uint16_t fade_word;     /* 53E070 when the callback runs */
@@ -942,6 +952,20 @@ static struct {
     pthread_t inflight_thread;
     uint32_t inflight_ecx, staged, saved[8];
     uint64_t guest_calls;
+    /* Runs: consecutive drawn faces of one object with the same texture
+     * object, callback and fog visibility (the resident buffers' measure,
+     * later on 11 December 2026). */
+    uint64_t runs;
+    /* Resident runs (12 December 2026, #resident-runs): GP_RESIDENT_RUNS=0
+     * turns them off. run_objects began in runs; run_calls and run_faces
+     * count the bridge's run submissions and their faces; run_alone counts
+     * faces of those objects drawn alone because their identity was not in the
+     * memo; per_face_objects are objects a hand-over could fall inside, which
+     * keep per-face submission, and objects that finished face by face after
+     * guest code ran for a texture's first use. */
+    int runs_on;
+    uint64_t run_objects, run_calls, run_faces, run_alone, per_face_objects;
+    struct { const struct rw_draw_s *first; size_t count; gp_engine_run_face faces[GP_ENGINE_RUN_FACES]; } run;
 } tk;
 
 static uint64_t now_ns(void) {
@@ -973,17 +997,45 @@ static void take_backedges(uint32_t n) {
  * to the head of the list at [532D58] (471174) and ORs the used mark [51DE88]
  * into T-7; 52A327 is restored. */
 static void material_words(uint32_t record, uint32_t address, gp_engine_material_words *out);
-static void face_draw(const rw_draw *d) {
-    const uint32_t t = d->address, node = t - 0x28u;
+/* The steps before the callback: 52A327, the reference and its back-edge.
+ * Returns 52A327 as it was. */
+static uint32_t face_begin(const rw_draw *d) {
+    const uint32_t t = d->address;
     const uint32_t saved = r32(0x52A327u);
     w32(oc.stack + RW_RESIDUE - 132u, saved);   /* 471174's push of ecx, as 48A5F7 read it */
     if (!(d->hi & 2)) put32(0x52A327u, 0);
     put16(t - 6u, r16(t - 6u) + 1u);
     take_backedges(1);
-    gp_engine_textured_variant *v = &tk.face;
+    return saved;
+}
+/* The steps after the callback: the release, the cache-list move, the used
+ * mark and 52A327 put back. */
+static void face_end(const rw_draw *d, uint32_t saved) {
+    const uint32_t t = d->address, node = t - 0x28u;
+    take_backedges(1);
+    put16(t - 6u, r16(t - 6u) - 1u);
+    take_backedges(1);
+    const uint32_t prev = r32(node + 8u), next = r32(node + 0xCu);
+    put32(prev + 0xCu, next);
+    put32(next + 8u, prev);
+    const uint32_t head = r32(0x532D58u), after = r32(head + 0xCu);
+    put32(node + 8u, head);
+    put32(node + 0xCu, after);
+    put32(head + 0xCu, node);
+    put32(after + 8u, node);
+    *guest(node + 0x21u) |= r8(0x51DE88u);
+    put32(0x52A327u, saved);
+}
+static void face_shared(gp_engine_textured_variant *v, const rw_draw *d) {
     v->resource_handle = d->handle, v->legacy_texture_binding = d->binding;
     v->texture_record_address = d->record, v->texture_state_address = d->state;
     v->opacity = d->opacity, v->fullbright = d->fullbright;
+}
+static void face_draw(const rw_draw *d) {
+    const uint32_t t = d->address;
+    const uint32_t saved = face_begin(d);
+    gp_engine_textured_variant *v = &tk.face;
+    face_shared(v, d);
     v->face.vertex_count = d->count, v->face.index_count = d->index_count;
     memcpy(v->face.vertices, d->v, d->count * sizeof d->v[0]);
     for (uint32_t i = 0; i + 2u < d->count; i++)
@@ -999,19 +1051,59 @@ static void face_draw(const rw_draw *d) {
         fprintf(stderr, "[resident-world] the bridge closed inside a city cell; refusing to continue\n");
         abort();
     }
-    take_backedges(1);
-    put16(t - 6u, r16(t - 6u) - 1u);
-    take_backedges(1);
-    const uint32_t prev = r32(node + 8u), next = r32(node + 0xCu);
-    put32(prev + 0xCu, next);
-    put32(next + 8u, prev);
-    const uint32_t head = r32(0x532D58u), after = r32(head + 0xCu);
-    put32(node + 8u, head);
-    put32(node + 0xCu, after);
-    put32(head + 0xCu, node);
-    put32(after + 8u, node);
-    *guest(node + 0x21u) |= r8(0x51DE88u);
-    put32(0x52A327u, saved);
+    face_end(d, saved);
+}
+
+/* Resident runs (Rewrite 3, 12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs).
+ * In a cell where no guest code can run between its faces, a face's
+ * submission reads nothing the guest steps around the other faces write (the
+ * reference word, the cache list, the used mark and 52A327), and those steps
+ * read nothing the submission writes (the renderer, the material owner and
+ * the cache words at 57963C). So consecutive faces with the same callback,
+ * texture object, record, slot and opacity can be submitted together, after
+ * their guest steps, in the same order: gp_native_engine_textured_run does
+ * per run what textured_submit does per face, and the renderer receives the
+ * same packets. A face whose identity is not in the memo (a first use can call
+ * guest code) is drawn alone by face_draw. */
+static int same_run(const rw_draw *a, const rw_draw *b) {
+    return a->entry == b->entry && a->address == b->address && a->record == b->record && a->state == b->state &&
+           a->binding == b->binding && a->handle == b->handle && a->opacity == b->opacity &&
+           !!a->fullbright == !!b->fullbright;
+}
+static void run_flush(void) {
+    if (!tk.run.count) return;
+    const rw_draw *d = tk.run.first;
+    face_shared(&tk.face, d);
+    if (!gp_native_engine_textured_run(d->entry, d->address, &tk.face, tk.run.faces, tk.run.count, material_words)) {
+        fprintf(stderr, "[resident-world] the bridge closed inside a city cell; refusing to continue\n");
+        abort();
+    }
+    tk.run_calls++, tk.run_faces += tk.run.count;
+    tk.run.count = 0, tk.run.first = NULL;
+}
+/* One face in an object drawn in runs. A face whose identity is not in the
+ * memo is drawn alone, by face_draw, with no run pending. Its lookup usually
+ * runs no guest code (the memo slot was taken by another texture); when it
+ * does (a first use), that code takes back-edges the object's count does not
+ * include, so this returns 0 and the rest of the object is drawn face by face
+ * (every guest call the bridge makes passes guest_call, which sets staged). */
+static int face_run(const rw_draw *d) {
+    if (!d->index_count) { face_end(d, face_begin(d)); return 1; }   /* the bridge would draw nothing */
+    if (tk.run.count && !same_run(tk.run.first, d)) run_flush();
+    if (!tk.run.count) {
+        face_shared(&tk.face, d);
+        if (!gp_native_engine_identity_ready(&tk.face)) {
+            face_draw(d);
+            tk.run_alone++;
+            if (tk.staged) { tk.per_face_objects++; return 0; }
+            return 1;
+        }
+        tk.run.first = d;
+    }
+    const uint32_t saved = face_begin(d);
+    tk.run.faces[tk.run.count++] = (gp_engine_run_face){ d->v, (uint32_t)d->count, d->fade_word };
+    face_end(d, saved);
+    return 1;
 }
 
 /* The material words a face's events read (engine_textured_material.h), read
@@ -1071,16 +1163,28 @@ static void write_end(void) {
 static void object_draw(void) {
     const rw_shape *s = oc.cur;
     uint32_t taken = 0;
+    const rw_draw *last = NULL;
+    /* Runs only where no back-edge hand-over can fall due inside the object
+     * (the bridge's guest calls are excluded face by face, in face_run). */
+    int runs = tk.runs_on && !gp_native_material_effect_trace();
+    if (runs && recomp_yield_hook && (uint64_t)g_backedges + oc.backedges >= RECOMP_YIELD_EVERY)
+        runs = 0, tk.per_face_objects++;
+    tk.run_objects += (uint64_t)runs;
     for (int k = 0; k < s->nfaces; k++) {
         const rw_face *f = &s->f[k];
         const int di = oc.seq[k];
         if (di < 0) { take_backedges(f->nulls_before + f->n + 1u); taken += f->nulls_before + f->n + 1u; continue; }
         const rw_draw *d = &oc.draws[di];
+        if (!last || last->address != d->address || last->entry != d->entry || memcmp(&last->visibility, &d->visibility, sizeof d->visibility))
+            tk.runs++;
+        last = d;
         take_backedges(f->nulls_before + f->n + d->lit_edges);
-        face_draw(d);
+        if (runs) runs = face_run(d);
+        else face_draw(d);
         take_backedges(1);
         taken += f->nulls_before + f->n + d->lit_edges + 4u;
     }
+    run_flush();
     take_backedges(s->nulls_after);
     taken += s->nulls_after;
     if (taken != oc.backedges) {
@@ -1093,9 +1197,15 @@ static void object_draw(void) {
 int gp_resident_world_configure(void) {
     if (tk.configured) return tk.enabled;
     tk.configured = 1;
+    /* On unless GP_RESIDENT_WORLD=0 (the default since 11 December 2026,
+     * Rewrite 3 completion; it was off before). */
     const char *v = getenv("GP_RESIDENT_WORLD");
-    if (!v || !*v || !strcmp(v, "0")) return 0;
-    if (!strcmp(v, "1")) {
+    if (v && !strcmp(v, "0")) {
+        fprintf(stderr, "[resident-world] off: city cells take the lifted loop (GP_RESIDENT_WORLD=0)\n");
+        return 0;
+    }
+    if (v && *v && strcmp(v, "1")) fprintf(stderr, "[resident-world] GP_RESIDENT_WORLD accepts 0 or 1; on\n");
+    {
         if (gp_resident_oracle_configure()) {
             fprintf(stderr, "[resident-world] GP_RESIDENT_ORACLE is set: the oracle runs and the lifted loop draws\n");
             return 0;
@@ -1103,12 +1213,20 @@ int gp_resident_world_configure(void) {
         tk.enabled = 1;
         const char *perf = getenv("GP_ENGINE_PERF");
         tk.perf = perf && !strcmp(perf, "1");
+        /* Resident runs (#resident-runs): on unless GP_RESIDENT_RUNS=0.
+         * GP_ENGINE_PERF times each face's bridge stages, so it keeps
+         * per-face submission. */
+        const char *runs = getenv("GP_RESIDENT_RUNS");
+        tk.runs_on = !(runs && !strcmp(runs, "0")) && !tk.perf;
+        if (runs && *runs && strcmp(runs, "0") && strcmp(runs, "1"))
+            fprintf(stderr, "[resident-world] GP_RESIDENT_RUNS accepts 0 or 1; on\n");
+        if (!tk.runs_on)
+            fprintf(stderr, "[resident-world] runs off: each face is submitted alone (%s)\n",
+                    tk.perf ? "GP_ENGINE_PERF=1" : "GP_RESIDENT_RUNS=0");
         gp_oem_runtime_guest_call_hook(guest_call);
         fprintf(stderr, "[resident-world] drawing city cells of the ordinary face loop (476DD6) without the lifted loop\n");
         return 1;
     }
-    fprintf(stderr, "[resident-world] GP_RESIDENT_WORLD accepts 0 or 1; off\n");
-    return 0;
 }
 
 /* 1 when the object was drawn here and the lifted loop must be skipped. */
@@ -1137,11 +1255,14 @@ void gp_resident_take_pass_end(void) {
     for (int i = 0; i < D_REASONS; i++) declined += tk.declined[i];
     gp_native_engine_material_memo_counts(&memo_hits, &memo_misses);
     fprintf(stderr, "[resident-world] running passes=%llu objects=%llu taken=%llu declined=%llu faces=%llu "
-            "shapes=%llu rebuilt=%llu backedges=%llu handovers=%llu guest_calls=%llu material_memo_hits=%llu misses=%llu\n",
+            "shapes=%llu rebuilt=%llu backedges=%llu handovers=%llu guest_calls=%llu material_memo_hits=%llu misses=%llu runs=%llu "
+            "run_objects=%llu run_calls=%llu run_faces=%llu run_alone=%llu per_face_objects=%llu\n",
             (unsigned long long)tk.pass, (unsigned long long)tk.objects, (unsigned long long)tk.taken,
             (unsigned long long)declined, (unsigned long long)tk.faces, (unsigned long long)oc.shapes_built,
             (unsigned long long)oc.shapes_rebuilt, (unsigned long long)tk.backedges, (unsigned long long)tk.handovers,
-            (unsigned long long)tk.guest_calls, (unsigned long long)memo_hits, (unsigned long long)memo_misses);
+            (unsigned long long)tk.guest_calls, (unsigned long long)memo_hits, (unsigned long long)memo_misses,
+            (unsigned long long)tk.runs, (unsigned long long)tk.run_objects, (unsigned long long)tk.run_calls,
+            (unsigned long long)tk.run_faces, (unsigned long long)tk.run_alone, (unsigned long long)tk.per_face_objects);
     for (int i = 0; i < D_REASONS; i++)
         if (tk.declined[i]) fprintf(stderr, "[resident-world]   declined %llu: %s\n", (unsigned long long)tk.declined[i], decline_text[i]);
     if (tk.perf) {

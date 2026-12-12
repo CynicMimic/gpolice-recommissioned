@@ -63,6 +63,9 @@ def write_ini(path, mode, size, extra):
     width, height = size.split('x')
     opts = {'Display.ResolutionMode': 'fixed', 'Display.Width': width, 'Display.Height': height,
             'Display.Fullscreen': 'false', 'Graphics.VSyncMode': 'off',
+            # Blur pinned off: the template defaults to Remastered from 13 December
+            # 2026, and flights stay comparable with earlier ones (use --ini to test it).
+            'Graphics.BlurMode': 'off',
             'Shadows.DrawDistancePercent': '100', 'Shadows.OpacityPercent': '70',
             'Diagnostics.AttractLog': 'false', **MODES[mode], **extra}
     for key, value in opts.items():

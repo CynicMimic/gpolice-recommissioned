@@ -78,7 +78,10 @@ const char *gp_bench_section(void){return sections[SDL_AtomicGet(&section_index)
 static double ms(uint64_t ticks){return frequency?(double)ticks*1000.0/(double)frequency:0;}
 static unsigned now_ms(void){return (unsigned)SDL_GetTicks64();}
 
-static void close_log(void){if(frames){fflush(frames);fclose(frames);frames=NULL;}}
+/* A row stays open until the next presentation supplies when its frame
+ * reached the window (shown_ms, docs/RENDER-THREAD.md#latency). */
+static int row_open;static uint64_t row_ready;
+static void close_log(void){if(frames){if(row_open)fputs(",\n",frames);row_open=0;fflush(frames);fclose(frames);frames=NULL;}}
 
 static void push_key(SDL_Scancode sc,int down){
     SDL_Event e;SDL_zero(e);
@@ -259,7 +262,7 @@ static void presented(const gp_render_present_sample *p){
     else if(p->phase==GP_RENDER_GAME){SDL_AtomicAdd(&game_frames,1);SDL_AtomicSet(&menu_frames,0);}
     else {SDL_AtomicSet(&last_menu_ms,(int)t);SDL_AtomicAdd(&menu_frames,1);SDL_AtomicSet(&game_frames,0);}
     if(!SDL_AtomicGet(&window_id)){
-        SDL_Window *w=SDL_GL_GetCurrentWindow();
+        SDL_Window *w=gp_render_window(); /* the render thread may hold the context (docs/RENDER-THREAD.md) */
         if(w)SDL_AtomicSet(&window_id,(int)SDL_GetWindowID(w));
     }
     if(step_count && !SDL_AtomicGet(&started)){
@@ -280,6 +283,11 @@ static void presented(const gp_render_present_sample *p){
     const unsigned long long frame_draws=draws-previous_draws;
     if(!frames){previous_draws=draws;if(step_ms)hook_script(game,frame_draws,t);return;}
     if(!first_present){first_present=p->swap_end;previous_end=p->swap_end;}
+    if(row_open){
+        if(p->shown_previous>=row_ready&&p->shown_previous)fprintf(frames,",%.3f\n",ms(p->shown_previous-row_ready));
+        else fputs(",\n",frames);
+        row_open=0;
+    }
     fprintf(frames,"%llu,%s,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%llu",(unsigned long long)frame_number++,
             p->phase==GP_RENDER_GAME?"game":"frontend",movie,sections[SDL_AtomicGet(&section_index)],
             ms(p->swap_end-first_present),ms(p->swap_end-previous_end),
@@ -294,7 +302,8 @@ static void presented(const gp_render_present_sample *p){
         fprintf(frames,",%.3f,%.3f",work>known?ms(work-known):0.0,gp_render_parts_clock_ms());
     } else fputs(",,,,,,,,",frames);
     /* GPU stencil casters drawn and the screen-disjoint groups they formed. */
-    fprintf(frames,",%llu,%llu\n",casters-previous_casters,groups-previous_groups);
+    fprintf(frames,",%llu,%llu",casters-previous_casters,groups-previous_groups);
+    row_open=1;row_ready=p->ready;
     previous_end=p->swap_end;previous_draws=draws;previous_triangles=triangles;previous_packets=packets;
     previous_casters=casters;previous_groups=groups;
     if(!(frame_number%32))fflush(frames); /* keep most rows if the run is interrupted */
@@ -349,7 +358,7 @@ void gp_bench_configure(void){
             setvbuf(frames,NULL,_IOFBF,1<<16);
             fprintf(frames,"frame,phase,movie,section,present_ms,interval_ms,work_ms,throttle_ms,swap_ms,draws,triangles,packets,"
                    "part_begin_ms,part_bridge_ms,part_draw_ms,part_shadows_ms,part_overlay_ms,part_gpu_ms,part_engine_ms,timing_clock_ms,"
-                   "shadow_casters,shadow_groups\n");
+                   "shadow_casters,shadow_groups,shown_ms\n");
             atexit(close_log);
             fprintf(stderr,"[bench] frame log: %s\n",log);
         }

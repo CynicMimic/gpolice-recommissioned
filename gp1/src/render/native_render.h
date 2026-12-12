@@ -100,12 +100,19 @@ void gp_render_present(void);
 /* Optional observer of every presented swap (the T43 benchmark frame log,
  * src/bench_input.c). Times are SDL performance-counter ticks: `ready` when
  * the frame was ready to present, `swap_begin` after any presentation
- * throttle, `swap_end` after SDL_GL_SwapWindow returned. Runs on the
+ * throttle, `swap_end` after SDL_GL_SwapWindow returned (and, when the
+ * game thread owns the context, after the GPU frame limit's wait,
+ * docs/RENDER-THREAD.md#gpu-frame-limit). Runs on the
  * presenting thread; NULL removes it. */
 typedef struct {
     gp_render_phase phase;
     int startup; /* a black boot frame before the original intro sequence */
     uint64_t ready,swap_begin,swap_end;
+    /* When the previously presented frame's swap returned, on the thread that
+     * swapped it: the render thread's when it owns the context
+     * (docs/RENDER-THREAD.md#latency), otherwise the previous swap_end.
+     * Zero when unknown. */
+    uint64_t shown_previous;
 } gp_render_present_sample;
 void gp_render_present_hook(void (*hook)(const gp_render_present_sample *sample));
 /* Frame parts for the benchmark frame log (GP_FRAME_PARTS=off|cpu|finish,
@@ -186,6 +193,16 @@ int gp_render_draw_material(const gp_render_material *material,uint32_t texture,
                             const gp_render_vertex *vertices,size_t vertex_count,
                             const uint32_t *indices,size_t index_count,
                             float visibility,const uint8_t fog_rgb[3]);
+/* A run of fan faces (corners 0, i+1, i+2) that share one material, texture,
+ * visibility and fog, in face order (Rewrite 3 resident runs, 12 December
+ * 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs). The result is the same
+ * as one gp_render_draw_material call per face, packet for packet: the same
+ * validation, haze coverage, batching and counts. Each face has 3 to 8
+ * corners. */
+typedef struct { const gp_render_vertex *vertices; size_t count; } gp_render_fan;
+int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,
+                        const gp_render_fan *fans,size_t fan_count,
+                        float visibility,const uint8_t fog_rgb[3]);
 /* Scoped native enhancement: still validates complete packets, but omits GL
  * submission while the caller's original shape queue processes one selected
  * player shadow. Reset before submitting the replacement geometry. */
@@ -238,6 +255,10 @@ int gp_render_debug_color_at(float logical_x,float logical_y,uint8_t rgba[4]);
 /* Returns an owned RGBA snapshot of a bounded logical rectangle. Caller frees. */
 int gp_render_debug_color_region(int x0,int y0,int x1,int y1,
     uint8_t **rgba,size_t *pixels);
+/* Test hook: glEnable(0xffffffff) through the renderer's own OpenGL table, so
+ * a fixture can raise GL_INVALID_ENUM where a real error would arise: recorded
+ * while the render thread owns the context (docs/RENDER-THREAD.md#errors). */
+void gp_render_debug_inject_gl_error(void);
 void gp_render_fit_view(int width,int height,gp_render_phase phase,
                        int *x,int *y,int *w,int *h);
 #endif

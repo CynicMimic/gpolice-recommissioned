@@ -41,8 +41,9 @@ static void smoke_restore(void){
     gl_ActiveTexture(GL_TEXTURE0);
 }
 static int smoke_prepare(void){
-    int w=r.info.drawable_width,h=r.info.drawable_height;
+    int w=r.info.drawable_width,h=r.info.drawable_height,allocated=0;
     if(smoke.layer.width!=w||smoke.layer.height!=h){
+        allocated=1;
         if(!make_target(&smoke.layer,w,h,0,1,0))return 0;
         if(smoke.mask)gl_DeleteTextures(1,&smoke.mask);
         if(smoke.mask_fbo)gl_DeleteFramebuffers(1,&smoke.mask_fbo);
@@ -57,6 +58,7 @@ static int smoke_prepare(void){
         if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Smoke edge mask framebuffer incomplete");
     }
     if(!smoke.classify){
+        allocated=1;
         const char *full="#version 150 core\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0,1);}";
         const char *classification="#version 150 core\nuniform sampler2DMS scene_colour,scene_depth;uniform int samples;out float mask;"
             "void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec4 c=texelFetch(scene_colour,p,0);float d=texelFetch(scene_depth,p,0).r;mask=0;"
@@ -80,7 +82,7 @@ static int smoke_prepare(void){
         gl_BindBuffer(GL_ARRAY_BUFFER,smoke.buffer);gl_EnableVertexAttribArray(0);
         gl_VertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,2*sizeof(float),0);
     }
-    return check_gl("smoke target preparation");
+    return allocated?check_gl_now("smoke target preparation"):check_gl("smoke target preparation");
 }
 /* Material state does not own stencil. Shadow passes initialize it afresh;
  * use it here for early rejection rather than shading the whole smoke twice. */

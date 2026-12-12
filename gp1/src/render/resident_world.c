@@ -12,7 +12,7 @@
  * gp_resident_world_faces() returns 0, so the lifted loop always runs: stage A0 only counts, and the stage A1 draw
  * oracle only compares.
  *
- * Since later on 11 December 2026: with GP_RESIDENT_WORLD=1 (off by default), a city
+ * Since later on 11 December 2026: with the resident path on (the default since its completion that day), a city
  * cell at 476DD6 that resident_world_draw.c can take is drawn there, and
  * gp_resident_world_faces() returns 1 so the lifted call is skipped. Every
  * other call returns 0 and runs the lifted loop. The survey and the oracle

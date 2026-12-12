@@ -6,7 +6,7 @@ loops, 489158 (ordinary faces) and 48866C (faces clipped against the view
 frustum), at the call sites in the city cell routine 476A0C and in the model
 routines 487988, 48E6C4 and 48EF80 (and their lifted entry copies). When
 gp_resident_world_faces returns 1 the lifted call is skipped: since later on 11
-December 2026 the resident path (GP_RESIDENT_WORLD=1, off by default) draws city cells
+December 2026 the resident path (on by default since its completion that day; GP_RESIDENT_WORLD=0 is off) draws city cells
 at 476DD6 itself; every other call returns 0 and runs the lifted loop. See
 docs/GPU-RESIDENT-GEOMETRY.md. Runs before integrate_register_handoffs.py; the
 hooks take their arguments explicitly and read no lifted register. The faces

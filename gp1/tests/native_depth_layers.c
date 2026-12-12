@@ -18,6 +18,29 @@ int gp_render_draw_material(const gp_render_material *m,uint32_t t,const gp_rend
 int gp_render_lines_material(const gp_render_material *m,const gp_render_vertex *v,size_t n){
     (void)m;(void)v;(void)n;return 1;
 }
+static gp_render_material captured_fans;static size_t fan_faces;
+int gp_render_draw_fans(const gp_render_material *m,uint32_t t,const gp_render_fan *f,size_t count,float vis,const uint8_t fog[3]){
+    (void)t;(void)f;(void)vis;(void)fog;captured_fans=*m;fan_faces+=count;return 1;
+}
+/* Resident runs (12 December 2026): a group's material, resolved once, and
+ * its receiver calls equal one projected draw per face, in every depth layer
+ * and alpha and colour-key state. */
+static void resident_run_groups(gp_engine_material_owner *owner){
+    gp_render_vertex v[4]={0};const uint32_t idx[6]={0,1,2,0,2,3};const uint8_t fog[3]={0};
+    const gp_render_fan fans[3]={{v,3},{v,4},{v,3}};
+    for(unsigned layer=0;layer<=2;layer++)for(unsigned alpha=0;alpha<=1;alpha++)for(unsigned key=0;key<=1;key++){
+        owner->state.alpha_enabled=alpha;owner->state.color_key_enabled=key;
+        gp_native_material_depth_layer(layer);
+        unsigned before=observed;
+        for(unsigned i=0;i<3;i++)assert(gp_native_material_draw_projected(0,(int)key,v,fans[i].count,idx,(fans[i].count-2)*3,1,fog));
+        const gp_render_material each=captured;const unsigned per_face=observed-before;
+        before=observed;fan_faces=0;
+        const gp_render_material group=gp_native_material_projected(0,(int)key);
+        assert(gp_native_material_draw_projected_fans(&group,0,(int)key,fans,3,1,fog));
+        assert(!memcmp(&each,&captured_fans,sizeof each)&&fan_faces==3&&observed-before==per_face);
+    }
+    puts("A resident run's group draw gives each face's projected material and receiver calls");
+}
 const char *gp_render_error(void){return "fixture";}
 int gp_render_draw(gp_render_class kind,uint32_t texture,const gp_render_vertex *v,
     size_t n,const uint32_t *indices,size_t count){
@@ -80,6 +103,7 @@ int main(void){
     assert(gp_native_material_draw_projected(0,0,v,3,idx,3,1,fog));
     assert(!captured.depth_test&&captured.depth_write);
     assert(observed==2);
+    resident_run_groups(&owner);
     gp_native_material_world_observer(NULL);
     gp_native_material_bind(NULL,NULL);
     polygon_depth_layers();

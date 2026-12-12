@@ -42,8 +42,60 @@ static void paired_unprojection(void){
     printf("paired unprojection %s: %zu vertices identical, %zu of them usable\n",
         gp_native_shadow_surfaces_unproject_paired()?"active":"inactive",checked,kept);
 }
+/* Receiver thread (12 December 2026): the same random frames of steps, with
+ * the worker and the inline oracle twin, and with every step inline, give the
+ * same sets (the oracle aborts on any difference) and the same counts. */
+static size_t receiver_frames(int threaded,size_t *counts,size_t frames){
+    setenv("GP_RECEIVER_THREAD",threaded?"on":"off",1);setenv("GP_RECEIVER_ORACLE",threaded?"1":"0",1);
+    assert(gp_native_shadow_surfaces_thread_configure()==threaded);
+    gp_native_shadow_surfaces *scene=gp_native_shadow_surfaces_create_scene(),*player=gp_native_shadow_surfaces_create();
+    assert(scene&&player);rng=0x5eed5eed12345ull;size_t faces=0;
+    for(size_t f=0;f<frames;f++){
+        gp_native_shadow_camera c={.position={(int32_t)(next()%20000)-10000,1000+(int32_t)(next()%3000),(int32_t)(next()%20000)-10000},
+            .matrix={8192,0,0,0,0,-16384,0,12288,0},.focal_x=(int16_t)(200+next()%800),.focal_y=(int16_t)(200+next()%600),
+            .view={.origin_x=320,.origin_y=240}};
+        if(next()%7==0)c.matrix[0]=0; /* a singular camera: the sets stay invalid this frame */
+        const int32_t caster[3]={c.position[0],0,c.position[2]};
+        gp_native_shadow_surfaces_begin_scene(scene,&c);
+        gp_native_shadow_surfaces_begin(player,&c,caster,next()%2?1e8:500.);
+        gp_native_shadow_surfaces_exclude(player,next()%4);
+        const unsigned n=next()%3000;
+        for(unsigned i=0;i<n;i++){
+            if(next()%16==0){gp_native_shadow_surfaces_owner(scene,next()%5);gp_native_shadow_surfaces_owner(player,next()%5);}
+            const double x=(double)(next()%30000)-15000,z=(double)(next()%30000)-15000,y=(double)(next()%2000)-500,w=50+next()%900;
+            gp_render_vertex v[5]={vertex(&c,x,y,z),vertex(&c,x+w,y+(next()%3?0:w/3),z),vertex(&c,x+w,y,z+w),vertex(&c,x,y,z+w),
+                vertex(&c,x+w/2,y,z+w*1.5)};
+            if(next()%32==0)v[next()%5].reciprocal_w=next()%2?NAN:-1.f;
+            static const uint32_t quad[]={0,1,2,0,2,3,0,3,4};
+            gp_native_shadow_surfaces *a=next()%3?scene:NULL,*b=next()%2?player:NULL;
+            gp_native_shadow_surfaces_add_pair(a,b,v,3+next()%3,quad,3*(1+next()%3));
+            faces+=a||b; /* with neither set the step does nothing and is not queued */
+        }
+        counts[2*f]=gp_native_shadow_surfaces_count(scene);counts[2*f+1]=gp_native_shadow_surfaces_count(player);
+    }
+    gp_native_shadow_surfaces_destroy(scene);gp_native_shadow_surfaces_destroy(player);
+    uint64_t steps=0,queued=0,waits=0,compared=0;gp_native_shadow_surfaces_thread_counts(&steps,&queued,&waits,&compared);
+    if(threaded&&!(queued==faces&&waits>0&&compared>=2*frames)){
+        fprintf(stderr,"receiver thread: %llu faces queued of %zu, %llu waits, %llu sets compared in %zu frames\n",
+            (unsigned long long)queued,faces,(unsigned long long)waits,(unsigned long long)compared,frames);
+        abort();
+    }
+    gp_native_shadow_surfaces_thread_stop();
+    unsetenv("GP_RECEIVER_THREAD");unsetenv("GP_RECEIVER_ORACLE");
+    return faces;
+}
+static void receiver_thread(void){
+    enum {FRAMES=120};static size_t inline_counts[2*FRAMES],thread_counts[2*FRAMES];
+    const size_t faces=receiver_frames(0,inline_counts,FRAMES);
+    assert(receiver_frames(1,thread_counts,FRAMES)==faces);
+    size_t kept=0;
+    for(size_t i=0;i<2*FRAMES;i++){assert(inline_counts[i]==thread_counts[i]);kept+=inline_counts[i];}
+    assert(kept>10000);
+    printf("receiver thread: %zu faces in %d frames give the same sets as inline (%zu receivers kept)\n",faces,FRAMES,kept);
+}
 int main(void){
     paired_unprojection();
+    receiver_thread();
     gp_native_shadow_surfaces *s=gp_native_shadow_surfaces_create();assert(s);
     gp_native_shadow_camera c={.position={0,1000,0},.matrix={8192,0,0,0,0,-16384,0,12288,0},
         .view={.origin_x=100,.origin_y=100},.focal_x=200,.focal_y=200};

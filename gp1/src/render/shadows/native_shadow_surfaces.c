@@ -1,7 +1,21 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* pthread_setname_np */
+#endif
 #include "native_shadow_surfaces.h"
 #include <math.h>
+#include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#if defined(__SSE__)
+#include <xmmintrin.h>
+#endif
 #if defined(__SSE2_MATH__)
 #include <emmintrin.h>
 #endif
@@ -32,13 +46,29 @@ struct gp_native_shadow_surfaces {
     uint32_t owner,excluded;
     Grid *grid;int indexed;
     FirstScratch *first;
+    gp_native_shadow_surfaces *twin; /* GP_RECEIVER_ORACLE: the same steps, run inline */
+    int is_twin;
+    uint32_t queued_owner;           /* the game thread's copy of owner after every queued step */
     Surface surfaces[];
 };
-static gp_native_shadow_surfaces *create(size_t capacity){
+static void drain(void);
+static void oracle_register(gp_native_shadow_surfaces *s,int add);
+static int oracle_on(void);
+static gp_native_shadow_surfaces *create_plain(size_t capacity){
     gp_native_shadow_surfaces *s=calloc(1,sizeof *s+capacity*sizeof(Surface));
     if(s){
         s->capacity=capacity;s->first=malloc(sizeof *s->first);
         if(!s->first){free(s);return NULL;}
+    }
+    return s;
+}
+static void destroy_plain(gp_native_shadow_surfaces *s){if(s){free(s->grid);free(s->first);}free(s);}
+static gp_native_shadow_surfaces *create(size_t capacity){
+    gp_native_shadow_surfaces *s=create_plain(capacity);
+    if(s&&oracle_on()){
+        s->twin=create_plain(capacity);
+        if(!s->twin){destroy_plain(s);return NULL;}
+        s->twin->is_twin=1;oracle_register(s,1);
     }
     return s;
 }
@@ -48,8 +78,12 @@ gp_native_shadow_surfaces *gp_native_shadow_surfaces_create_scene(void){
     if(s)s->grid=malloc(sizeof *s->grid); /* Optional acceleration only. */
     return s;
 }
-void gp_native_shadow_surfaces_destroy(gp_native_shadow_surfaces *s){if(s){free(s->grid);free(s->first);}free(s);}
-void gp_native_shadow_surfaces_begin(gp_native_shadow_surfaces *s,
+void gp_native_shadow_surfaces_destroy(gp_native_shadow_surfaces *s){
+    drain();
+    if(s&&s->twin){oracle_register(s,0);destroy_plain(s->twin);}
+    destroy_plain(s);
+}
+static void begin_now(gp_native_shadow_surfaces *s,
     const gp_native_shadow_camera *c,const int32_t caster[3],double ceiling){
     if(!s)return;
     s->count=0;s->valid=s->overflow=s->indexed=0;
@@ -64,13 +98,13 @@ void gp_native_shadow_surfaces_begin(gp_native_shadow_surfaces *s,
     for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)s->inverse[i][j]=co[j][i]/determinant;
     s->camera=*c;s->ceiling=ceiling;s->x=caster[0];s->z=caster[2];s->radius=16000;s->valid=1;
 }
-void gp_native_shadow_surfaces_begin_scene(gp_native_shadow_surfaces *s,const gp_native_shadow_camera *c){
+static void begin_scene_now(gp_native_shadow_surfaces *s,const gp_native_shadow_camera *c){
     const int32_t origin[3]={0};
-    gp_native_shadow_surfaces_begin(s,c,origin,1e8);
+    begin_now(s,c,origin,1e8);
     if(s)s->radius=1e8;
 }
-void gp_native_shadow_surfaces_owner(gp_native_shadow_surfaces *s,uint32_t owner){if(s)s->owner=owner;}
-void gp_native_shadow_surfaces_exclude(gp_native_shadow_surfaces *s,uint32_t owner){if(s)s->excluded=owner;}
+static void owner_now(gp_native_shadow_surfaces *s,uint32_t owner){if(s)s->owner=owner;}
+static void exclude_now(gp_native_shadow_surfaces *s,uint32_t owner){if(s)s->excluded=owner;}
 static int unproject(const gp_native_shadow_surfaces *s,const gp_render_vertex *v,double p[3]){
     if(!isfinite(v->reciprocal_w)||v->reciprocal_w<=0)return 0;
     double z=16./v->reciprocal_w;
@@ -133,8 +167,8 @@ int gp_native_shadow_surfaces_unproject_paired(void){
 #endif
 }
 size_t gp_native_shadow_surfaces_unproject_check(const gp_native_shadow_camera *c,const gp_render_vertex *v,size_t n,size_t *kept){
-    gp_native_shadow_surfaces *s=create(1);if(!s)return (size_t)-1;
-    const int32_t origin[3]={0};gp_native_shadow_surfaces_begin(s,c,origin,0);
+    gp_native_shadow_surfaces *s=create_plain(1);if(!s)return (size_t)-1;
+    const int32_t origin[3]={0};begin_now(s,c,origin,0);
     size_t differ=s->valid?0:(size_t)-1;
     double batch[256][3],one[3];unsigned char usable[256];
     for(size_t first=0;s->valid&&first<n;first+=256){
@@ -145,12 +179,10 @@ size_t gp_native_shadow_surfaces_unproject_check(const gp_native_shadow_camera *
             if(u!=usable[i]||(u&&memcmp(one,batch[i],sizeof one)))differ++;
         }
     }
-    gp_native_shadow_surfaces_destroy(s);return differ;
+    destroy_plain(s);return differ;
 }
-void gp_native_shadow_surfaces_add(gp_native_shadow_surfaces *s,
-    const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t count){
-    gp_native_shadow_surfaces_add_pair(s,NULL,v,n,idx,count);
-}
+static void add_pair_now(gp_native_shadow_surfaces *s,gp_native_shadow_surfaces *other,
+    const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t count);
 static int eligible(const gp_native_shadow_surfaces *s,double minx,double maxx,double minz,double maxz,double miny){
     return s&&s->valid&&!s->overflow&&miny<s->ceiling&&
         maxx>=s->x-s->radius&&minx<=s->x+s->radius&&
@@ -159,13 +191,13 @@ static int eligible(const gp_native_shadow_surfaces *s,double minx,double maxx,d
 /* Receiver triangles kept since start-up, for the GPU-resident world survey
  * (docs/GPU-RESIDENT-GEOMETRY.md, stage A0). Read only by that survey. */
 static uint64_t retained_total;
-uint64_t gp_native_shadow_surfaces_retained_total(void){return retained_total;}
+uint64_t gp_native_shadow_surfaces_retained_total(void){drain();return retained_total;}
 static void retain(gp_native_shadow_surfaces *s,const Surface *t){
-    retained_total++;
+    if(!s->is_twin)retained_total++;
     if(s->count==s->capacity){s->count=0;s->overflow=1;return;}
     s->surfaces[s->count]=*t;s->surfaces[s->count++].owner=s->owner;s->indexed=0;
 }
-void gp_native_shadow_surfaces_add_pair(gp_native_shadow_surfaces *s,gp_native_shadow_surfaces *other,
+static void add_pair_now(gp_native_shadow_surfaces *s,gp_native_shadow_surfaces *other,
     const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t count){
     if(!s||!s->valid||s->overflow){s=other;other=NULL;}
     if(!s||!s->valid||s->overflow||!v||!idx)return;
@@ -175,7 +207,7 @@ void gp_native_shadow_surfaces_add_pair(gp_native_shadow_surfaces *s,gp_native_s
         memcmp(s->camera.matrix,other->camera.matrix,sizeof s->camera.matrix)||
         s->camera.focal_x!=other->camera.focal_x||s->camera.focal_y!=other->camera.focal_y||
         s->camera.view.origin_x!=other->camera.view.origin_x||s->camera.view.origin_y!=other->camera.view.origin_y)){
-        gp_native_shadow_surfaces_add(other,v,n,idx,count);other=NULL;
+        add_pair_now(other,NULL,v,n,idx,count);other=NULL;
     }
     /* World callbacks submit bounded faces, commonly quads. Reuse each
      * unprojection across their fan triangles. */
@@ -243,7 +275,7 @@ static int receiver_cell(double coordinate){
     const int truncated=(int)cell;
     return truncated-(cell<truncated);
 }
-void gp_native_shadow_surfaces_index(gp_native_shadow_surfaces *s){
+void gp_native_shadow_surfaces_index(gp_native_shadow_surfaces *s){drain();
     if(!s||s->indexed||!s->valid||s->overflow||!s->grid||s->count<128)return;
     Grid *g=s->grid;g->count=g->large_count=0;
     for(unsigned i=0;i<GRID_BUCKETS;i++)g->heads[i]=-1;
@@ -261,8 +293,8 @@ void gp_native_shadow_surfaces_index(gp_native_shadow_surfaces *s){
     }
     s->indexed=1;
 }
-size_t gp_native_shadow_surfaces_count(const gp_native_shadow_surfaces *s){return s?s->count:0;}
-int gp_native_shadow_surfaces_query(void *opaque,const int32_t origin[3],uint32_t distance,GPShadowReceiverHit *hit){
+size_t gp_native_shadow_surfaces_count(const gp_native_shadow_surfaces *s){drain();return s?s->count:0;}
+int gp_native_shadow_surfaces_query(void *opaque,const int32_t origin[3],uint32_t distance,GPShadowReceiverHit *hit){drain();
     gp_native_shadow_surfaces *s=opaque;
     if(!s||!s->valid||s->overflow||!origin||!hit)return 0;
     double highest=-INFINITY;const Surface *best=NULL;
@@ -303,7 +335,7 @@ static unsigned clip(const ClipPoint *in,unsigned n,ClipPoint *out,unsigned axis
     return used;
 }
 int gp_native_shadow_surfaces_mesh(const gp_native_shadow_surfaces *s,const GPShadowMask *mask,unsigned opacity,
-    GPShadowReceiverTriangle *out,size_t capacity,size_t *count){
+    GPShadowReceiverTriangle *out,size_t capacity,size_t *count){drain();
     if(count)*count=0;
     if(!s||!s->valid||s->overflow||!mask||opacity>255||!out||!count)return 0;
     size_t used=0;
@@ -346,7 +378,7 @@ int gp_native_shadow_surfaces_mesh(const gp_native_shadow_surfaces *s,const GPSh
 }
 
 int gp_native_shadow_surfaces_silhouette(const gp_native_shadow_surfaces *s,const GPShadowSilhouette *shape,
-    unsigned opacity,GPShadowReceiverTriangle *out,size_t capacity,size_t *count){
+    unsigned opacity,GPShadowReceiverTriangle *out,size_t capacity,size_t *count){drain();
     return gp_native_shadow_surfaces_receive(s,shape,s?s->ceiling:0,opacity,out,capacity,count);
 }
 static int surface_candidates(const gp_native_shadow_surfaces *s,double minx,double maxx,
@@ -369,7 +401,7 @@ static int surface_candidates(const gp_native_shadow_surfaces *s,double minx,dou
     return indexed;
 }
 int gp_native_shadow_surfaces_overlap(gp_native_shadow_surfaces *s,double minx,double maxx,
-    double minz,double maxz,double ceiling){
+    double minz,double maxz,double ceiling){drain();
     if(!s||!s->valid||s->overflow)return 0;
     gp_native_shadow_surfaces_index(s);
     uint64_t candidates[SCENE_CAPACITY/64]={0};
@@ -386,7 +418,7 @@ int gp_native_shadow_surfaces_overlap(gp_native_shadow_surfaces *s,double minx,d
     return 0;
 }
 int gp_native_shadow_surfaces_receive(const gp_native_shadow_surfaces *s,const GPShadowSilhouette *shape,
-    double ceiling,unsigned opacity,GPShadowReceiverTriangle *out,size_t capacity,size_t *count){
+    double ceiling,unsigned opacity,GPShadowReceiverTriangle *out,size_t capacity,size_t *count){drain();
     if(count)*count=0;
     if(!s||!s->valid||s->overflow||!shape||!out||!count||opacity>255)return 0;
     size_t used=0;
@@ -461,7 +493,7 @@ static int first_subtract(const FirstPolygon *in,const double planes[5][4],
 }
 int gp_native_shadow_surfaces_receive_first(const gp_native_shadow_surfaces *s,
     const GPShadowSilhouette *shape,double ceiling,unsigned opacity,
-    GPShadowReceiverTriangle *out,size_t capacity,size_t *count){
+    GPShadowReceiverTriangle *out,size_t capacity,size_t *count){drain();
     if(count)*count=0;
     if(!s||!s->valid||s->overflow||!s->first||!shape||!out||!count||opacity>255||
        shape->count>GP_SILHOUETTE_PIECES||!isfinite(ceiling))return 0;
@@ -527,12 +559,12 @@ int gp_native_shadow_surfaces_receive_first(const gp_native_shadow_surfaces *s,
 }
 
 int gp_native_shadow_surfaces_silhouette_first(const gp_native_shadow_surfaces *s,
-    const GPShadowSilhouette *shape,unsigned opacity,GPShadowReceiverTriangle *out,size_t capacity,size_t *count){
+    const GPShadowSilhouette *shape,unsigned opacity,GPShadowReceiverTriangle *out,size_t capacity,size_t *count){drain();
     return gp_native_shadow_surfaces_receive_first(s,shape,s?s->ceiling:0,opacity,out,capacity,count);
 }
 
 int gp_native_shadow_surfaces_stencil(gp_native_shadow_surfaces *s,double minx,double maxx,
-    double minz,double maxz,double ceiling,gp_shadow_stencil_receiver *out,size_t capacity,size_t *count){
+    double minz,double maxz,double ceiling,gp_shadow_stencil_receiver *out,size_t capacity,size_t *count){drain();
     *count=0;
     if(!s||!s->valid||s->overflow)return 0;
     gp_native_shadow_surfaces_index(s);
@@ -562,7 +594,7 @@ int gp_native_shadow_surfaces_stencil(gp_native_shadow_surfaces *s,double minx,d
  * holds how many were found) or the collector is unusable. */
 int gp_native_shadow_surfaces_blockers(gp_native_shadow_surfaces *s,double minx,double maxx,
     double minz,double maxz,double floor,double ceiling,uint32_t a,uint32_t b,
-    double (*out)[3][3],size_t capacity,size_t *count){
+    double (*out)[3][3],size_t capacity,size_t *count){drain();
     *count=0;
     if(!s||!s->valid||s->overflow)return 0;
     gp_native_shadow_surfaces_index(s);
@@ -582,4 +614,328 @@ int gp_native_shadow_surfaces_blockers(gp_native_shadow_surfaces *s,double minx,
     }
     *count=found;
     return found<=capacity;
+}
+
+/* Receiver thread (12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#receiver-thread).
+ * The world pass adds every drawn world face to the receiver sets, and nothing
+ * reads a set until the pass has ended. So each step that changes a set
+ * (begin, begin_scene, owner, exclude, add_pair) copies its arguments into an
+ * ordered queue, and one worker thread runs the same steps in the same order;
+ * every function that reads a set first waits until the queue is empty
+ * (drain). The sets are then exactly what the steps would have built inline.
+ * The game thread hands steps over in batches of Q_PUBLISH_BYTES, and at once
+ * when a read waits; a step equal to the set's last queued owner is skipped.
+ * GP_RECEIVER_THREAD: auto (the default) runs the worker when the process may
+ * run on three or more CPUs, on (or 1) always, off (or 0) never.
+ * GP_RECEIVER_ORACLE=1 also runs every step inline on a twin of each set and
+ * compares the two at every read that follows new steps. */
+enum { Q_BYTES=1u<<23,Q_PUBLISH_BYTES=65536,Q_SPINS=2000,Q_MAX_INDICES=4096 };
+enum { OP_PAD,OP_BEGIN,OP_BEGIN_SCENE,OP_OWNER,OP_EXCLUDE,OP_ADD };
+typedef struct {uint32_t kind,bytes;} OpHeader;
+typedef struct {OpHeader h;gp_native_shadow_surfaces *s;gp_native_shadow_camera camera;int32_t caster[3];
+    double ceiling;int has_camera,has_caster;} OpBegin;
+typedef struct {OpHeader h;gp_native_shadow_surfaces *s;uint32_t owner;} OpOwner;
+typedef struct {OpHeader h;gp_native_shadow_surfaces *s,*other;uint16_t n,count;} OpAdd; /* n <= 256, count <= Q_MAX_INDICES */
+/* A queued face keeps only the vertex fields add_pair_now reads: the first
+ * four floats, copied bit for bit. An index is kept when it is below n and
+ * becomes 0xffff otherwise; add_pair_now rejects any index at or above n
+ * before it reads a vertex, so both give the same result. */
+typedef struct {float x,y,depth,reciprocal_w;} QVertex;
+_Static_assert(offsetof(gp_render_vertex,x)==0&&offsetof(gp_render_vertex,reciprocal_w)==12&&sizeof(QVertex)==16,
+    "QVertex is the first four floats of gp_render_vertex");
+/* Each _Alignas declarator (head, published_at, tail_cache, published, tail and
+ * each flag) starts a cache line. The worker still reads ring and spins from
+ * tail_cache's line, which edits shares (profiled: no measurable cost). */
+static struct {
+    _Alignas(64) uint32_t head,published_at,tail_cache; /* game thread only */
+    uint64_t edits,compared_edits;       /* steps queued or run directly; the oracle's last comparison */
+    int configured,on,oracle,started;
+    unsigned spins;                       /* Q_SPINS with three or more CPUs, else 0 */
+    uint8_t *ring;
+    unsigned csr;
+    uint64_t ops,faces,waits,stalls,publishes,compared,compared_surfaces,rounds,owners_skipped,direct;
+    gp_native_shadow_surfaces *live[16];
+    pthread_t thread;sem_t wake,done;
+    _Alignas(64) _Atomic uint32_t published;
+    _Alignas(64) _Atomic uint32_t tail;
+    _Alignas(64) _Atomic int consumer_sleeping,producer_waiting,stop;
+} q;
+static int oracle_on(void){return q.on&&q.oracle;}
+static void oracle_register(gp_native_shadow_surfaces *s,int add){
+    for(unsigned i=0;i<16;i++)if(add?!q.live[i]:q.live[i]==s){q.live[i]=add?s:NULL;return;}
+    if(add){fprintf(stderr,"[receiver-oracle] more than 16 receiver sets\n");abort();}
+}
+static void relax(void){
+#if defined(__SSE2__)
+    _mm_pause();
+#endif
+}
+/* Hand every step so far to the worker, waking it if it sleeps. The fence
+ * orders the published store before the sleeping flag's load; the worker
+ * sets the flag before it checks the published position again. */
+static void publish(void){
+    atomic_store_explicit(&q.published,q.head,memory_order_release);q.published_at=q.head;q.publishes++;
+    atomic_thread_fence(memory_order_seq_cst);
+    if(atomic_load_explicit(&q.consumer_sleeping,memory_order_relaxed)&&atomic_exchange(&q.consumer_sleeping,0))
+        sem_post(&q.wake);
+}
+static void wait_done(void){
+    struct timespec t;clock_gettime(CLOCK_REALTIME,&t);
+    t.tv_nsec+=10000000;if(t.tv_nsec>=1000000000){t.tv_sec++;t.tv_nsec-=1000000000;}
+    (void)sem_timedwait(&q.done,&t); /* a post, a timeout or a signal: the caller checks again */
+}
+/* Wait until the worker has run every step up to `until` (a queue position). */
+static void wait_tail(uint32_t until_free){
+    if(q.head-q.tail_cache<=until_free)return;
+    q.tail_cache=atomic_load_explicit(&q.tail,memory_order_acquire);
+    if(q.head-q.tail_cache<=until_free)return;
+    if(q.published_at!=q.head)publish();
+    for(unsigned i=0;i<q.spins;i++){
+        q.tail_cache=atomic_load_explicit(&q.tail,memory_order_acquire);
+        if(q.head-q.tail_cache<=until_free)return;
+        relax();
+    }
+    q.stalls++;
+    for(;;){
+        atomic_store(&q.producer_waiting,1);
+        q.tail_cache=atomic_load(&q.tail);
+        if(q.head-q.tail_cache<=until_free){atomic_store(&q.producer_waiting,0);return;}
+        publish();wait_done();
+    }
+}
+static void run_step(const OpHeader *h){
+    switch(h->kind){
+    case OP_BEGIN:{const OpBegin *o=(const void *)h;
+        begin_now(o->s,o->has_camera?&o->camera:NULL,o->has_caster?o->caster:NULL,o->ceiling);break;}
+    case OP_BEGIN_SCENE:{const OpBegin *o=(const void *)h;begin_scene_now(o->s,o->has_camera?&o->camera:NULL);break;}
+    case OP_OWNER:{const OpOwner *o=(const void *)h;owner_now(o->s,o->owner);break;}
+    case OP_EXCLUDE:{const OpOwner *o=(const void *)h;exclude_now(o->s,o->owner);break;}
+    case OP_ADD:{const OpAdd *o=(const void *)h;const QVertex *qv=(const void *)(o+1);const uint16_t *qi=(const void *)(qv+o->n);
+        gp_render_vertex v[256];uint32_t idx[Q_MAX_INDICES];
+        for(unsigned i=0;i<o->n;i++){memset(&v[i],0,sizeof v[i]);memcpy(&v[i],&qv[i],sizeof qv[i]);}
+        for(unsigned i=0;i<o->count;i++)idx[i]=qi[i]==0xffff?UINT32_MAX:qi[i];
+        add_pair_now(o->s,o->other,v,o->n,idx,o->count);break;}
+    default:break;
+    }
+}
+static void *worker(void *unused){
+    (void)unused;
+#if defined(__SSE__)
+    _mm_setcsr(q.csr); /* the game thread's SSE rounding and denormal modes */
+#endif
+    uint32_t tail=atomic_load(&q.tail);unsigned since=0;
+    for(;;){
+        uint32_t published=atomic_load(&q.published);
+        if(tail==published){
+            atomic_store(&q.tail,tail);since=0;
+            if(atomic_load(&q.producer_waiting)&&atomic_exchange(&q.producer_waiting,0))sem_post(&q.done);
+            for(unsigned i=0;i<q.spins&&(published=atomic_load(&q.published))==tail&&!atomic_load(&q.stop);i++)relax();
+            if(published==tail){
+                if(atomic_load(&q.stop))break;
+                atomic_store(&q.consumer_sleeping,1);
+                if(atomic_load(&q.published)==tail&&!atomic_load(&q.stop))sem_wait(&q.wake);
+                atomic_store(&q.consumer_sleeping,0);
+                continue;
+            }
+        }
+        while(tail!=published){
+            const OpHeader *h=(const void *)(q.ring+(tail&(Q_BYTES-1)));
+            run_step(h);tail+=h->bytes;
+            if(++since==64){
+                since=0;atomic_store(&q.tail,tail);
+                if(atomic_load(&q.producer_waiting)&&atomic_exchange(&q.producer_waiting,0))sem_post(&q.done);
+            }
+        }
+    }
+    return NULL;
+}
+/* Room for one step of `bytes` (a multiple of 8), padding to the ring's end
+ * when it would not fit there. */
+static void *reserve(uint32_t bytes){
+    uint32_t at=q.head&(Q_BYTES-1);
+    if(at+bytes>Q_BYTES){
+        const uint32_t pad=Q_BYTES-at;
+        wait_tail(Q_BYTES-pad);
+        OpHeader *h=(void *)(q.ring+at);h->kind=OP_PAD;h->bytes=pad;q.head+=pad;at=0;
+    }
+    wait_tail(Q_BYTES-bytes);
+    OpHeader *h=(void *)(q.ring+at);h->bytes=bytes;
+    return h;
+}
+static void commit(const void *step){
+    q.head+=((const OpHeader *)step)->bytes;q.ops++;q.edits++;
+    if(q.head-q.published_at>=Q_PUBLISH_BYTES)publish();
+}
+#define STEP_BYTES(type,extra) ((uint32_t)((sizeof(type)+(extra)+7u)&~(size_t)7u))
+static int oracle_same(const gp_native_shadow_surfaces *a,const gp_native_shadow_surfaces *b,char *what,size_t size){
+#define SAME(field) if(memcmp(&a->field,&b->field,sizeof a->field)){snprintf(what,size,"%s",#field);return 0;}
+    SAME(count)SAME(valid)SAME(overflow)SAME(owner)SAME(excluded)SAME(inverse)SAME(ceiling)SAME(x)SAME(z)SAME(radius)
+    SAME(camera.position)SAME(camera.matrix)SAME(camera.focal_x)SAME(camera.focal_y)SAME(camera.view.origin_x)SAME(camera.view.origin_y)
+#undef SAME
+    const size_t n=a->count<a->capacity?a->count:a->capacity;
+    for(size_t i=0;i<n;i++){
+        const Surface *x=&a->surfaces[i],*y=&b->surfaces[i];
+#define SAME(field) if(memcmp(&x->field,&y->field,sizeof x->field)){snprintf(what,size,"surface %zu %s",i,#field);return 0;}
+        SAME(p)SAME(normal)SAME(area)SAME(minx)SAME(maxx)SAME(minz)SAME(maxz)SAME(miny)SAME(maxy)SAME(owner)SAME(screen)
+#undef SAME
+    }
+    return 1;
+}
+static void oracle_compare(void){
+    for(unsigned i=0;i<16;i++){
+        const gp_native_shadow_surfaces *s=q.live[i];
+        if(!s)continue;
+        char what[96];
+        if(!oracle_same(s,s->twin,what,sizeof what)){
+            fprintf(stderr,"[receiver-oracle] MISMATCH set %u after %llu steps: %s (count %zu, inline %zu)\n",i,
+                (unsigned long long)q.ops,what,s->count,s->twin->count);
+            abort();
+        }
+        q.compared++;q.compared_surfaces+=s->count;
+    }
+    if(++q.rounds%2000==0)fprintf(stderr,"[receiver-oracle] %llu reads after new steps, %llu sets and %llu receivers compared, %llu steps: no difference\n",
+        (unsigned long long)q.rounds,(unsigned long long)q.compared,(unsigned long long)q.compared_surfaces,(unsigned long long)q.ops);
+}
+static void drain(void){
+    if(!q.on)return;
+    if(q.head!=q.tail_cache&&q.head!=(q.tail_cache=atomic_load_explicit(&q.tail,memory_order_acquire))){
+        publish();
+        wait_tail(0);
+        q.waits++;
+    }
+    /* The oracle compares at every read that follows new steps, whether or
+     * not the worker had already finished them. */
+    if(q.oracle&&q.edits!=q.compared_edits){q.compared_edits=q.edits;oracle_compare();}
+}
+void gp_native_shadow_surfaces_begin(gp_native_shadow_surfaces *s,
+    const gp_native_shadow_camera *c,const int32_t caster[3],double ceiling){
+    if(!s)return;
+    if(!q.on){begin_now(s,c,caster,ceiling);return;}
+    s->queued_owner=0; /* begin_now clears the owner */
+    OpBegin *o=reserve(STEP_BYTES(OpBegin,0));o->h.kind=OP_BEGIN;o->s=s;o->ceiling=ceiling;
+    o->has_camera=c!=NULL;if(c)o->camera=*c;
+    o->has_caster=caster!=NULL;if(caster)memcpy(o->caster,caster,sizeof o->caster);
+    commit(o);
+    if(s->twin)begin_now(s->twin,c,caster,ceiling);
+}
+void gp_native_shadow_surfaces_begin_scene(gp_native_shadow_surfaces *s,const gp_native_shadow_camera *c){
+    if(!q.on||!s){begin_scene_now(s,c);return;}
+    s->queued_owner=0;
+    OpBegin *o=reserve(STEP_BYTES(OpBegin,0));o->h.kind=OP_BEGIN_SCENE;o->s=s;
+    o->has_camera=c!=NULL;if(c)o->camera=*c;o->has_caster=0;
+    commit(o);
+    if(s->twin)begin_scene_now(s->twin,c);
+}
+/* True when the game thread last saw the worker finish every queued step (a
+ * read that waited leaves tail_cache at head). The game thread may then change
+ * a set itself: the worker touches no set until the next publish, and that
+ * load's acquire ordered the worker's writes before the game thread's. Used
+ * for owner and exclude, which the vehicle shadows set between reads at the
+ * end of the world pass; queuing them there would cost a round trip each.
+ * It does not load the worker's position, which during the world pass would
+ * cost a transfer from the worker's core at every owner change. */
+static int queue_idle(void){return q.head==q.tail_cache;}
+static void owner_step(gp_native_shadow_surfaces *s,uint32_t owner,uint32_t kind){
+    if(queue_idle()){
+        if(kind==OP_OWNER)owner_now(s,owner);else exclude_now(s,owner);
+        q.direct++;q.edits++;return;
+    }
+    OpOwner *o=reserve(STEP_BYTES(OpOwner,0));o->h.kind=kind;o->s=s;o->owner=owner;commit(o);
+}
+void gp_native_shadow_surfaces_owner(gp_native_shadow_surfaces *s,uint32_t owner){
+    if(!q.on||!s){owner_now(s,owner);return;}
+    /* After every queued step the set's owner is queued_owner, so an equal
+     * owner changes nothing and needs no step. */
+    if(owner==s->queued_owner){q.owners_skipped++;return;}
+    s->queued_owner=owner;
+    owner_step(s,owner,OP_OWNER);
+    owner_now(s->twin,owner);
+}
+void gp_native_shadow_surfaces_exclude(gp_native_shadow_surfaces *s,uint32_t owner){
+    if(!q.on||!s){exclude_now(s,owner);return;}
+    owner_step(s,owner,OP_EXCLUDE);
+    exclude_now(s->twin,owner);
+}
+void gp_native_shadow_surfaces_add_pair(gp_native_shadow_surfaces *s,gp_native_shadow_surfaces *other,
+    const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t count){
+    /* add_pair_now does nothing for these; a step that cannot be queued runs
+     * in order after a wait. */
+    if(!q.on||(!s&&!other)||!v||!idx||n>256){add_pair_now(s,other,v,n,idx,count);return;}
+    if(count>Q_MAX_INDICES){drain();add_pair_now(s,other,v,n,idx,count);
+        if(q.oracle)add_pair_now(s?s->twin:NULL,other?other->twin:NULL,v,n,idx,count);return;}
+    const size_t extra=n*sizeof(QVertex)+count*sizeof(uint16_t);
+    OpAdd *o=reserve(STEP_BYTES(OpAdd,extra));o->h.kind=OP_ADD;o->s=s;o->other=other;o->n=(uint16_t)n;o->count=(uint16_t)count;
+    QVertex *qv=(void *)(o+1);uint16_t *qi=(void *)(qv+n);
+    for(size_t i=0;i<n;i++)memcpy(&qv[i],&v[i],sizeof qv[i]);
+    for(size_t i=0;i<count;i++)qi[i]=idx[i]<n?(uint16_t)idx[i]:0xffff;
+    commit(o);q.faces++;
+    if(q.oracle)add_pair_now(s?s->twin:NULL,other?other->twin:NULL,v,n,idx,count);
+}
+void gp_native_shadow_surfaces_add(gp_native_shadow_surfaces *s,
+    const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t count){
+    gp_native_shadow_surfaces_add_pair(s,NULL,v,n,idx,count);
+}
+void gp_native_shadow_surfaces_thread_stop(void){
+    if(!q.started)return;
+    drain();
+    if(q.faces||q.ops)fprintf(stderr,"[native-shadow-surfaces] receiver thread stopped: %llu steps, %llu faces, %llu owner steps skipped, "
+        "%llu owner or exclude steps run directly, %llu publishes, %llu waits, %llu producer stalls\n",(unsigned long long)q.ops,(unsigned long long)q.faces,
+        (unsigned long long)q.owners_skipped,(unsigned long long)q.direct,(unsigned long long)q.publishes,(unsigned long long)q.waits,(unsigned long long)q.stalls);
+    atomic_store(&q.stop,1);sem_post(&q.wake);
+    pthread_join(q.thread,NULL);
+    sem_destroy(&q.wake);sem_destroy(&q.done);free(q.ring);
+    q.ring=NULL;q.started=q.on=0;
+}
+int gp_native_shadow_surfaces_thread_configure(void){
+    gp_native_shadow_surfaces_thread_stop();
+    for(unsigned i=0;i<16;i++)if(q.live[i]){fprintf(stderr,"[native-shadow-surfaces] receiver thread configured with sets alive\n");abort();}
+    const char *option=getenv("GP_RECEIVER_THREAD"),*oracle=getenv("GP_RECEIVER_ORACLE");
+    /* The CPUs this process may run on (its affinity, so taskset counts),
+     * or the online CPUs when the affinity cannot be read. */
+    long cpus=sysconf(_SC_NPROCESSORS_ONLN);
+#if defined(__linux__)
+    cpu_set_t allowed;
+    if(!sched_getaffinity(0,sizeof allowed,&allowed))cpus=CPU_COUNT(&allowed);
+#endif
+    /* auto needs three CPUs: one each for the game thread, the render thread
+     * and the worker. With two, the render thread already uses the second, and
+     * the worker measured slower in one of the two timed views on both builds
+     * (docs/GPU-RESIDENT-GEOMETRY.md#receiver-thread-timing). */
+    int on=cpus>=3;const char *reason=on?"auto":"auto, fewer than three CPUs";
+    if(option&&*option&&strcmp(option,"auto")){
+        if(!strcmp(option,"1")||!strcmp(option,"on")){on=1;reason="GP_RECEIVER_THREAD";}
+        else if(!strcmp(option,"0")||!strcmp(option,"off")){on=0;reason="GP_RECEIVER_THREAD";}
+        else fprintf(stderr,"[native-shadow-surfaces] GP_RECEIVER_THREAD accepts auto, on, off, 1 or 0; using auto\n");
+    }
+    memset(&q,0,sizeof q);
+    q.configured=1;
+    /* With fewer than three CPUs the game thread and the render thread already
+     * keep them busy, so a thread that has caught up sleeps at once instead of
+     * spinning on a CPU another thread needs. */
+    q.spins=cpus>=3?Q_SPINS:0;q.oracle=oracle&&!strcmp(oracle,"1");
+    if(on){
+        q.ring=malloc(Q_BYTES);
+        if(!q.ring||sem_init(&q.wake,0,0)||sem_init(&q.done,0,0)){
+            fprintf(stderr,"[native-shadow-surfaces] receiver thread unavailable: no memory or semaphore; receivers inline\n");
+            free(q.ring);q.ring=NULL;on=0;reason="no memory or semaphore";
+        }
+    }
+    if(on){
+#if defined(__SSE__)
+        q.csr=_mm_getcsr();
+#endif
+        q.on=1;
+        if(pthread_create(&q.thread,NULL,worker,NULL)){
+            fprintf(stderr,"[native-shadow-surfaces] receiver thread could not start; receivers inline\n");
+            sem_destroy(&q.wake);sem_destroy(&q.done);free(q.ring);q.ring=NULL;q.on=0;on=0;reason="thread start failed";
+        }else{q.started=1;pthread_setname_np(q.thread,"gp-receivers");}
+    }
+    fprintf(stderr,"[native-shadow-surfaces] receiver thread %s (%s, %ld CPU%s available%s)%s\n",on?"on":"off",reason,cpus,cpus==1?"":"s",
+        on&&!q.spins?", no spinning":"",
+        q.oracle?(on?"; GP_RECEIVER_ORACLE comparing every set with an inline twin":"; GP_RECEIVER_ORACLE needs the thread, so it is off"):"");
+    if(!on)q.oracle=0;
+    return on;
+}
+void gp_native_shadow_surfaces_thread_counts(uint64_t *steps,uint64_t *faces,uint64_t *waits,uint64_t *compared){
+    if(steps)*steps=q.ops;if(faces)*faces=q.faces;if(waits)*waits=q.waits;if(compared)*compared=q.compared;
 }

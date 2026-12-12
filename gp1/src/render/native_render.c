@@ -310,7 +310,19 @@ static int fail(const char *format,...){
 }
 const char *gp_render_error(void){return r.error;}
 static int owner(void){return r.context && SDL_ThreadID()==r.thread ? 1 : fail("Renderer accessed without its owning GL context/thread");}
-static int check_gl(const char *where){GLenum error=gl_GetError();return error==GL_NO_ERROR ? 1 : fail("OpenGL error 0x%x at %s",error,where);}
+/* While the render thread records (render_queue.inc), the check runs there
+ * and an error is reported at the next synchronisation point. */
+static int queue_active(void);
+static int queue_check_gl(const char *where);
+static int check_gl(const char *where){if(queue_active())return queue_check_gl(where);GLenum error=gl_GetError();return error==GL_NO_ERROR ? 1 : fail("OpenGL error 0x%x at %s",error,where);}
+/* Allocations whose failure selects a fallback check at once, also while the
+ * render thread records (gl_GetError is then a waiting call), so the fallback
+ * is the same as without the thread. */
+static int q_error_report(void);
+static int check_gl_now(const char *where){
+    if(queue_active()&&!q_error_report())return 0;
+    GLenum error=gl_GetError();return error==GL_NO_ERROR ? 1 : fail("OpenGL error 0x%x at %s",error,where);
+}
 static int extension(const char *name){GLint n=0;gl_GetIntegerv(GL_NUM_EXTENSIONS,&n);for(GLint i=0;i<n;i++)if(!strcmp((const char*)gl_GetStringi(GL_EXTENSIONS,(GLuint)i),name))return 1;return 0;}
 static void drop_target(target *t){
     if(t->depth){if(t->depth_texture)gl_DeleteTextures(1,&t->depth);else gl_DeleteRenderbuffers(1,&t->depth);}
@@ -365,7 +377,7 @@ static int make_target(target *t,int width,int height,int samples,int sampled_co
         gl_FramebufferRenderbuffer(GL_FRAMEBUFFER,i?GL_DEPTH_STENCIL_ATTACHMENT:GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,*attachments[i]);
     }
     if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){drop_target(t);return fail("Native RGB8/depth24-stencil8 framebuffer is incomplete");}
-    t->width=width;t->height=height;t->samples=samples;t->generation=++generation;return check_gl("frame allocation");
+    t->width=width;t->height=height;t->samples=samples;t->generation=++generation;return check_gl_now("frame allocation");
 }
 static int valid_options(const gp_render_options *options){
     if(!options || (options->msaa!=0 && options->msaa!=2 && options->msaa!=4) ||
@@ -379,6 +391,7 @@ static int valid_options(const gp_render_options *options){
     return 1;
 }
 #include "legacy_render.inc"
+#include "render_queue.inc"
 int gp_render_configure(const gp_render_options *options){
     if(r.context)return fail("Configure native rendering before opening its window");
     if(!valid_options(options))return 0;
@@ -448,7 +461,7 @@ int gp_render_open(void *sdl_window){
     GL_FUNCTIONS(LOAD)
     if(!legacy_mode && full_gl32){GL32_FUNCTIONS(LOAD)}
 #undef LOAD
-    if(legacy_mode){if(legacy_open())return 1;goto error;}
+    if(legacy_mode){if(legacy_open()){gpu_frames_open(actual_major*10+actual_minor);queue_start();return 1;}goto error;}
     snprintf(r.info.vendor,sizeof r.info.vendor,"%s",gl_GetString(GL_VENDOR));
     snprintf(r.info.renderer,sizeof r.info.renderer,"%s",gl_GetString(GL_RENDERER));
     snprintf(r.info.version,sizeof r.info.version,"%s",gl_GetString(GL_VERSION));
@@ -495,6 +508,8 @@ int gp_render_open(void *sdl_window){
     if(!crt_open()||!check_gl("initialization"))goto error;
     r.window_id=SDL_GetWindowID(r.window);r.frontend_reused=0;bloom_input_open();
     SDL_AtomicSet(&r.refresh,1);SDL_AddEventWatch(refresh_event,NULL);r.event_watch=1;
+    gpu_frames_open(actual_major*10+actual_minor);
+    queue_start();
     return 1;
 error:
     gp_render_close();return 0;
@@ -506,6 +521,7 @@ void gp_render_close(void){
     startup_pending=startup_movie=0;
     if(!r.context)return;
     if(SDL_ThreadID()!=r.thread){fail("Native renderer must close on its owning thread");return;}
+    queue_stop();gpu_frames_close();
     if(r.frame_open)flush_draws();
     free(world_effects.bytes);memset(&world_effects,0,sizeof world_effects);
     if(r.event_watch){SDL_DelEventWatch(refresh_event,NULL);r.event_watch=0;}
@@ -656,10 +672,12 @@ int gp_render_end(void){
 static void (*present_hook)(const gp_render_present_sample *);
 void gp_render_present_hook(void (*hook)(const gp_render_present_sample *)){present_hook=hook;}
 static uint64_t present_clock(void){return present_hook?SDL_GetPerformanceCounter():0;}
+static uint64_t previous_swap_end;
 static void present_observed(gp_render_phase phase,int startup,uint64_t ready,uint64_t swap_begin){
     parts_presented();
     if(!present_hook)return;
-    const gp_render_present_sample sample={phase,startup,ready,swap_begin,SDL_GetPerformanceCounter()};
+    gp_render_present_sample sample={phase,startup,ready,swap_begin,SDL_GetPerformanceCounter(),0};
+    sample.shown_previous=queue_previous_shown(previous_swap_end);previous_swap_end=sample.swap_end;
     present_hook(&sample);
 }
 void gp_render_present(void){
@@ -673,7 +691,7 @@ void gp_render_present(void){
         gl_Disable(GL_SCISSOR_TEST);gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         gl_ClearColor(0,0,0,1);gl_Clear(GL_COLOR_BUFFER_BIT);
         uint64_t swap=present_clock();
-        SDL_GL_SwapWindow(r.window);r.ready=0;r.info.presented_frames++;
+        queue_swap();r.ready=0;r.info.presented_frames++;
         r.info.last_present_phase=GP_RENDER_FRONTEND;r.info.last_present_ns=SDL_GetTicks64()*1000000u;
         present_observed(GP_RENDER_FRONTEND,1,ready,swap);
         return;
@@ -685,7 +703,7 @@ void gp_render_present(void){
         uint64_t now=SDL_GetTicks64(),last=r.info.last_present_ns/1000000u;
         if(r.info.presented_frames&&now-last<16)SDL_Delay((Uint32)(16-(now-last)));
         uint64_t swap=present_clock();
-        SDL_GL_SwapWindow(r.window);r.ready=0;r.info.presented_frames++;
+        queue_swap();r.ready=0;r.info.presented_frames++;
         r.info.last_present_phase=r.frame_phase;r.info.last_present_ns=SDL_GetTicks64()*1000000u;
         present_observed(r.frame_phase,0,ready,swap);return;
     }
@@ -708,7 +726,7 @@ void gp_render_present(void){
     gl_BlitFramebuffer(0,0,r.info.drawable_width,r.info.drawable_height,0,0,r.info.drawable_width,r.info.drawable_height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     if(!check_gl("presentation"))return;
     uint64_t perf_swap=perf.enabled?SDL_GetPerformanceCounter():0,swap=present_clock();
-    SDL_GL_SwapWindow(r.window);crt_presented();r.ready=0;r.info.presented_frames++;
+    queue_swap();crt_presented();r.ready=0;r.info.presented_frames++;
     r.info.last_present_phase=r.frame_phase;
     uint64_t ticks=SDL_GetTicks64();
     r.info.last_present_ns=ticks>UINT64_MAX/1000000u?UINT64_MAX:ticks*1000000u;
@@ -913,8 +931,11 @@ void gp_render_suppress_draws(int enabled){
 }
 unsigned gp_render_suppressed_draws(void){return scoped_suppressed_packets;}
 #include "ground_textures.inc"
+static int draw_packet_substituted(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]);
 static int draw_packet(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]){
-    texture=ground_substitute(texture);
+    return draw_packet_substituted(primitive,material,ground_substitute(texture),vertices,vertex_count,indices,index_count,visibility,fog_rgb);
+}
+static int draw_packet_substituted(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]){
     if(haze.active&&haze.legacy&&!original_haze)return 1; /* Original horizon state changes still execute. */
     if(!owner())return 0;
     if(batch.error)return fail("Previous native batch submission failed");
@@ -1059,6 +1080,63 @@ static int draw_packet(GLenum primitive,const gp_render_material *material,uint3
     }
     return ok;
 }
+/* Resident runs (Rewrite 3, 12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs).
+ * The same work as draw_packet for each face of a run, packet for packet, with
+ * the checks that cannot change within the run made once: the frame state,
+ * the material and fog, the scoped overrides and the HUD capture. Each face
+ * still takes ground_substitute, its own vertex checks, haze coverage, the
+ * batch's compatibility and capacity rules (so batches split where they would)
+ * and the packet and triangle counts. A face the shared checks do not cover
+ * (a HUD atlas texture after substitution) takes draw_packet's own path. */
+static const uint32_t fan_indices[18]={0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7};
+int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,const gp_render_fan *fans,size_t count,float visibility,const uint8_t fog_rgb[3]){
+    if(!count)return 1;
+    const int shared=batch.enabled&&r.frame_open&&r.frame_phase==GP_RENDER_GAME&&!r.replaying&&material&&fog_rgb&&!hud_scope&&
+        !(haze.active&&haze.legacy&&!original_haze)&&!scoped_draw_suppression&&!(hud_layout.group&&!hud_layout.replaying)&&
+        scoped_draw_opacity>=1&&!(world_effects.active&&material->depth_test&&!material->depth_write&&
+        material->blend!=GP_BLEND_OFF&&!material->surface_decal)&&
+        isfinite(visibility)&&visibility>=0&&visibility<=1&&material->blend>=GP_BLEND_OFF&&material->blend<=GP_BLEND_ALPHA_ONE&&
+        (material->depth_test==0||material->depth_test==1)&&(material->depth_write==0||material->depth_write==1)&&
+        (material->cutout==0||material->cutout==1)&&(material->surface_decal==0||material->surface_decal==1)&&
+        isfinite(material->ui_emission_gain)&&material->ui_emission_gain>=0&&material->ui_emission_gain<=1&&
+        isfinite(material->emission_gain)&&material->emission_gain>=0&&material->emission_gain<=1;
+    if(shared&&!owner())return 0;
+    /* same: the open batch's primitive, material, visibility and fog are this
+     * run's (true once a face of the run has been appended). */
+    int same=0;
+    for(size_t f=0;f<count;f++){
+        const gp_render_vertex *vertices=fans[f].vertices;const size_t n=fans[f].count,ni=n>=3?(n-2)*3:0;
+        const uint32_t sub=ground_substitute(texture);
+        if(!shared||!vertices||n<3||n>8||(sub&&n==4&&r.textures[sub&65535].hud_w)){
+            if(!draw_packet_substituted(GL_TRIANGLES,material,sub,vertices,n,fan_indices,ni,visibility,fog_rgb))return 0;
+            same=0;continue;
+        }
+        if(batch.error)return fail("Previous native batch submission failed");
+        GLuint object=sub?texture_object(sub):r.white;if(!object)return fail("Unknown or stale native texture handle");
+        for(size_t i=0;i<n;i++){const gp_render_vertex *v=&vertices[i];if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->depth)||v->depth<0||v->depth>1||!isfinite(v->reciprocal_w)||v->reciprocal_w<=0||!isfinite(v->u)||!isfinite(v->v))return fail("Invalid native vertex");}
+        if(!haze_capture(GL_TRIANGLES,material,vertices,n,fan_indices,ni))return 0;
+        if(batch.index_count){
+            const int compatible=batch.texture==sub&&(same||(batch.primitive==GL_TRIANGLES&&same_material(&batch.material,material)&&
+                !memcmp(&batch.visibility,&visibility,sizeof visibility)&&!memcmp(batch.fog,fog_rgb,3)));
+            if(!compatible||n>GP_BATCH_VERTICES-batch.vertex_count||ni>GP_BATCH_INDICES-batch.index_count){
+                if(!flush_batch())return 0;
+            }
+        }
+        if(!batch.index_count){
+            batch.primitive=GL_TRIANGLES;batch.texture=sub;batch.material=*material;
+            batch.visibility=visibility;memcpy(batch.fog,fog_rgb,3);
+        }
+        same=1;
+        const uint32_t base=(uint32_t)batch.vertex_count;
+        memcpy(batch.vertices+base,vertices,n*sizeof *vertices);
+        uint32_t *out=batch.indices+batch.index_count;
+        for(size_t i=0;i<ni;i++)out[i]=fan_indices[i]+base;
+        batch.vertex_count+=n;batch.index_count+=ni;
+        r.info.submitted_packets++;r.info.triangles+=ni/3;
+        perf_packet(GL_TRIANGLES,sub,material,visibility,fog_rgb);
+    }
+    return 1;
+}
 static int class_material(gp_render_class kind,gp_render_material *material){
     switch(kind){
     case GP_RENDER_OPAQUE:*material=(gp_render_material){GP_BLEND_OFF,1,1,0};break;
@@ -1179,7 +1257,7 @@ int gp_render_texture_release(uint32_t handle){
     ground_forget_texture(handle&65535);
     gl_DeleteTextures(1,&object);free(r.textures[handle&65535].hud_glyphs);r.textures[handle&65535].hud_glyphs=NULL;r.textures[handle&65535].hud_glyph_count=0;r.textures[handle&65535].object=0;return check_gl("texture release");
 }
-int gp_render_read_rgb(uint8_t *pixels,size_t bytes){
+static int read_rgb_now(uint8_t *pixels,size_t bytes){
     if(!owner())return 0;
     if(!flush_draws())return 0;
     size_t row=(size_t)r.info.drawable_width*3,total=row*(size_t)r.info.drawable_height;
@@ -1190,7 +1268,7 @@ int gp_render_read_rgb(uint8_t *pixels,size_t bytes){
     for(int y=0;y<r.info.drawable_height/2;y++){uint8_t *a=pixels+(size_t)y*row,*b=pixels+(size_t)(r.info.drawable_height-1-y)*row;memcpy(scratch,a,row);memcpy(a,b,row);memcpy(b,scratch,row);}free(scratch);
     return check_gl("readback");
 }
-int gp_render_debug_depth_at(float logical_x,float logical_y,float *out){
+static int debug_depth_at_now(float logical_x,float logical_y,float *out){
     if(!owner()||!r.frame_open||!out||!isfinite(logical_x)||!isfinite(logical_y)||
        logical_x<0||logical_y<0||logical_x>=r.info.logical_width||
        logical_y>=r.info.logical_height||r.info.width<=0||r.info.height<=0)
@@ -1219,7 +1297,7 @@ int gp_render_debug_depth_at(float logical_x,float logical_y,float *out){
     if(gl_GetError()!=GL_NO_ERROR||!isfinite(depth)||depth<0||depth>1)return 0;
     *out=depth;return 1;
 }
-int gp_render_debug_color_at(float logical_x,float logical_y,uint8_t rgba[4]){
+static int debug_color_at_now(float logical_x,float logical_y,uint8_t rgba[4]){
     if(!owner()||!r.frame_open||!rgba||!isfinite(logical_x)||!isfinite(logical_y)||
        logical_x<0||logical_y<0||logical_x>=r.info.logical_width||
        logical_y>=r.info.logical_height||r.info.width<=0||r.info.height<=0)return 0;
@@ -1245,7 +1323,7 @@ int gp_render_debug_color_at(float logical_x,float logical_y,uint8_t rgba[4]){
     gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,(GLuint)draw_before);
     return gl_GetError()==GL_NO_ERROR;
 }
-int gp_render_debug_color_region(int x0,int y0,int x1,int y1,
+static int debug_color_region_now(int x0,int y0,int x1,int y1,
     uint8_t **rgba,size_t *pixels){
     if(!owner()||!r.frame_open||!rgba||!pixels||
        x0<0||y0<0||x1<=x0||y1<=y0||
@@ -1289,7 +1367,7 @@ void *gp_render_window(void){return r.window;}
 float gp_render_max_anisotropy(void){return r.max_anisotropy;}
 int gp_render_scene_shaders(void){return !legacy_mode || legacy_glsl;}
 int gp_render_atmosphere_shaders(void){return !legacy_mode || (legacy_glsl && legacy_full_shaders);}
-int gp_render_msaa_supported(int samples){
+static int msaa_supported_now(int samples){
     if(legacy_mode)return gp_window_msaa_supported(samples);
     GLint maximum=0,previous=0,colour=0,depth=0;GLuint probe=0;
     gl_GetIntegerv(GL_MAX_SAMPLES,&maximum);
@@ -1303,7 +1381,7 @@ int gp_render_msaa_supported(int samples){
     int ok=gl_GetError()==GL_NO_ERROR && colour==samples && depth==samples;
     gl_BindRenderbuffer(GL_RENDERBUFFER,previous);gl_DeleteRenderbuffers(1,&probe);return ok;
 }
-int gp_render_update(const gp_render_options *options){
+static int update_now(const gp_render_options *options){
     if(!owner()||r.frame_open)return fail("Graphics changes require a completed frame");
     if(!valid_options(options))return 0;
     if(options->anisotropy>r.max_anisotropy)return fail("Requested anisotropy is unsupported");
@@ -1337,3 +1415,14 @@ int gp_render_update(const gp_render_options *options){
     }
     r.options=*options;r.error[0]=0;return check_gl("graphics settings update");
 }
+void gp_render_debug_inject_gl_error(void){if(r.context&&owner())gl_Enable(0xffffffffu);}
+/* Rare whole operations that read the context back run on the game thread
+ * with direct calls while the render thread waits (render_queue.inc). */
+#define EXCLUSIVE(call) do { queue_exclusive_begin();int ok_=(call);queue_exclusive_end();return ok_; } while(0)
+int gp_render_read_rgb(uint8_t *pixels,size_t bytes){if(!owner())return 0;EXCLUSIVE(read_rgb_now(pixels,bytes));}
+int gp_render_debug_depth_at(float logical_x,float logical_y,float *out){if(!owner())return 0;EXCLUSIVE(debug_depth_at_now(logical_x,logical_y,out));}
+int gp_render_debug_color_at(float logical_x,float logical_y,uint8_t rgba[4]){if(!owner())return 0;EXCLUSIVE(debug_color_at_now(logical_x,logical_y,rgba));}
+int gp_render_debug_color_region(int x0,int y0,int x1,int y1,uint8_t **rgba,size_t *pixels){if(!owner())return 0;EXCLUSIVE(debug_color_region_now(x0,y0,x1,y1,rgba,pixels));}
+int gp_render_msaa_supported(int samples){if(!r.context||!owner())return legacy_mode?gp_window_msaa_supported(samples):0;EXCLUSIVE(msaa_supported_now(samples));}
+int gp_render_update(const gp_render_options *options){if(!owner())return fail("Graphics changes require a completed frame");EXCLUSIVE(update_now(options));}
+#undef EXCLUSIVE

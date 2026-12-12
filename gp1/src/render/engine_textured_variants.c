@@ -191,3 +191,65 @@ int gp_engine_decode_textured_variant_for_gpu(const gp_engine_view *view,uint32_
      * let homogeneous clipping interpolate UV/W at the actual screen edge. */
     return decode(view,entry,face_address,1,out,error,error_size);
 }
+/* The checked decoder's GPU path (decode with preserve_projected_xy) with the
+ * words read at guest + VA, in the same order of computation and through the
+ * same corner conversion. Each test that makes decode() fail declines here, as
+ * does any address so close to the top of the 32-bit space that a read would
+ * leave it (decode() would refuse those as well).
+ *
+ * Which reads are safe without the checked reader: the scene words, the opacity
+ * word and the texture records (0x5429E0 + 72 x a 16-bit index) lie in the
+ * program image. The polygon's count and corner indices and the vertex records
+ * are what the lifted face loop 489158 has just read for this face, and the
+ * corner UVs follow the indices in the same face record. The texture object's
+ * +4 is beside the reference count at -6 that 489434 has just raised. Only the
+ * slot read from a texture record is unbounded, so a state record past
+ * 0x800000, outside the image, declines to the checked decoder. */
+int gp_engine_decode_textured_variant_direct(const gp_engine_view *view,const uint8_t *guest,uint32_t entry,
+        uint32_t face_address,gp_engine_textured_variant *out){
+    if(!view||!out||view->width<1||view->height<1||view->width>16384||view->height>16384||
+       !isfinite(view->near_depth)||!isfinite(view->far_depth)||view->near_depth<=0||view->far_depth<=view->near_depth)
+        return 0;
+    int fullbright;uint32_t opacity=255;
+    switch(entry){
+        case 0x499138:fullbright=0;break;
+        case 0x499608:fullbright=0;opacity=little_word(guest+0x579608u);if(opacity>255)return 0;break;
+        case 0x49b5e4:fullbright=1;break;
+        case 0x49b5f4:fullbright=1;opacity=little_word(guest+0x579608u);if(opacity>255)return 0;break;
+        default:return 0;
+    }
+    const uint8_t *scene=guest+0x53e000u;
+    const uint32_t polygon=little_word(scene);
+    if(!polygon||polygon>UINT32_MAX-0x1000u)return 0;
+    const uint32_t count=little_half(guest+polygon);
+    out->resource_handle=out->legacy_texture_binding=0;
+    out->texture_record_address=out->texture_state_address=0;
+    out->opacity=(uint8_t)opacity;out->fullbright=fullbright;
+    out->face.vertex_count=out->face.index_count=0;
+    if(count<3)return 1;
+    if(count>GP_ENGINE_FACE_VERTICES||!face_address||face_address>UINT32_MAX-8u)return 0;
+    const uint32_t texture_index=little_half(guest+face_address+4u);
+    const uint32_t texture_record=0x5429e0u+texture_index*72u;
+    const uint32_t slot=little_word(guest+texture_record+0x44u);
+    if(slot>(UINT32_MAX-0x5694d0u-8u)/24u)return 0;
+    const uint32_t texture_state=0x5694d0u+slot*24u;
+    if(texture_state>0x800000u-12u)return 0;
+    uint8_t colour[4]={255,255,255,(uint8_t)opacity};
+    if(!fullbright)colour[0]=scene[0x1c],colour[1]=scene[0x0c],colour[2]=scene[0x04];
+    const uint32_t vertex_base=little_word(scene+0x20);
+    if(!vertex_base||vertex_base>UINT32_MAX-0x1du)return 0;
+    const uint8_t *corner_indices=guest+polygon+2u+count*2u,*corner_uv=guest+polygon+8u+count*4u;
+    for(uint32_t i=0;i<count;i++){
+        const uint32_t index=little_half(corner_indices+i*2u);
+        if(index>(UINT32_MAX-vertex_base-0x1du)/32u)return 0;
+        if(!checked_vertex(view,0,0,1,guest+vertex_base+index*32u,little_half(corner_uv+i*4u),
+                           little_half(corner_uv+i*4u+2u),colour,&out->face.vertices[i]))return 0;
+    }
+    out->texture_state_address=texture_state;out->texture_record_address=texture_record;
+    out->legacy_texture_binding=little_word(guest+texture_state+8u);out->resource_handle=little_word(guest+texture_record);
+    out->face.vertex_count=count;out->face.index_count=(count-2u)*3u;
+    for(uint32_t i=0;i<count-2u;i++){
+        out->face.indices[3u*i]=0;out->face.indices[3u*i+1u]=i+1u;out->face.indices[3u*i+2u]=i+2u;
+    }
+    return 1;
+}

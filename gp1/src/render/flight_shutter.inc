@@ -132,7 +132,7 @@ static int shutter_allocate(int w,int h){
     }
     shutter.width=w;shutter.height=h;
     fprintf(stderr,"[shutter] Remastered flight blur %dx%d: trails up to %.0f px at full intensity, %d px tiles\n",w,h,shutter.longest,tile);
-    return check_gl("flight shutter allocation");
+    return check_gl_now("flight shutter allocation");
 }
 /* The exposure before the presented world, in milliseconds, and the share of
  * the camera's own turn within it. Hovering keeps a short 4 ms shutter; it

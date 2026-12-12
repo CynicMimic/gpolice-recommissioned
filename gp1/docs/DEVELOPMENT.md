@@ -17,8 +17,17 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 * **Speed-scaled flight blur and Blur Intensity.** Remastered blur grows with flight speed and keeps the cockpit, HUD and player's craft sharp. A slider below Blur Mode sets the trail length ([speed-scaled blur](#speed-scaled-flight-blur), [Blur Intensity](#blur-intensity)). These change the picture on purpose, as options.
 * **Cockpit shadows.** At Medium shadows and above, craft overhead shade the cockpit, while its screens and lamps stay lit and glow ([entry](#cockpit-shadows)).
 * **Soft shadows retired.** Shadow edges are always hard; the unfinished option is kept only behind a hidden flag ([entry](#soft-shadows-retired)).
-* **Rewrite 3, first stages.** `GP_RESIDENT_WORLD=1` draws city cells through a native path with identical pictures and game state. It is a test switch and off by default ([plan](GPU-RESIDENT-GEOMETRY.md), [entries](#resident-a0-a1)).
+* **Rewrite 3, first stages.** `GP_RESIDENT_WORLD=1` draws city cells through a native path with identical pictures and game state. It is a test switch and off by default ([plan](GPU-RESIDENT-GEOMETRY.md), [entries](#resident-a0-a1)). *(12 December 2026: finished for this round and on by default; see below.)*
 * **Frame rate at 1080p and 4K.** Measurements from maximum settings down, beside Weapons of Justice ([guide](FRAMERATE-4K-1080P-20261211.md)).
+
+**13 December 2026 · `beta-3` updated.** Every change in this update keeps the pictures the same, checked with captures and frame logs on the 64-bit and 32-bit builds, except Blur Mode's new default. Each is on by default where the system supports it, with a switch to compare against the previous behaviour:
+
+* **Rewrite 3 finished for this round.** City cells draw through the resident path, and every other face gets a native face routine (`489434`) with a direct hand-off to the bridge. `GP_RESIDENT_WORLD=0` turns it off ([entry](#rewrite-3-completion)).
+* **Resident runs.** A city cell's faces that share a texture reach the renderer together. `GP_RESIDENT_RUNS=0` turns it off ([entry](#resident-runs)).
+* **A render thread.** With two or more CPU threads, the renderer's OpenGL calls are recorded and run in the same order on a second thread that owns the context; one CPU thread keeps the direct calls. `GP_RENDER_THREAD=0` turns it off ([entry](#render-thread), [guide](RENDER-THREAD.md)).
+* **Shadow-receiver capture on a worker thread**, with three or more CPU threads. `GP_RECEIVER_THREAD=off` turns it off ([entry](#receiver-thread)).
+* **A GPU frame limit.** After each swap the game lets the graphics card fall at most two frames behind, which removes long stalls where the card is the slower side, as at 4K. It needs OpenGL 3.2 or `GL_ARB_sync`. `GP_GPU_FRAMES=0` turns it off ([entry](#gpu-frame-limit)).
+* **Remastered flight blur on by default.** `[Graphics] BlurMode` defaults to `remastered`, as in Weapons of Justice. Below OpenGL 3.0 and on the legacy renderer it stays greyed out and draws Off ([entry](#defaults-on-20261213)).
 
 <a id="optimisation-rule"></a>
 
@@ -33,6 +42,350 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 The ThinkPad T43 measures where the port is slow. Fixes must be general improvements, not T43-specific tuning.
 
 **Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md) · [GPU-resident geometry](GPU-RESIDENT-GEOMETRY.md) · [Frame rate at 1080p and 4K](FRAMERATE-4K-1080P-20261211.md). The dated entries below are the development record for this work, newest first.
+
+<a id="defaults-on-20261213"></a>
+## 13 December 2026 · Implemented features on by default, players installed, all work committed
+
+**Request.** "everything that has been implemented so far should be on by default unless the system environment cannot support it. commit everything currently pending, install latest versions here, and upload it all to public git. remaining optimisations should be on the roadmap if they arent already"
+
+**Defaults reviewed.** Every environment switch the players read (`getenv` in `gp1/src` and `gp2/native`) and every option in GP1's settings schema that defaults to off was checked in the source.
+
+* **GP1's optimisations were all already on**, with automatic fallbacks where a system cannot run them:
+  * Rewrite 3 (`GP_RESIDENT_WORLD`, `GP_NATIVE_FACES`, `GP_DIRECT_FACES`) and resident runs (`GP_RESIDENT_RUNS`);
+  * the native transform, owned reads and the texture memo;
+  * renderer batching and streams, and the shadow batch;
+  * indexed legacy submission and the legacy state filter;
+  * the render thread (two or more CPUs) and the receiver thread (three or more CPUs);
+  * the GPU frame limit (OpenGL 3.2 or `GL_ARB_sync`).
+
+  The other switches are traces, oracles, benchmark aids or diagnostics.
+* **Weapons of Justice's switches are on:** view culling, shadow batching, cockpit shadows, the visible city path and indexed legacy submission. The one exception is the shadow part index on i686, which the user turned off there on 10 December 2026 because it cost more than it saved. That decision stands.
+* **Changed: GP1's Blur Mode now defaults to Remastered**, as Weapons of Justice already did.
+  * The default is in `src/config_schema.inc` and the template `config/GPoliceNative.ini`.
+  * Below OpenGL 3.0 and on the legacy renderer the row is greyed out and the game draws Off, as before. The legacy profile template `config/GPoliceLegacy.ini` keeps `off`, the setting a player gets there.
+  * A settings file that names `BlurMode` keeps its value. The player's own `build/GPoliceNative.ini` was not read or changed, so it keeps whatever it names. [Flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480)
+* **Kept off, with reasons:**
+  * `[Resources] Enabled`: no override pack has been made, and without one it changes nothing.
+  * The hidden abandoned soft shadows: retired by the user on 10 December 2026.
+  * `[Diagnostics] AttractLog`: a diagnostic log.
+  * Unlocked draw distance and the other preset-owned quality options: the presets set them, and the template stays the Medium preset.
+  * V-Sync: a player preference.
+* **The GPU frame limit stays on by default.** This answers the question left on 12 December ([frame limit](RENDER-THREAD.md#gpu-frame-limit)).
+* **Harnesses.** `scripts/bench_shadows.py` writes `BlurMode = off` unless a mode or `--ini` names it, and `scripts/verify_attract.py` writes `off`. Flights and attract checks therefore stay comparable with earlier ones. The private sweep's Max case already names `remastered` and its presets name `off`, so those flights are unaffected.
+
+**Roadmap.** The remaining optimisations without an item of their own each have one now: a native model face loop (`489158`), the render thread's vertex streams written straight into its ring, two native costs (the corner calculation and receiver owner changes), and GPU post-processing at 4K. The review points at them and records the frame-limit decision ([roadmap (reference)](HISTORICAL-REFERENCES.md#ref-f56270895376)).
+
+**Players.** Built with `gp1/.local/release-20261213/build-both.sh` in the offline build environment from the working tree at `2fcdd5e`, before committing. The source fingerprint over `gp1/src gp1/tests gp1/CMakeLists.txt gp1/config gp1/scripts` is `19f4499b66d0da82`.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64 | `a31b28f06897f518aa0a0e60656f53247d2080d0f19b21da0aabacc1d4e5ab7d` |
+| i686 | `c723f99734bc6530269e92ad7d7dc750fe058773deea03a62eb67c1416034613` |
+
+Weapons of Justice was rebuilt from the current source with the kit's `build-woj.sh`, with the build folder bound where its installed players were built. The result was its installed players byte for byte: x86-64 `d5618e62…` and i686 `cc9526ea…`. They are therefore the latest and were left in place.
+
+**Checks** (kept minimal):
+* **CTest.** 132 of 140 on both builds. The eight failures are the known ones: optional-resource-overrides, native-mouse-menu-integration, native-mouse-original-hit-testing, verified-oem-callback-integration, menu-fonts-pack, hud-phosphor-art, native-haze-pixels and native-graphics-capabilities-original.
+* **Flights.** One flight per build of the T43 city route at Max, 1920 × 1080, with the kit's `check.sh`. The frame logs are identical to the frame-limit players' flights of 12 December, frame for frame:
+  * x86-64 `r64-hd` against `f64-hd-on-2`: 2,835 frames;
+  * i686 `r32-hd` against `f32-hd-on`: 2,837 frames.
+
+  The logs show the frame limit, the render thread and the receiver thread on automatically. No timing was measured, because a build was compiling during the flights.
+* **Disc.** English PC OEM v1.19.2 prepared image `26102bf8…`.
+
+**Installed** at 00:39 in `gp1/build/gpolice-native` and `gp1/build32/gpolice-native`, by copying the checked kit players. They replace `5e41188b…` and `19e37d49…`, which are kept in `gp1/.local/release-20261213/previous/`. The settings file `gp1/build/GPoliceNative.ini` was not read or changed (same size, last changed 10:28 on 12 December). The desktop launchers on this machine start the checkout's players, so they now start these. The local Beta 2 installation named in the checkpoint is not on this computer and was not touched.
+
+**Rule.** The blur default changes the picture on purpose, as an existing menu option. The frame-limit and optimisation changes were checked under the [optimisation rule](DEVELOPMENT.md#optimisation-rule) when they were built. Where the blur cannot run, the existing greying out and Off fallback with its logged reason apply (point 2).
+
+**Committed** on `beta-3` with all pending work in both games, including the Beta 2 installation notes written in another session.
+
+<a id="gpu-frame-limit"></a>
+## 12 December 2026 · The 4K freeze explained, and a GPU frame limit that removes it; stage A3 prepared; not installed
+
+*(13 December 2026: committed, installed and kept on by default; [record](#defaults-on-20261213).)*
+
+**Request.** The user asked: "look into the 4k freeze but keep tests minimal, then prep for stage a3 and do some initial investigation". Work on `beta-3` at `def6086` in the main checkout, uncommitted. *(At 23:48 another session's docs-only commit moved `beta-3` on. As first made (`2deda59`) it took this entry's lines in `gp1/README.md` and `ROADMAP.md`; at 23:57 it was amended to `2fcdd5e` without them, so everything in this entry is uncommitted. The source fingerprint is the same at `2fcdd5e`.)* Private kit: `gp1/.local/freeze-4k-20261212/` (copies of the GPU-buffers kit's tools; new: `build-both.sh`, `build-diag.sh`, `freeze-flights.sh`, `hd-check*.sh`, `last-flights.sh`, `ctest-both.sh`, `pace.py`, `a3_profile.py`, `diag-a3.patch`). [Guide: the GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) · [Guide: stage A3 preparation](GPU-RESIDENT-GEOMETRY.md#stage-a3-preparation)
+
+**Finding.** The long frame at `city-turn` frame 828 at 4K, and the shorter ones every 3 seconds or so after it, are not a job of their own. In the offscreen test window the swap never waits for the GPU, and at 4K the GPU is now slower than the game in light views, so up to 131 swapped frames (x86-64) wait unfinished on the GPU. A texture creation's `glGenerateMipmap` then waits for all of them. The stall follows the CPU's lead, not the screen: 1.15–1.19 s with the render thread on and 0.66–0.75 s off on x86-64, 0.66–0.81 s and 0.34–0.35 s on i686. The [render-thread guide](RENDER-THREAD.md#4k) had named the call earlier the same day.
+
+**Change.**
+* [render_queue.inc](../src/render/render_queue.inc): the GPU frame limit. After each swap a fence; the thread that owns the context waits for the fence of the frame `GP_GPU_FRAMES` swaps earlier (`auto` = 2; `0`/`off` = no fences; `1`–`3`). `GP_GPU_FRAMES_STATS=1` reports the deepest backlog and the waits every ten seconds, with the limit on or off. Called from `exec_swap` (render thread) and from both direct swaps in `queue_swap`. Off, with a log line, without OpenGL 3.2 or `GL_ARB_sync`, or after a fence fails or takes over 5 s.
+* [native_render.c](../src/render/native_render.c): `gpu_frames_open()` before `queue_start()` in `gp_render_open` (both renderers), `gpu_frames_close()` after `queue_stop()` in `gp_render_close`. [native_render.h](../src/render/native_render.h): the present sample's `swap_end` comment.
+* [CMakeLists.txt](../CMakeLists.txt): `native-batch-pixels-gpu-frames` and `legacy-render-pixels-gpu-frames`, the two pixel fixtures with the render thread on, a limit of one frame and the statistics, through core sync objects and through `GL_ARB_sync` on the 1.4 legacy context.
+
+**Players** (built with the kit's `build.sh 64|32 frame-64|frame-32 all` in the offline build environment, not installed; source fingerprint `git diff -- gp1/src gp1/tests gp1/CMakeLists.txt | sha256sum` at `def6086` starts `05de23e4a87ec0a5`):
+
+| Build | SHA-256 |
+| --- | --- |
+| x86-64 `players/frame-64` | `f1a0bdca17445bc5ef761685942cc7a7a75e032a0480e2ccb5fb5a8cd096cc72` |
+| i686 `players/frame-32` | `b0f0219b32add07e3fac7034879ee3272b99baac618b7c41e7358c769ffa5dfc` |
+
+**Verification.** Disc: English PC OEM v1.19.2 prepared image `26102bf8…`. Every flight: `fly.py NAME max PLAYER bits=64|32 [size=3840x2160] route=routes/t43-city.txt ini=Overlay.ShowFPS=false [env=…]`, that is `scripts/bench_shadows.py run --mode hard --step-ms 7`, Max settings, private HOME, XDG tree, INI and saves, SDL offscreen video on the GTX 1660 SUPER (NVIDIA 580.196.07), dummy audio, CPUs 3–5 and 9–11. Input: the route's own sequence (Return through the menu until the game starts, the intro and the load while hovering, then hold D for 12 s in `city-turn`, release, 8 s in `city-ahead`, quit). One flight per case, run by `freeze-flights.sh`, then `hd-check.sh`, `hd-check2.sh`, `hd-check3.sh` and `last-flights.sh` for the 1080p cost. Captures: route `routes/t43-city-cap.txt` with `env=GP_BENCH_CAPTURE_DIR=captures/c-…`.
+
+| Flight | Player, size, switches | `city-turn` / `city-ahead` FPS | Longest city frame | Frame log |
+| --- | --- | --- | ---: | --- |
+| `f64-uhd-off-stats` | x86-64, 4K, `GP_GPU_FRAMES=0 GP_GPU_FRAMES_STATS=1` | 87.0 / 61.3 | 1,475 ms (flagged) | = `g64-uhd-tauto-1` |
+| `f64-uhd-on` | x86-64, 4K | 80.5 / 65.3 | 56 ms | = `g64-uhd-tauto-1` |
+| `f64-uhd-t0` | x86-64, 4K, `GP_RENDER_THREAD=0` | 78.2 / 57.0 | 41 ms | = `g64-uhd-tauto-1` |
+| `f32-uhd-off-stats` | i686, 4K, `GP_GPU_FRAMES=0 GP_GPU_FRAMES_STATS=1` | 78.5 / 48.8 | 732 ms | = `g32-uhd-tauto-1` |
+| `f32-uhd-on` | i686, 4K | 74.3 / 50.9 | 42 ms | = `g32-uhd-tauto-1`, = `f64-uhd-on` |
+| `f32-uhd-t0` | i686, 4K, `GP_RENDER_THREAD=0` | 61.9 / 37.2 | 38 ms | = `g32-uhd-tauto-1` |
+| `c-base-64` | installed x86-64 `5e41188b…`, 4K, capture route | 85.1 / 60.6 | 1,002 ms (flagged) | |
+| `c-frame-64` | x86-64, 4K, capture route | 81.7 / 64.6 | 67 ms | = `c-base-64` |
+| `f64-hd-on`, `f64-hd-on-2` | x86-64, 1080p | 119.5, 118.9 / 64.6, 66.2 | 19 ms | = `g64-rt-1-1`, = `b64-hd` |
+| `f64-hd-on-stats` | x86-64, 1080p, `GP_GPU_FRAMES_STATS=1` | 121.2 / 66.1 | 22 ms | = `g64-rt-1-1` |
+| `f64-hd-off-stats` | x86-64, 1080p, `GP_GPU_FRAMES=0 GP_GPU_FRAMES_STATS=1` | 121.7 / 65.0 | 27 ms | = `g64-rt-1-1` |
+| `f64-hd-off` | x86-64, 1080p, `GP_GPU_FRAMES=0` | 121.3 / 67.6 | 25 ms | = `g64-rt-1-1` |
+| `b64-hd`, `b64-hd-2` | installed x86-64 `5e41188b…`, 1080p | 123.6, 123.1 / 68.2, 66.5 | 28 ms | |
+| `f32-hd-on` | i686, 1080p | 89.0 / 49.6 | 26 ms | = `f64-hd-on` |
+| `f32-hd-on-stats` | i686, 1080p, `GP_GPU_FRAMES_STATS=1` | 89.4 / 50.4 | 36 ms | = `b32-hd` |
+| `b32-hd` | installed i686 `19e37d49…`, 1080p | 90.8 / 50.5 | 27 ms | = `g32-rt-1-1` |
+| `a3-count` | counting player `9494f341…` (x86-64: the limit plus `diag-a3.patch`), 1080p, `GP_A3_COUNT=1` | 122.6 / 66.7 | 18 ms | = `g64-rt-1-1` |
+Baselines: the installed players' acceptance flights from earlier the same day, in `gp1/.local/gpu-buffers-20261212/flights/` (`g64-uhd-tauto-0/1`, `g64-uhd-t0-0/1`, `g32-uhd-*`, `g64-rt-1-1…4`, `g32-rt-1-1…4`). Comparisons: `pace.py` (FPS, work, swap and `shown_ms`, frames over 40 ms, longest frame), `compare_frames.py`, and for the pair `where_diff.py` and `compare_caps.py`.
+
+* **Backlog** (`[gpu-frames] window` lines). Limit off, 4K: deepest 131 and 77 in the `city-turn` windows on x86-64, 63 and 57 on i686, and the ring's 256 in the menu and loading windows. Limit on, 1080p: deepest 1–2 in every city window, `waited_ms/frame=0.000`.
+* **4K, against the installed flights:** longest city frame 38–56 ms instead of 0.34–1.48 s; `city-ahead` −1 to +7 %; `city-turn` −3 to −13 % (−4 to −8 % against this session's flights without the limit). `shown_ms` in `city-turn` with the render thread on: x86-64 5.6–7.0 → 2.7 ms, i686 5.6–6.3 → 3.5 ms.
+* **1080p:** the limit never waits in the city. `city-ahead` overlaps throughout. In `city-turn` the new x86-64 player is 1–3 % below the installed one with or without fences, so that is the build or the spread, not the limit's wait. i686: the limit 89.0 and 89.4 / 49.6 and 50.4 FPS, the installed player 90.8 / 50.5 in this session (92.1–94.6 / 51.2–52.6 earlier); deepest backlog 1–2 in the city windows and no wait. The counting player, which carries the limit, ran 122.6 / 66.7, level with the installed x86-64 player.
+* **Pictures** (`captures/c-base-64` against `captures/c-frame-64`, Max, MSAA 4×): `turn-a`, `turn-b` and `turn-c` identical; `ahead-a` 5 pixels and `ahead-b` 8 pixels, one step in green only, on HUD-green pixels of row 456, the bottom row of the known HUD-ring band scaled to 4K. No world pixel differs. Frame logs identical over 2,844 frames.
+* **CTest** (`ctest-both.sh`, logs `ctest-frame-64.log` and `ctest-frame-32.log`): 132 of 140 on both builds, the known eight failures (`optional-resource-overrides`, `native-mouse-menu-integration`, `native-mouse-original-hit-testing`, `verified-oem-callback-integration`, `menu-fonts-pack`, `hud-phosphor-art`, `native-haze-pixels`, `native-graphics-capabilities-original`). The two new fixtures pass on both builds; run verbosely, they log `[gpu-frames] at most 1 frame on the GPU after a swap (GP_GPU_FRAMES); statistics on`, on OpenGL 4.5 (llvmpipe) and on the 1.4 legacy context.
+* **A media transcoder** was running on the workstation through this session's flights, so their absolute figures are slightly lower than earlier ones; same-session pairs are the fair comparison.
+
+**Rule.** Pictures: the same drawing calls; the capture pair and the frame logs confirm it. Every system: one path for both builds and renderers; without sync objects the limit is off and logged. Effect: it removes the freezes wherever the GPU is the slower side and never waits where the CPU is (1080p); at 4K it lowers the offscreen `city-turn` average, which relied on an unbounded queue. Keeping it on by default is the user's decision.
+
+**Not done.** A real window (where the driver's own swap throttle applies), the T43, more than one flight per case at 4K, and a capture pair on i686. Not installed, not committed.
+
+**Stage A3, prepared** (research and a plan; nothing kept). Profile reading of `gp1/.local/gpu-buffers-20261212/flights/prof-recvg64g-on` with the kit's `a3_profile.py`; static reading of the lifted `48866C` (`generated/recomp_0086.c`); one counting flight of a private player built from `diag-a3.patch` (`9494f341…`, built by the kit's `build-diag.sh 64 diag-a3-64` from `diag-src`, a copy of `gp1/src` with `diag-a3.patch` (`be0b6948…`) applied, bound over `gp1/src` inside the build environment; flight `a3-count` at 1080p with `env=GP_A3_COUNT=1`). The patch was reverted from the working tree before CTest and the counting build, and the source fingerprint is back to `05de23e4a87ec0a5`. Findings and the recommended plan are in [the guide](GPU-RESIDENT-GEOMETRY.md#stage-a3-preparation).
+
+<a id="receiver-thread"></a>
+## 12 December 2026 · Shadow-receiver capture on a worker thread, on by default with three or more CPUs; accepted on the final players; installed at 22:27 and committed
+
+**Request.** After the assessment of the output side ("Yes, assess it"), which recommended moving shadow-receiver capture to one worker thread, the user said "Yes, build it". The brief asked for a switch on with at least two CPUs, an oracle, captures in every anti-aliasing mode on both builds and both renderers, identical frame logs, and timing at 1080p and 4K with the render thread on and off and with the game limited to two CPUs. Measured, two CPUs gave no gain, so the automatic setting needs three ([why](GPU-RESIDENT-GEOMETRY.md#receiver-thread-timing)). [Guide](GPU-RESIDENT-GEOMETRY.md#receiver-thread)
+
+**Change** (on `beta-3` at `ef30e58`, on top of the uncommitted resident runs; uncommitted).
+* [native_shadow_surfaces.c](../src/render/shadows/native_shadow_surfaces.c):
+  - The steps that change a set (`begin`, `begin_scene`, `owner`, `exclude`, `add_pair`) became inline `*_now` functions. The public functions queue them into an 8 MiB ordered ring that one worker thread, `gp-receivers`, runs in order. Every reading function waits for the queue first (`drain`).
+  - Faces are queued compactly, steps are handed over in 64 KiB batches, and each side's fields have their own cache line. *(Corrected about 22:20: the worker also reads the ring's address and the spin count from a game-thread line. The profile shows no cost there, so only the source comment changed; see the status below.)*
+  - Repeated owners are skipped. Owner and exclude steps run directly when the game thread last saw the queue idle.
+  - The worker copies the game thread's MXCSR. With fewer than three CPUs there is no spinning.
+  - `GP_RECEIVER_THREAD` (auto, on, off; auto counts the process's CPU affinity) and `GP_RECEIVER_ORACLE=1` (an inline twin per set, compared field by field at every read after new steps).
+  - `gp_native_shadow_surfaces_thread_configure`, `_thread_stop` and `_thread_counts` ([header](../src/render/shadows/native_shadow_surfaces.h)).
+* [native_shadow_live.c](../src/render/shadows/native_shadow_live.c): configures the worker before creating the sets, stops it after destroying them.
+* [tests/native_shadow_surfaces.c](../tests/native_shadow_surfaces.c): `receiver_thread()`, worker with oracle against inline over 120 random frames. [CMakeLists.txt](../CMakeLists.txt): `pthread` for the seven test programs that compile the receiver module.
+
+**Status (about 22:20).** The user said "resume". The final players were rebuilt from the unchanged source (fingerprint `9820d97f5c61383a`) and came out byte-identical. They then passed the full acceptance (flights `g64-*` and `g32-*`) and a game-thread profile (`prof-recvg64g-on`); the results are under Verification below.
+- The profile showed that a source comment was wrong: it said a queued step touches no line the worker reads. The comment was corrected without changing the line count, and both players rebuilt byte-identical (`5e41188b…`, `19e37d49…`).
+- The source fingerprint is now `b35e9f3e3b5fb763` (`git diff -- gp1/src gp1/tests gp1/CMakeLists.txt | sha256sum`, at `ef30e58`).
+- Not installed and not committed. *(Installed at 22:27, then committed at 22:30; see below.)*
+
+<a id="installed-20261212c"></a>
+**Installed (22:27).** The user said "Yes, install both". From the shared root, `BUILD_JOBS=10 tools/build-offline gp1` and `BUILD_JOBS=10 tools/build-offline gp1 --32` built the working tree (fingerprint `b35e9f3e3b5fb763`, at `ef30e58`). Logs: `install-recv-64.log` and `install-recv-32.log` in the kit. The command ran outside the command sandbox.
+
+| Installed file | SHA-256 | Replaces |
+| --- | --- | --- |
+| `gp1/build/gpolice-native` (22:26) | `5e41188b9b403c4907914dbbdf088df08c2067e29e9766ca60566c3f60f18023` | `1b687e3a…` (10:23) |
+| `gp1/build32/gpolice-native` (22:27) | `19e37d493d5de49e21f1fed7febc9be592a3fe0d6dcd7d643054b2f97ff4b4a2` | `bd6b354b…` (10:43) |
+
+- Both are byte for byte the `recvg` kit players that passed the acceptance below. They carry resident runs and the receiver thread, both on by default, on top of the 10:43 render-thread players.
+- The settings file `gp1/build/GPoliceNative.ini` was not read or changed: same size, last changed 10:28.
+- The replaced players remain in `gp1/.local/render-thread-20261212/rt6-64p` and `rt6-32p`.
+- Not committed. *(Committed at 22:30 on `beta-3` at the user's request ("Yes, commit GP1 work"), together with resident runs and the GP1 docs.)*
+- Desktop play with the installed players has not been tested here; the user tests changes themselves.
+
+*Earlier status, kept for the record:* **(about 20:10)** Paused at the user's request ("pause cleanly"). The final players are built, pass CTest and the receiver unit test, and are kept in the kit. Their acceptance flights have not run; the flights below ran on the players just before them, which differ only in the idle check (`queue_idle` loaded the worker's position; the final form uses the game thread's copy). The remaining steps are in [the handoff (reference)](HISTORICAL-REFERENCES.md#ref-711bab18dc01).
+
+**Players.** Kit `gp1/.local/gpu-buffers-20261212/` (build folders `recv-64`, `recv-32`; copies under `players/`). Builds and flights ran outside the command sandbox.
+
+| Name | x86-64 | i686 | What it holds |
+| --- | --- | --- | --- |
+| **`recvg`** (final) | **`5e41188b9b403c4907914dbbdf088df08c2067e29e9766ca60566c3f60f18023`** | **`19e37d493d5de49e21f1fed7febc9be592a3fe0d6dcd7d643054b2f97ff4b4a2`** | the final sources; CTest and the unit test, then *(about 22:20)* the full acceptance (`recv-accept.sh` again, flights `g64-*` and `g32-*`) and the profile `prof-recvg64g-on`; rebuilt byte-identical after the comment correction |
+| `recvf` | `0c365fafdd3164fd070c27b9936130bed86c1ba7975f1721ff9cc465f75cf18e` | `fb0e8c711688ec5ab7377d6a7891940b0fd424498c5dee87cd102b94f5a7ab37` | three-CPU rule, idle check loading the worker's position; the full acceptance (`recv-accept.sh`, flights `a64-*`, `a32-*`) and a profile |
+| no spinning, two-CPU rule | `7e1bd998…` | `f956325a…` | two-CPU and 1080p timing (`recv-final.sh`), three-CPU timing (`fcpu3-*`), the MSAA 4× rerun |
+| compact faces, two-CPU rule | `10dd7b0b…` | `fe9319ae…` | the first acceptance queue (`recv-queue.sh`, flights `rt*`, `rpic-*`, `rgl21-*`, `rorc-*`, `rnothread-*`, `rcpu2-*`, `rcpu1-*`, `ruhd-*`) |
+| earlier forms | `24c241d1…`, `f3e660c8…`, `2fe656e8…` | `29e88cff…` | first version (slower), batches, compact faces ([history](GPU-RESIDENT-GEOMETRY.md#receiver-thread-history)) |
+| installed, unchanged *(replaced at 22:27 by `recvg`; [install](#installed-20261212c))* | `1b687e3a…` | `bd6b354b…` | the render thread (10:43), in this checkout's `build` and `build32`. The Beta 2 installation recorded above runs the resident-runs player `777269bc…`, which does not include this change |
+
+**Verification.** Disc: English PC OEM v1.19.2 prepared image `26102bf8…` (every `result.json`). Development PC: Ryzen 5 3600, GTX 1660 SUPER. Flights: `fly.py NAME max PLAYER [bits=32] [size=3840x2160] [cpus=3-5|3-4|3] route=routes/t43-city.txt|t43-city-cap.txt ini=Overlay.ShowFPS=false env=GP_RECEIVER_THREAD=0|auto [env=GP_RENDER_THREAD=0] [env=GP_RECEIVER_ORACLE=1] [env=GP_BENCH_CAPTURE_DIR=…] [ini=Graphics.AntiAliasing=msaa4|msaa2|smaa|off] [ini=Native.OpenGLVersion=2.1]` (private HOME, XDG_CONFIG_HOME, INI and saves per flight, offscreen video, dummy audio, the fixed 7 ms game clock, cores 3–5 and 9–11 unless `cpus` is given). Read with `work_report.py`, `compare_caps.py`, `where_diff.py` and `compare_frames.py`. The profile flight is `MODES=on ./prof.sh players/recvg-64/gpolice-native recvg64g`, read with `dump_world.py` and `pcs.py`.
+
+**Final players, about 22:20** (`5e41188b…` and `19e37d49…`, flights `g64-*` and `g32-*`):
+* **Timing** ([table](GPU-RESIDENT-GEOMETRY.md#receiver-thread-timing)), 1080p, render thread on, four flights a side:
+  - x86-64: `city-turn` 8.48 → 8.08 ms, `city-ahead` 15.64 → 14.94 ms (about 63.9 → 66.9 FPS);
+  - i686: 11.01 → 10.67 and 20.28 → 19.28 ms (about 49.3 → 51.9 FPS).
+  - Every other case gains too, by 0.22–1.17 ms a frame (1.9–6.7 %): render thread off, 4K with the render thread on and off, the legacy renderer, and three CPUs.
+  - With two CPUs the automatic setting leaves the worker off; the log says so.
+* **Oracle:** 162,000 reads, 324,000 sets and 810,025,772 receivers on each build, no difference.
+* **Pictures.** SMAA and off are identical worker off and on, on both builds; MSAA 4× shows only the HUD-ring noise. Across all eight MSAA 2× captures of these and the earlier players, three pixels outside the HUD band differ by one step. They change in worker-off and worker-on flights alike, so they are run-to-run noise ([checks](GPU-RESIDENT-GEOMETRY.md#receiver-thread-checks)).
+* **Frame logs** identical in every pair: 1080p, three CPUs, render thread off, two CPUs, the oracle, the 4K group, the legacy-renderer pair, the capture flights, between the builds, against the earlier players, and the profile flight.
+* **CTest** 130 of 138 on both builds, the known eight; the receiver unit test passes on both.
+* **Profile** (x86-64, `city-ahead`, 15.17 ms a frame): 0.31 ms queuing faces, 0.22 ms in owner changes (unchanged, so the first idle check's load was not the cost), 0.10 ms waiting for the worker, 0.07 ms in `capture_surface` and 0.07 ms waking the worker ([limits](GPU-RESIDENT-GEOMETRY.md#receiver-thread-limits)).
+* **4K.** The pre-existing long frame at `city-turn` frame 828 recurs: 1.15–1.19 s on x86-64 (flagged by the bench script), 0.66–0.81 s on i686. It is not investigated here.
+
+**Earlier players, about 20:10:**
+* **Timing** ([table](GPU-RESIDENT-GEOMETRY.md#receiver-thread-timing)), 1080p, render thread on, work per frame: x86-64 `city-turn` 8.52 → 8.08 ms, `city-ahead` 15.55 → 14.99 ms (about 64.3 → 66.7 FPS); i686, four flights a side, 11.16 → 10.74 and 20.30 → 19.80 ms. Gains also with the render thread off, at 4K, on the legacy renderer and with three CPUs on both builds. Two CPUs gave a loss in one view on both builds, with and without spinning, so the automatic setting needs three CPUs; with two the worker is off (`a64-cpu2-auto`, `a32-cpu2-auto`).
+* **Oracle** (`GP_RECEIVER_ORACLE=1`): no difference on either build in 324,000 sets and about 810 million receivers.
+* **Pictures** in every anti-aliasing mode on both builds: identical or the known one-step HUD-ring noise. There was one extra i686 MSAA 2× world pixel, one step. It was traced to the worker-off flight as run-to-run noise ([checks](GPU-RESIDENT-GEOMETRY.md#receiver-thread-checks)). An earlier x86-64 MSAA 4× pair differed everywhere because its worker-off flight took a different path from frame 1; the rerun matched.
+* **Frame logs** identical in every off/on pair, with the legacy renderer on both builds and between the builds.
+* **CTest** (`sbx.sh 64|32 recv-64|recv-32 [LD_LIBRARY_PATH=…] -- ctest --test-dir /work/.local/build64|32 --output-on-failure -j6`): 130 of 138 on both builds, the known eight environment failures, for every player in the table; `native-shadow-surfaces`, `native-shadow-live` and the other shadow tests pass with the worker on and off.
+* **Not measured:** the T43 (testing deferred); the final players' flights *(run about 22:20; see above)*.
+
+**How the optimisation rule is met.** The sets are bit for bit what the inline steps build (oracle), so the pictures and frame logs are the same. There is one path for both builds and both renderers; with fewer than three CPUs the unchanged inline path runs, which is the same code, not a reduced variant. The gain comes from using a spare CPU, measured on both builds at 1080p and 4K, with the render thread on and off, on the legacy renderer and with three CPUs. Where no CPU is spare it is not used, because there it measured no gain. [Rule](GPU-RESIDENT-GEOMETRY.md#receiver-thread-rule)
+
+<a id="resident-runs"></a>
+## 12 December 2026 · Rewrite 3's GPU buffers step: measured, then built as resident runs on the CPU side, on by default; not installed
+
+*(Later on 12 December 2026: installed at 22:27 in this checkout's `build` and `build32`, together with the receiver thread, and committed with it at 22:30; [install](#installed-20261212c).)*
+
+**Request.** "lets do the GPU buffer step, open a new thread for it"; during the work "pause everything cleanly", and later "resume the GPU buffer step". The parent session's brief: texture coordinates and fan indices resident per shape, positions and colour streamed per corner, one draw per run of identical state, no shader change; keep it only with a measured general gain on both builds, otherwise stop with a measured reason; a switch to turn it off; oracles, captures per anti-aliasing mode on both builds and both renderers, frame logs, CTest, 1080p and 4K timing with the render thread on and off. Not to replace the installed players or commit. Later the user asked to check that MSAA and SMAA come before the HUD, and then to leave that alone (below).
+
+**Measured first** (x86-64 `1b687e3a…`, the installed player; Max, 1,920 × 1,080, fixed clock, the T43 city route, `city-ahead`). [Guide](GPU-RESIDENT-GEOMETRY.md#why-not-gpu-buffers)
+* A profile of the game thread with the render thread on: 17.09 ms of work a frame; the renderer's submission 2.81 ms; the resident cells' per-face submission 4.30 ms (shadow receivers 1.27 ms of it). The kit's stack sampler (`stack64.so`) records nothing while the render thread runs (it samples the thread that swaps, and SDL's threads block `SIGPROF`); `profiler/stack-game.c` (`cd3d38d7…`) samples the game thread on its own CPU clock.
+* A private diagnostic player (`diag-64`, `52e24141…`, built from `diag-batches.patch` and then removed from the source) counted how resident faces fall into draws: per frame 24,753 packets, 7,093 draws, 17,000 resident faces; 18 % in a draw of one cell alone, 63 % in 217 draws shared with other cells, 19 % in 22 draws shared with other faces.
+* **Decision: no per-shape buffers on the graphics card.** They need each cell's own attribute offsets and so each cell's own draws, which raises the draw count (forbidden by the frame-log check) or leaves the 82 % that share draws on the current path; the bytes saved are small (texture coordinates are 8 of a corner's 28 bytes).
+
+**Change** (on `beta-3` at `ef30e58`; uncommitted). Resident runs: a city cell's consecutive faces with the same callback, texture object, record, slot and opacity are submitted together, after their guest steps, with the per-face bookkeeping done once a run and everything else per face. [Guide](GPU-RESIDENT-GEOMETRY.md#resident-runs)
+* [resident_world_draw.c](../src/render/resident_world_draw.c): `face_draw` split into `face_begin` and `face_end`; `face_run` and `run_flush`; an object takes runs only when no back-edge hand-over can fall due inside it; a face whose identity is not in the memo is drawn alone, and the object continues face by face only if that lookup ran guest code; `GP_RESIDENT_RUNS` (default on; `GP_ENGINE_PERF=1` and `GP_EFFECT_TRACE` keep per-face submission); `run_objects`, `run_calls`, `run_faces`, `run_alone` and `per_face_objects` in the 1,000-pass line.
+* [engine_bridge.c](../src/render/engine_bridge.c): `gp_native_engine_textured_run()` (identity and material words once a run, each face's material events in order, groups of equal post-event state and fog visibility, one guest-mirror commit after the last face; under `GP_MATERIAL_ORACLE=1` every run face's own material is resolved and compared with its group's) and `gp_native_engine_identity_ready()`.
+* [engine_live_material.c](../src/render/engine_live_material.c): `draw()` split into `draw_material()` and `observe()`; `gp_native_material_projected()`, `gp_native_material_draw_projected_fans()`, `gp_native_material_effect_trace()`.
+* [native_render.c](../src/render/native_render.c): `gp_render_draw_fans()` ([native_render.h](../src/render/native_render.h)), with `draw_packet()` split after the ground-texture substitution. [engine_textured_variants.h](../src/render/engine_textured_variants.h): `gp_engine_run_face`.
+* Tests: [native_batch_pixels.c](../tests/native_batch_pixels.c) (runs of fans against one draw per face), [native_depth_layers.c](../tests/native_depth_layers.c) (a group's material and receivers), stand-ins in [native_material_commit.c](../tests/native_material_commit.c) and [native_live_material_stubs.c](../tests/native_live_material_stubs.c).
+
+**Players.** Kit: `gp1/.local/gpu-buffers-20261212/` (`build.sh 64|32 NAME [all]`, `sbx.sh`, `ab.sh`, `queue-check.sh`, `gpu-fixtures.sh`, `fly.py`, `compare_caps.py`, `compare_frames.py`, `where_diff.py`, `work_report.py`, `flight_report.py`; copies under `players/`). Builds and flights ran outside the command sandbox, which blocks the build environment's namespaces and the GPU.
+
+| Name | x86-64 | i686 | What it holds |
+| --- | --- | --- | --- |
+| **`runs`** (build folders `runs-64`, `runs-32`) | **`777269bc5c476d870737570b604c20d022ed60c5412c3b7be063b1ced4a40739`** | **`0abef8e2b77f6ec0e72cae6b2bfbfc5c02b571b6a4fd6f81c6f1fadf804f4b2c`** | the final sources; every check below except the first oracle flight |
+| first prototype | `9486a53909be460933b140cce7e69f351b967d8a054a33d94e120c1094225b5e` | — | before faces drawn alone could continue in runs; one material-oracle flight |
+| installed, unchanged | `1b687e3a…` | `bd6b354b…` | the render thread (10:43) |
+
+**Verification.** Disc: English PC OEM v1.19.2 prepared image `26102bf8…` (every `result.json`). Development PC: Ryzen 5 3600, GTX 1660 SUPER. Flights: `fly.py NAME max PLAYER [bits=32] [size=3840x2160] route=routes/t43-city.txt|t43-city-cap.txt ini=Overlay.ShowFPS=false [env=GP_RESIDENT_RUNS=0] [env=GP_RENDER_THREAD=0] [env=GP_BENCH_CAPTURE_DIR=…] [ini=Graphics.AntiAliasing=…|ini=Native.OpenGLVersion=2.1]`, which runs `scripts/bench_shadows.py run` with a 7 ms fixed step, a private HOME, XDG tree, INI and saves, dummy audio and an offscreen window, pinned to cores 3–5 and 9–11.
+* **Timing, 1080p, render thread on, two flights a side alternating (`ab.sh`):** x86-64 `city-turn` 9.46 → 8.49 ms (105.7 → 117.8 FPS), `city-ahead` 17.31 → 15.57 ms (57.8 → 64.2); i686 12.44 → 11.10 ms (80.4 → 90.0) and 23.39 → 20.52 ms (42.8 → 48.7). Render thread off, two a side: x86-64 10.48 → 9.67 and 19.29 → 17.53 ms, i686 15.90 → 14.64 and 29.85 → 26.91 ms. 4K and the legacy renderer, one a side: [table](GPU-RESIDENT-GEOMETRY.md#resident-runs-timing).
+* **Runs taken:** 99.3 % of the route's 44,477,888 resident faces, 5.5 faces a run call.
+* **Pictures** (`queue-check.sh`, one flight a side per mode and build): MSAA 2×, SMAA and off byte-identical on both builds; MSAA 4× only one-step HUD-ring noise in the known band (`where_diff.py`: x86-64 7 and 6 pixels, i686 3 and 14). Frame logs identical in every off/on pair, including 4K, the render thread off and the legacy renderer on both builds, and between the builds.
+* **Oracles:** `GP_MATERIAL_ORACLE=1 GP_FACES_ORACLE=1` on both builds and `GP_MATERIAL_ORACLE=1` on the first prototype: no difference. `GP_RESIDENT_ORACLE=1` on both builds: no face, end-state, stack, callback-state or back-edge difference; the known 4 first-use cache-list cells and 2 changes below the stack, as in Rewrite 3's completion flights.
+* **CTest** (`sbx.sh 64|32 runs-64|runs-32 [LD_LIBRARY_PATH=…] -- ctest --test-dir /work/.local/build64|32 --output-on-failure -j6`): 130 of 138 on both builds; the 8 failures are the known environment ones listed in [the render thread's record](#render-thread). `render-queue-generated`, `native-batch-pixels` and `native-depth-layers` pass. The kit's `ctest.sh` sets SDL's dummy video driver, where four more pixel tests cannot open a window.
+* **GPU pixel fixtures** (`gpu-fixtures.sh`, the host's NVIDIA driver, offscreen, private HOME): eight programs, `native-batch-pixels` included, pass with the render thread off, on and in place on both builds.
+
+**How the optimisation rule is met.** Same pictures: no world pixel differs and the frame logs are identical, because the renderer receives the same packets in the same order. One path for both builds and both renderers, with no reduced variant. The gain removes per-face bookkeeping every system does, measured on both builds at 1080p and 4K, with the render thread on and off and on the legacy renderer; the T43 is not measured (testing deferred). [Details](GPU-RESIDENT-GEOMETRY.md#resident-runs-rule)
+
+**MSAA, SMAA and the HUD** (checked by reading the source at the user's request; no change made, at the user's request). In the modern renderer the HUD's phosphor draws, bracketed by `gp_render_hud_scope()` hooks that [integrate_hud_phosphor.py](../scripts/integrate_hud_phosphor.py) adds, and the HUD layout pass ([hud_layout.inc](../src/render/hud_layout.inc)) draw into the same frame target as the world. `gp_render_end()` then resolves MSAA and applies SMAA to the whole frame, so both anti-aliasing methods cover the HUD. Drawing the HUD after them would change HUD pixels and was expected, not measured, to make no noticeable difference to the frame rate; the user chose to leave it.
+
+**Profile after runs** (at the user's request, "Yes, profile it", after a recommendation to profile before choosing the next speed-up). `MODES=on ./prof.sh players/runs-64/gpolice-native runs64g` (flight `prof-runs64g-on`: the T43 city route, Max, 1080p, render thread on, sampler `stackgame64.so` `fdb9037d…` built from `profiler/stack-game.c` `cd3d38d7…`), read with `dump_world.py`, `under2.py` and `libc_callers.py` for `city-ahead` (1,121 frames, 8,834 samples). Game-thread work 17.09 → 15.76 ms a frame against the pre-runs profile; the resident cells' faces 7.10 → 5.80 ms, of which corner prediction 2.24, shadow receivers 1.27 and the renderer's run submission 1.00. Models (`487988`) are unchanged at 5.63 ms and, with the cells' clipping faces, now the largest block runs have not reached: their faces cost nearly three times a resident face, because the lifted loop `489158` runs guest code between them. [Table](GPU-RESIDENT-GEOMETRY.md#resident-runs-profile)
+
+**Runs for model faces, looked into and not built** (at the user's request, "Yes, look into it"). [Guide](GPU-RESIDENT-GEOMETRY.md#model-runs)
+* **Static audit.** `generated/` reads or writes the material mirror `57963C`–`579648` only in the polygon callbacks and material routines (`494A18`–`4A0BFC`) and `4A6900`–`4A703D`; never in `489158`, `48866C`, `489434`, `487988` or `4875B8`.
+* **Counting player.** `diag-model-runs.patch` (kit) was applied to the working tree, built as x86-64 `b908aa14a12a31b60e792dd7312a4051b93279f282ae0c1aed41a6b5ab84ceb0` (`build.sh 64 diag-model-64`), and the two source files were restored from copies, with the working tree's diff hash checked equal afterwards. One flight: `fly.py diag-model max players/diag-model-64/gpolice-native route=…/routes/t43-city.txt ini=Overlay.ShowFPS=false` (114.2 and 62.3 FPS), read with `model_runs.py flights/diag-model`. Disc `26102bf8…`.
+* **Result.** `city-ahead`: 6,544 direct textured faces and 507 objects a frame. 49.4 % would join the previous face's run within an object (1.98 faces a run), 50.7 % across objects. `city-turn`: 47.5 % (1.91).
+* **Decision.** At about 88 ns saved a joining face, as in the city blocks, that predicts about 0.3 ms of 15.8 ms. That is close to the spread between repeat flights, and the run would need checks in the renderer's draw entries, the guest-call and hand-over hooks and before every lifted callback. Not built. A native `489158` for models would change the answer.
+
+**Worker threads for the corner calculation, looked into and not built** (at the user's request, "Yes, look into it"). [Guide](GPU-RESIDENT-GEOMETRY.md#corner-workers)
+* **Data flow** (read from [resident_world_draw.c](../src/render/resident_world_draw.c)): `predict` runs once per cell when the lifted walk calls it, reads the vertex records, lights and scratch words the lifted set-up has just written, together with the guest stack pointer and registers, and its results (vertex records, stack words, scratch words, back-edges) are read by the walk as soon as the call returns.
+* **Size** (`t64-on-1`'s last 1,000 passes, `city-ahead`): about 1,074 cells and 17,180 faces a frame; 2.24 ms a frame in the profile, about 2.1 µs a cell.
+* **Hand-off cost.** `gcc -O2 -pthread profiler/handoff.c` (kit, `32f4d675…`), run on the host's Ryzen 5 3600 from core 3. Spinning round trip 79 ns (core 4) and 49 ns (core 9, the other hardware thread); condition-variable round trip 8.3 µs and 9.8 µs.
+* **Decision.** A sleeping worker costs four times the work. A spinning worker would keep a core busy through the world pass, compete with the render thread on two CPUs and be off on one, so it is not a general gain. Not built. The output side (renderer batching and recording, receiver capture, the shadow pass's world completion and the draw corners, about 5.5 ms a frame), which nothing in the guest reads, is the form of parallel work that fits; it is not yet assessed.
+
+**Moving the output side off the game thread, assessed** (at the user's request, "Yes, assess it"; nothing built). [Guide](GPU-RESIDENT-GEOMETRY.md#output-side-threads)
+* **Render-thread load with runs.** `rt-stats.sh` (kit) flew `rtstats-64` and `rtstats-32`: the `runs` players, `env=GP_RENDER_THREAD_STATS=1`, the T43 city route, Max, otherwise as above. In the busiest window (about 18,300 commands a frame), the render thread was busy 5.97 ms a frame at 63.9 FPS on x86-64 and 10.81 ms at 50.1 FPS on i686. While `rtstats-32` ran, `/proc` showed the game thread at 12.4 s of CPU, the render thread (`gp-render`) at 7.7 s and every other thread under 0.1 s.
+* **Reading the source.** Receivers are written only during the world pass (`capture_surface` → `gp_vehicle_shadows_surface_pair` → `gp_native_shadow_surfaces_add_pair`). They are read at the world pass's end and after it, except once by the CPU shadow path's first mesh build. The renderer's draw-time state is read back by the game (`gp_render_haze_world_pending` in the corner calculation, `gp_render_suppressed_draws`, `gp_render_get_info`, the texture table). Profile shares (x86-64, `city-ahead`): receivers 1.69 ms, batching and recording 2.34 ms, haze replay at the world pass's end 0.64 ms.
+* **Result.** Recommended: receiver capture on one worker thread, behind an ordered queue inside the receiver module, waiting for the queue before any read, inline on one CPU; estimated 1.2–1.4 ms of game-thread work on x86-64 (not measured; i686 not profiled). Not recommended now: renderer batching behind the queue.
+
+**Not touched.** The installed players, `build/GPoliceNative.ini` and the saves were not read or changed. Nothing was committed.
+
+**Next.** See [the handoff (reference)](HISTORICAL-REFERENCES.md#ref-711bab18dc01).
+
+<a id="render-thread"></a>
+## 12 December 2026 · The render thread (Variant A): OpenGL calls recorded on the game thread and run on a second thread; not installed
+
+*(Later on 12 December 2026: installed on both builds and committed; [install and play report (reference)](HISTORICAL-REFERENCES.md#ref-5d875a7adacb).)*
+
+**Request.** "once finished [Rewrite 3], work on variant A in a new thread. work in the beta 3 branch", and "work autonomously and make reasonable decisions without my input throughout this task, remember our main goals and decisions should be in line with them". The parent session's brief set the roadmap item's design and acceptance (same pictures, both builds and both renderers, 1080p and 4K, the recording cost, latency in the frame log), said not to replace the installed players, and not to commit.
+
+**Change** (on `beta-3` at `0f82c50`, on top of the uncommitted Rewrite 3; uncommitted). [Guide](RENDER-THREAD.md)
+* **Recording at the OpenGL calls.** [generate_render_queue.py](../scripts/generate_render_queue.py) generates [render_queue_gl.inc](../src/render/render_queue_gl.inc) from the renderer's four function lists: a recording stub per entry point (64 async, 12 copying an input array, 29 synchronous). [render_queue.inc](../src/render/render_queue.inc) holds the 32 MiB ring, the render thread, sync calls, deferred error checks, the game-thread answers (cached constants, tracked scissor and unpack state, a texture-name pool, a uniform-location cache), the legacy renderer's client arrays, exclusive operations, presentation and statistics.
+* **Decision: the OpenGL calls, not the roadmap's 79 `gp_render_*` functions.** The game reads many of those functions' results at once, and every OpenGL call already passes through one table, so recording there gives the same calls in the same order by construction ([reasons](RENDER-THREAD.md#why-the-opengl-calls-not-the-79-renderer-functions)).
+* **Decision: frames ahead `auto`.** The game thread runs one frame ahead only while the render thread has already swapped the previous frame, so no frame is ever queued behind a slow render thread or graphics card. Allowing a full extra frame of delay stays the user's decision (`GP_RENDER_THREAD_AHEAD=1`); `auto` adds none ([latency](RENDER-THREAD.md#latency-results)).
+* **Decision: one CPU calls OpenGL directly.** `auto` runs the thread when SDL reports two or more logical CPUs. The recording costs 2–3 % of the game thread's work, which a one-CPU computer would lose.
+* [native_render.c](../src/render/native_render.c): `check_gl` records its check while the thread runs; `queue_start()` and `queue_stop()`; the three swaps; exclusive wrappers for `gp_render_update`, `gp_render_msaa_supported`, `gp_render_read_rgb` and the `gp_render_debug_*` readbacks; `gp_render_debug_inject_gl_error()`; the present sample's `shown_previous` ([native_render.h](../src/render/native_render.h)).
+* `check_gl_now()` in native_render.c, used by `make_target` and by the allocations in [bloom_pass.inc](../src/render/bloom_pass.inc), [flight_shutter.inc](../src/render/flight_shutter.inc) and [smoke_pass.inc](../src/render/smoke_pass.inc) (the late fix below).
+* [legacy_render.inc](../src/render/legacy_render.inc): the state filter can be unwrapped and wrapped again. [native_smaa.c](../src/render/native_smaa.c): `gp_smaa_dispatch()`. [haze_pass.inc](../src/render/haze_pass.inc): its per-frame `glGetError` became `check_gl`, so it no longer stalls.
+* [bench_input.c](../src/bench_input.c): the window identifier from `gp_render_window()`; the frame log's new `shown_ms` column ([columns (reference)](HISTORICAL-REFERENCES.md#ref-9d9646df8738)). [graphics_menu.c](../src/graphics_menu.c): capabilities when the renderer has a window, not when the game thread holds a context.
+* Tests: [native_batch_pixels.c](../tests/native_batch_pixels.c) raises its OpenGL error through the new hook and accepts the report at presentation; [native_movie_pixels.c](../tests/native_movie_pixels.c) runs with no frame ahead; [CMakeLists.txt](../CMakeLists.txt) adds `legacy-render-pixels-thread-{off,inplace,on}`, `native-batch-pixels-thread-{off,inplace,on}` and `render-queue-generated`.
+
+**Players.** Kit: `gp1/.local/render-thread-20261212/` (`build.sh 64|32 NAME [all]`, as in the Rewrite 3 kit: the main checkout's working tree in the offline build environment, bound where `tools/build-offline` builds).
+
+| Name | x86-64 | i686 | What it holds |
+| --- | --- | --- | --- |
+| `rt3` (build folders `rt1-*`) | `390854f8e6c1f6be8b7637b25992ec80075a2cde62769ed8134b10c23d6c30d7` | `5982472c9dda2c13b63e1731c72d3ca8e8fad4e812c90390fc348b943c684b2e` | the render thread; every acceptance flight below |
+| `diag-64` (private) | `2be36e3af068c41c92e8f06c26489d40536e389bc13700985edeecff644dd269` | — | `rt3` with every recorded command timed, for the 4K diagnosis only |
+| **final, `rt6`** (build folders `rt5-*`) | **`1b687e3a89b6eb22d162e164b39500b1198f305a322a1a639e20b7129adb8dd0`** | **`bd6b354b1542c662ce93bf06a3b5232f6ccb1646a580e87c63c7ddb2ac2d3123`** | `rt3` with `check_gl_now()` at the four fallback allocations (below); the final sources |
+| installed, unchanged | `eb57acad…` | `b9a99066…` | Rewrite 3 (00:50) |
+
+**Verification.** Disc: English PC OEM v1.19.2 prepared image `26102bf8…` (every `result.json`). Development PC: Ryzen 5 3600, GTX 1660 SUPER, NVIDIA 580.196.07. Flights: `fly.py NAME max PLAYER [bits=32] [size=3840x2160] route=routes/t43-city.txt|t43-city-cap.txt ini=Overlay.ShowFPS=false env=GP_RENDER_THREAD=off|on|inplace [env=GP_RENDER_THREAD_STATS=1] [env=GP_BENCH_CAPTURE_DIR=…] [ini=Graphics.AntiAliasing=…|ini=Native.OpenGLVersion=2.1]`, which runs `scripts/bench_shadows.py run` with a 7 ms fixed step, a private HOME, XDG tree, INI and saves, SDL dummy audio and an offscreen window, pinned to cores 3–5 and 9–11. The sets are `queue-final.sh` and `queue-extra.sh`; `where_diff.py`, `compare_caps.py`, `compare_frames.py`, `work_report.py` and `flight_report.py` compare them.
+* **CTest** (`sbx.sh 64|32 rt1-64|rt1-32 [LD_LIBRARY_PATH=…] -- ctest --test-dir /work/.local/build64|32 --output-on-failure -j6`: the offline environment with no SDL video driver set; i686 with the sysroot's 32-bit libraries on `LD_LIBRARY_PATH`. The kit's `ctest.sh` sets SDL's dummy video driver, where four more pixel tests cannot open a window): 130 of 138 pass on both builds, including all seven new tests. The 8 failures are the same with `GP_RENDER_THREAD=0` and do not involve this change: three cannot find `gp1/.venv` (Not Run), the two mouse-menu tests disagree with the current lift as in Rewrite 3's record, and `menu-fonts-pack`, `hud-phosphor-art` and `native-haze-pixels` abort without a window or assets in the sandbox.
+* **GPU pixel fixtures on the NVIDIA driver** (the build folders' test programs run on the host, `SDL_VIDEODRIVER=offscreen`, private HOME; i686 with the sysroot's libraries): `native-haze-pixels`, which covers the changed haze check, passes at 2 and 4 samples with the thread off, in place and on, on both builds. Mesa's software renderer cannot run it (it gives 4 samples for 2). Twenty renderer test programs pass in all three modes on both builds; the eight that open the renderer ran on the render thread.
+* **Generator:** `generate_render_queue.py --check` matches the committed file.
+* **Pictures** (one flight a side per mode, five captures): MSAA 4×, MSAA 2×, SMAA and off on both builds: SMAA and off byte-identical; the others differ only by one-step HUD-ring noise in the known band, as two thread-off flights of the same player do (3 and 12 pixels). Frame logs identical in every pair, including the legacy renderer and 4K. [Table](RENDER-THREAD.md#pictures)
+* **Timing, 1080p, two flights a side alternating:** x86-64 `city-turn` 95.0 → 108.5 FPS (work 10.49 → 9.22 ms), `city-ahead` 51.9 → 58.6 (19.24 → 17.07 ms); i686 64.1 → 83.7 (15.55 → 11.94 ms) and 34.6 → 45.5 (28.87 → 21.97 ms). Legacy renderer (x86-64, OpenGL 2.1, one a side) 53.1 → 54.7 and 42.1 → 46.0. [Tables](RENDER-THREAD.md#frame-rate-and-work-1920--1080)
+* **Recording cost** (`inplace`, one flight): +0.30 and +0.59 ms on x86-64 (2.9 %, 3.1 %), +0.28 and +0.60 ms on i686 (1.8 %, 2.1 %).
+* **4K** (3,840 × 2,160, x86-64, three flights a side alternating): `city-turn` 82.0 → 86.6 FPS (work 12.15 → 9.37 ms), `city-ahead` 50.3 → 56.0 (19.85 → 17.26 ms); frame logs identical. `bench_shadows.py` marks two of the three thread-on flights FAILED for a frame over 1 s. Every 4K flight, on or off, has 13–17 long frames in the city sections (none at 1080p): 3.06–3.20 s a flight off (longest 583–596 ms), 4.25–4.48 s on (990–1,033 ms). A private diagnostic build (`diag-64`, `2be36e3a…`, the same sources with every recorded command timed; the source file was restored byte for byte afterwards, `d3f86809…`) showed that the time is spent in `glGenerateMipmap`, spinning at full CPU (thread states sampled every 10 ms with `threadstate.py`), both on the render thread and in place. With `GP_FRAME_PARTS=finish` neither mode has a long frame. GPU memory peaked near 3 GB of 6 GB (`nvidia-smi`, 100 ms). Conclusion: the offscreen window's swap does not throttle, so at 4K the GPU falls seconds behind and the mipmap call drains the backlog; the thread submits faster, so it drains more. `inplace` 2.73 s (545 ms), frames ahead `0` 3.38 s (680 ms). In a real window the swap limits the backlog; that is derived, not observed. [Details](RENDER-THREAD.md#4k)
+* **Latency** (`shown_ms`): with the thread a frame reaches the window 0.8–1.2 ms (x86-64) and 2.4–3.7 ms (i686) after it is ready, and work + shown is 0.5–3.3 ms shorter than without it. Frames ahead `0`, one x86-64 flight: the same delay at 98.4 and 54.8 FPS. [Table](RENDER-THREAD.md#latency-results)
+
+**Late fix: synchronous allocation checks.** Reviewing the guide against the source found that the frame-target, bloom, flight-shutter and smoke allocations checked errors with `check_gl`, which the thread defers, so a driver out of memory there would have failed a later frame instead of taking the fallback it takes without the thread. `check_gl_now()` reads the error at once at those four places (in smoke only when that call allocated). It changes nothing with the thread off, and the allocations run only at start-up and on resizes. Re-checked on the final players (`reverify.sh`): CTest 130 of 138 on both builds with the same 8 environment failures and all seven new tests passing; the eight GPU pixel programs pass with the thread off, on and in place on both builds; MSAA 4× captures thread off against on differ only by one-step HUD-ring noise (x86-64 7 pixels in one capture, i686 8 and 14 in two) and the frame logs are identical (x86-64, i686, legacy renderer); one timing pair a build agrees with the tables (x86-64 work 10.57 → 9.35 and 19.20 → 17.13 ms, 94.3 → 106.9 and 52.0 → 58.4 FPS; i686 15.67 → 12.16 and 28.79 → 21.77 ms, 63.6 → 82.2 and 34.7 → 45.9 FPS; legacy 15.69 → 14.75 and 23.51 → 21.52 ms). The i686 picture pair's FPS is not a timing result: a CTest run overlapped its thread-off flight.
+
+**How the optimisation rule is met.** Same pictures by construction and by check (no world pixel differs; frame logs identical). One renderer for every system and both builds; a one-CPU computer makes the same calls directly, with nothing reduced. The gain comes from moving the driver's own work, which every system has, off the game thread ([details](RENDER-THREAD.md#how-the-optimisation-rule-is-met)).
+
+**Not touched.** The installed players, `build/GPoliceNative.ini` and the saves were not read or changed; every flight used its own HOME, XDG tree, INI and saves. Nothing was committed.
+
+**Next.** See [the handoff (reference)](HISTORICAL-REFERENCES.md#ref-711bab18dc01).
+
+<a id="rewrite-3-completion"></a>
+## 11–12 December 2026 · Rewrite 3 finished for this round and on by default: a native face routine for every caller, players installed
+
+*(Later on 12 December 2026: committed, and the installed players replaced by the render thread's, which include this work; [install (reference)](HISTORICAL-REFERENCES.md#ref-5d875a7adacb).)*
+
+**Request.** "finish rewrite 3, make it on by default, update my installed application for me to test. once finished, work on variant A in a new thread. work in the beta 3 branch". Later: "work autonomously and make reasonable decisions without my input throughout this task, remember our main goals and decisions should be in line with them". Mid-task the user also asked for a roadmap item on worker threads that prepare objects inside the renderer while one thread submits (added to [ROADMAP.md (reference)](HISTORICAL-REFERENCES.md#ref-8c49fefb6a4d)).
+
+**Change** (on `beta-3` at `0f82c50`, uncommitted):
+* **Default on.** `gp_resident_world_configure()` in [resident_world_draw.c](../src/render/resident_world_draw.c) turns the resident path on unless `GP_RESIDENT_WORLD=0`. The same variable now also turns off the native face routine, so `0` gives the whole of the previous drawing.
+* **Stage A2.** A native `489434` for every caller ([native_faces.c](../src/native_faces.c), hooked by [integrate_model_oracle.py](../scripts/integrate_model_oracle.py) and dispatched in [model_oracle.c](../src/model_oracle.c)), with textured faces handed to the bridge's direct entry (`gp_native_textured_direct_entry()` in [engine_bridge.c](../src/render/engine_bridge.c), `gp_engine_decode_textured_variant_direct()` in [engine_textured_variants.c](../src/render/engine_textured_variants.c)), and the switches `GP_NATIVE_FACES`, `GP_DIRECT_FACES`, `GP_FACES_ORACLE` and `GP_NATIVE_FACES_STATS`. `gp_oem_runtime_guest()` in [oem_runtime.c](../src/render/oem_runtime.c) gives the direct reads the guest image.
+* **Resident buffers step, tried and not kept.** Shared corner positions and a material commit window were built, checked exact (oracles, unit test) and timed: level on x86-64, slower on i686 ([measurements](GPU-RESIDENT-GEOMETRY.md#the-resident-buffers-step)). Both were removed. What stays is a `runs` count in the resident path's 1,000-pass log line.
+* **Tests.** [native_faces_harness.c](../tests/native_faces_harness.c) and [check_native_faces.sh](../scripts/check_native_faces.sh); random comparisons added to [native_textured_variants.c](../tests/native_textured_variants.c); a stand-in `gp_oem_runtime_guest()` in [native_session_stubs.c](../tests/native_session_stubs.c) for the three bridge tests that link no runtime.
+
+**Players.** Kit: `gp1/.local/rewrite3-finish-20261211/` (`build.sh 64|32 NAME [all]` builds the main checkout's working tree in the offline build environment, bound where `tools/build-offline` builds, so equal sources give equal players).
+
+| Name | x86-64 | i686 | What it holds |
+| --- | --- | --- | --- |
+| `base64` | `20a5b0919a7b8ef71ec5663a0b57269dc55c2c07496a3ad531a59916cb9b1bf0` | — | beta-3 unchanged (the installed 21:17 player) |
+| `a2` | `eb57acad7241bf820a85cfd812a0434a093eb210a6a334d8cd395b65d95f486f` | `b9a99066e9e608dc16b149e17540679a55c568ae7f0a0e137f7db0f6ada07874` | default on and stage A2 |
+| `a2b` | `e613f3c940cf1d2d6b02064476cb84fe3ca8c05d08dcf0fbe57cb473fc40f01a` | — | `a2` with a null check on the guest image (a mistake, removed: see below), and every test target |
+| `rb` | `2063a8fc58e070d4c7b70a5ead43156bed040754ce52b0327fd63f8917688697` | `54485fc4afd90e45c181c57622feae7923f53e7c400598f097f3fb280fcf6cbd` | `a2b` and the resident buffers step (not kept) |
+| `cw` | `0b9d2e5d837c907d…` | `75e8d9a1bc1b9717…` | `rb` without shared positions (not kept) |
+| first install, replaced | `e613f3c940cf1d2d…` (= `a2b`) | `63cb4d75710afee3…` | `a2b`'s sources; the i686 player read no face directly (below) |
+| **installed** | **`eb57acad7241bf820a85cfd812a0434a093eb210a6a334d8cd395b65d95f486f`** | **`b9a99066e9e608dc16b149e17540679a55c568ae7f0a0e137f7db0f6ada07874`** | the final sources; byte-identical to `a2` |
+
+**Verification.** Disc: English PC OEM v1.19.2 prepared image `26102bf8…`. Flights: `fly.py NAME max|P-extreme PLAYER [bits=32] route=routes/t43-city.txt|t43-city-cap.txt ini=Overlay.ShowFPS=false [env=…]`, which runs `scripts/bench_shadows.py run` at 1,920 × 1,080 with a 7 ms fixed step, a private HOME, XDG tree, INI and saves, SDL dummy audio and an offscreen window, pinned to cores 3–5 and 9–11. `flightcheck.sh pictures TAG PLAYER BITS N` flies N pairs, switch off then on, with five captures each; `compare_caps.py` and `compare_frames.py` compare them; `work_report.py` gives work per frame.
+* Harness `scripts/check_native_faces.sh 20000 1 2`: no mismatch on either build (x86-64 16,129 and 16,252 calls compared, i686 18,785 and 18,820).
+* CTest (`ctest.sh 64 a2b`): 119 of 131 pass. The 12 failures do not involve this change: seven pixel and art tests cannot open an OpenGL window or find assets in the build sandbox, three need `gp1/.venv`, and the two mouse-menu tests disagree with the current lift and with their own script (73 copies expected, 75 found), in files this change does not touch. On `rb`, the six decoder, view, material and quad tests passed, including 200,000 random shared-position corners (test removed with the step).
+* Oracle flights: A2, both builds, every direct face compared (x86-64 16,514,408, i686 16,515,406), no difference. `rb` (not kept): the resident oracle compared 44,477,888 faces with no difference beyond the 4 known first-pass cache-list cells; the material oracle checked 36,246,405 skipped commits.
+* CTest on the final sources (`fin-ct-64`, whose player is `eb57acad…` again): the 13 decoder, view, material, sprite and quad tests pass.
+* Legacy renderer (`ini=Native.OpenGLVersion=2.1`, installed x86-64 player, route without captures, one flight a side): frame logs identical over 2,840 frames; `city-turn` 20.67 → 15.67 ms, `city-ahead` 34.43 → 23.42 ms. `bench_shadows.py` prints FAILED for these flights only because it expects GPU-stencil shadows, which the legacy renderer does not use; the game exited normally. The legacy renderer cannot read captures back, so pictures were not compared there.
+* Pictures and frame logs: see [the guide](GPU-RESIDENT-GEOMETRY.md#completion-checks). No world pixel differs; one-step HUD-ring noise appears between any two flights, including two flights of the unchanged player. Frame logs identical between switch off and on on every build and preset flown.
+* Timing: see [the guide](GPU-RESIDENT-GEOMETRY.md#completion-timing). x86-64 Max `city-ahead` 31.34 → 19.95 ms with A2 (36 %); i686 41.83 → 29.48 ms (30 %).
+
+**How the optimisation rule is met.** Same pictures (no world pixel differs, frame logs identical), one path for every system with the lifted code wherever the native code declines, and less work for every face on every system ([details](GPU-RESIDENT-GEOMETRY.md#completion-rule)).
+
+**The guest-image null check.** `a2b` added a test that `gp_oem_runtime_guest()` is not null before the bridge's direct reads, to fix three test links. On i686 the guest image is mapped flat at address 0, so the test turned the direct reads off there. It was found when the i686 oracle flight of the first install (`fin-oracle-32`) logged `0 read directly, 16528545 through the checked decoder`. The pictures were unaffected (that player takes the checked decoder, the old path). But it also built the private `rb` and `cw` i686 players, whose i686 timings therefore do not measure the resident buffers step ([guide](GPU-RESIDENT-GEOMETRY.md#the-resident-buffers-step)). The test was removed; the stand-in in `native_session_stubs.c` only has to link, because no test reaches the direct path.
+
+**Resident buffers step, decision.** Level on x86-64 (`rb` 10.76 → 10.75 and 19.31 → 19.69 ms; `cw` 10.54 → 10.48 and 19.32 → 19.28 ms; two flights a side, alternating with `a2`). No general gain, so not kept under the optimisation rule. The i686 cuts were not measured again.
+
+<a id="installed-20261212"></a>
+**Installed** with `tools/build-offline gp1` and `tools/build-offline gp1 --32` from the shared root (`BUILD_JOBS=10`), which build the main checkout's working tree into `gp1/build` and `gp1/build32`.
+* 00:41–00:42 AEST, 12 December: `e613f3c9…` and `63cb4d75…`, from sources that still had the null check.
+* **00:50 AEST: `eb57acad…` (x86-64) and `b9a99066…` (i686)**, after the check was removed. They are byte-identical to `a2`, the players that the oracle, picture, frame-log and timing flights above used.
+* The previous players, beta-3's `20a5b091…` and `88582f5e…` (the 21:17 install of 11 December), are kept in `.local/rewrite3-finish-20261211/previous-installed/`.
+* The menu launcher `~/.local/share/applications/gpolice-recomp.desktop` was not changed. It still sets `GP_RESIDENT_WORLD=1`, which is now the default and harmless.
+
+**Not touched.** `build/GPoliceNative.ini` and the saves were not read or changed; every flight used its own HOME, XDG tree, INI and saves. No game of the user's was running. Nothing was committed.
+
+**Next.** The render thread (Variant A in [the 4K/1080p study](FRAMERATE-4K-1080P-20261211.md#a-render-thread-now-and-after-a-gpu-resident-world)), in its own session on `beta-3`.
 
 <a id="blur-intensity"></a>
 ## 11 December 2026 · Blur Intensity slider, with the Remastered blur twice as strong by default

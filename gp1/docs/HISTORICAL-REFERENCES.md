@@ -14,6 +14,11 @@ SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
 SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
+<a id="ref-f56270895376"></a>
+**`../ROADMAP.md#optimisation-review-20261213`**
+
+SHA-256 `e8cbc7ae7be450b980d59470598b28e6e623301dffa8728f03a159b81028dd16`.
+
 <a id="ref-14313e6c9452"></a>
 **`../ROADMAP.md#t43-follow-up-after-beta-2`**
 
@@ -233,6 +238,11 @@ SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
 
 SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
 
+<a id="ref-5d875a7adacb"></a>
+**`docs/DEVELOPMENT.md#installed-20261212b`**
+
+SHA-256 `def21a238108d0ef51b70bef017a675d2be9cb1d602920971cf129243423756d`.
+
 <a id="ref-47411f9492fa"></a>
 **`docs/DEVELOPMENT.md#merged-20261211`**
 
@@ -258,6 +268,11 @@ SHA-256 `35cb301190e889b6213d9fa363ef05cba184dfb7689b1dc5465d37bf03c536ea`.
 
 SHA-256 `35cb301190e889b6213d9fa363ef05cba184dfb7689b1dc5465d37bf03c536ea`.
 
+<a id="ref-352266561480"></a>
+**`docs/FLIGHT-BLUR.md#on-by-default--13-december-2026`**
+
+SHA-256 `1fac8505af3cf3473f5c06e5bd6580990ca9f33c02b190d5cdb417e98d7e04e2`.
+
 <a id="ref-03a41be948f6"></a>
 **`docs/FLIGHT-BLUR.md#speed-scaled-flight-blur--10-december-2026`**
 
@@ -277,6 +292,11 @@ SHA-256 `3fda596abf4ba405bd1604c20d9d041e6ef6e27d3d35561e8d6c7a6ee61a6312`.
 **`docs/HANDOFF.md`**
 
 SHA-256 `03636d0e189b5de5581044090958e4d5bed5dec99463845898be9998ba0b5026`.
+
+<a id="ref-fe35ee0d8531"></a>
+**`docs/LEGACY-HARDWARE.md`**
+
+SHA-256 `ec1a8480ec0d3b4e6a6a40985ec58c2f37b8f19ca8629dab358d5470313bdf29`.
 
 <a id="ref-e35345e28bf1"></a>
 **`docs/LIFTED-REGISTERS.md`**

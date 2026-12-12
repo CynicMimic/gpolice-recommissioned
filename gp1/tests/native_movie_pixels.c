@@ -32,6 +32,9 @@ static int write_memory(void *unused,uint32_t a,const void *data,size_t size){(v
 static void word(uint32_t a,uint32_t v){for(unsigned i=0;i<4;i++)memory[a+i]=(uint8_t)(v>>(i*8));}
 static void entry(uint32_t a,uint32_t eax,uint32_t edx){uint32_t result;assert(gp_native_movie_entry(a,eax,edx,&result));}
 int main(int argc,char **argv){
+    /* The swap override reads each presentation; with the render thread it
+     * runs there, and no frame ahead makes it finish before present returns. */
+    assert(setenv("GP_RENDER_THREAD_AHEAD","0",1)==0);
     unsigned samples=argc>1?(unsigned)strtoul(argv[1],NULL,10):0;assert(SDL_Init(SDL_INIT_VIDEO)==0);
     gp_render_options options={samples,0,GP_RENDER_NEAREST,1,0};assert(gp_render_configure(&options)&&gp_render_prepare_window());
     SDL_Window *window=SDL_CreateWindow("Native original-movie presentation fixture",0,0,160,120,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);assert(window&&gp_render_open(window));

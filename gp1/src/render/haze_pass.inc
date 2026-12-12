@@ -224,6 +224,6 @@ int gp_render_haze_opaque_end(void){
     }
     gl_Disable(GL_POLYGON_OFFSET_FILL);gl_Disable(GL_SCISSOR_TEST);gl_Disable(GL_STENCIL_TEST);gl_StencilMask(0xff);gl_DepthFunc(GL_LEQUAL);
     gl_UseProgram(r.program);gl_BindVertexArray(r.vao);haze.composited=1;
-    if(gl_GetError()!=GL_NO_ERROR)return fail("World haze coverage composite failed");
+    if(!check_gl("world haze coverage composite"))return fail("World haze coverage composite failed");
     return 1;
 }

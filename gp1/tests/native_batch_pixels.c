@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { W=80,H=60,FRAMES=9 };
+enum { W=80,H=60,FRAMES=11 };
 static const float black[3]={0,0,0};
 static const uint8_t no_fog[3]={0,0,0};
 /* Bit 0 disables adjacent-material batching; bit 1 disables ordered streaming. */
@@ -40,6 +40,37 @@ static void triangle_packet(const gp_render_material *material,size_t vertices,
     for(size_t i=0;i<indices;i++)ix[i]=i<indices-3?0:(uint32_t)(i-(indices-3));
     assert(gp_render_draw_material(material,0,v,vertices,ix,indices,1,no_fog));
     free(ix);free(v);
+}
+/* Resident runs (12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs):
+ * the same faces as runs of fans (gp_render_draw_fans) or one
+ * gp_render_draw_material each. 2,600 faces of three and four corners cross
+ * the batch's vertex cap; the first run joins a batch opened by an equal
+ * quad, another texture interrupts, and a fogged translucent run follows. */
+enum { FAN_FACES=2600 };
+static gp_render_vertex fan_corners[FAN_FACES][4];
+static void fan_faces(int as_fans,uint32_t texture_a,uint32_t texture_b){
+    static const uint32_t fan[6]={0,1,2,0,2,3};
+    const uint8_t fog_color[]={20,30,220};
+    unsigned seed=12345;
+    for(unsigned f=0;f<FAN_FACES;f++)for(unsigned c=0;c<4;c++){
+        seed=seed*1103515245u+12345u;
+        const float x=(float)(5+(seed>>8)%70),y=(float)(5+(seed>>16)%50);
+        fan_corners[f][c]=(gp_render_vertex){x,y,.5f,1,(float)(c&1),(float)(c>>1),
+            {(uint8_t)(seed>>4),(uint8_t)(seed>>12),(uint8_t)(seed>>20),(uint8_t)(128+(seed>>25))}};
+    }
+    quad(&opaque,texture_a,2,2,10,10,90,90,90,255);
+    for(unsigned f=0;f<FAN_FACES;){
+        const int translucent=f>=2400;
+        const gp_render_material *m=translucent?&alpha:&opaque;
+        const float visibility=translucent?.4f:1;const uint8_t *fog=translucent?fog_color:no_fog;
+        if(f==64)quad(&opaque,texture_b,60,40,70,50,255,255,255,255);
+        gp_render_fan run[64];size_t n=0;
+        const unsigned end=f+64<=FAN_FACES?f+64:FAN_FACES;
+        for(;f<end&&(f>=2400)==translucent;f++)run[n++]=(gp_render_fan){fan_corners[f],3u+(f&1)};
+        if(as_fans)assert(gp_render_draw_fans(m,texture_a,run,n,visibility,fog));
+        else for(size_t i=0;i<n;i++)
+            assert(gp_render_draw_material(m,texture_a,run[i].vertices,run[i].count,fan,(run[i].count-2)*3,visibility,fog));
+    }
 }
 static void end_capture(unsigned mode,unsigned frame){
     assert(gp_render_end());
@@ -168,6 +199,26 @@ static void run(SDL_Window *window,unsigned mode){
     end_capture(mode,8);
     assert(pixel(mode,8,45,25)[2]>100);
 
+    /* Runs of fans match one draw per face: packets, draws, triangles and pixels. */
+    {
+        const uint8_t white[]={255,255,255,255},green[]={0,255,0,255};
+        uint32_t texture_a=gp_render_texture_rgba(1,1,white,sizeof white,0);
+        uint32_t texture_b=gp_render_texture_rgba(1,1,green,sizeof green,0);
+        assert(texture_a&&texture_b);
+        gp_render_info one[2],two[2];
+        assert(gp_render_get_info(&one[0])&&gp_render_begin(GP_RENDER_GAME,W,H,black));
+        fan_faces(0,texture_a,texture_b);end_capture(mode,9);assert(gp_render_get_info(&one[1]));
+        assert(gp_render_get_info(&two[0])&&gp_render_begin(GP_RENDER_GAME,W,H,black));
+        fan_faces(1,texture_a,texture_b);end_capture(mode,10);assert(gp_render_get_info(&two[1]));
+        assert(one[1].submitted_packets-one[0].submitted_packets==two[1].submitted_packets-two[0].submitted_packets);
+        assert(one[1].submitted_packets-one[0].submitted_packets==FAN_FACES+2);
+        assert(one[1].draw_calls-one[0].draw_calls==two[1].draw_calls-two[0].draw_calls);
+        assert(one[1].triangles-one[0].triangles==two[1].triangles-two[0].triangles);
+        assert(memcmp(captures[mode][9],captures[mode][10],sizeof captures[mode][9])==0);
+        assert(gp_render_texture_release(texture_a));
+        assert(gp_render_texture_release(texture_b));
+    }
+
     /* A completed queue must not leak into the following clear frame. */
     assert(gp_render_begin(GP_RENDER_GAME,W,H,black));
     assert(gp_render_end());
@@ -183,11 +234,12 @@ static void deferred_error(SDL_Window *window,int stream_enabled){
     assert(gp_render_configure(&options)&&gp_render_open(window));
     assert(gp_render_begin(GP_RENDER_GAME,W,H,black));
     quad(&opaque,0,5,5,25,25,255,0,0,255); /* Valid; stays queued. */
-    typedef void (*enable_fn)(unsigned int);
-    enable_fn gl_enable=(enable_fn)SDL_GL_GetProcAddress("glEnable");
-    assert(gl_enable);
-    gl_enable(0xffffffffu); /* Inject GL_INVALID_ENUM before the queued flush. */
-    assert(!gp_render_end());
+    /* Inject GL_INVALID_ENUM before the queued flush, through the renderer's
+     * own table. Called directly, the error fails the end at once; recorded
+     * for the render thread, the frame's presentation reports it
+     * (docs/RENDER-THREAD.md#errors; this fixture runs with no frame ahead). */
+    gp_render_debug_inject_gl_error();
+    if(gp_render_end())gp_render_present();
     assert(strstr(gp_render_error(),"OpenGL error"));
     assert(!gp_render_begin(GP_RENDER_GAME,W,H,black));
     assert(strstr(gp_render_error(),"Previous native batch submission failed"));
@@ -198,6 +250,8 @@ static void deferred_error(SDL_Window *window,int stream_enabled){
     gp_render_close();
 }
 int main(void){
+    /* Each presentation completes before the next step checks it. */
+    assert(setenv("GP_RENDER_THREAD_AHEAD","0",1)==0);
     assert(SDL_Init(SDL_INIT_VIDEO)==0);
     gp_render_options options={0,0,GP_RENDER_NEAREST,1,0};
     assert(gp_render_configure(&options)&&gp_render_prepare_window());
@@ -210,5 +264,6 @@ int main(void){
     deferred_error(window,0);
     SDL_DestroyWindow(window);SDL_Quit();
     puts("Native batch pixels: exact RGB equality across batch and stream modes, ordered states, independent caps, oversized packet, lifecycle and deferred error passed");
+    puts("Native batch pixels: runs of fans equal one draw per face in packets, draws, triangles and pixels in every mode");
     return 0;
 }

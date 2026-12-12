@@ -38,6 +38,13 @@
 FUNCTIONS(DECLARE)
 #undef DECLARE
 
+/* The render thread (render_queue.inc) points this table at its recording
+ * stubs while it owns the context, and back at the driver afterwards. */
+void gp_smaa_dispatch(void *(*lookup)(const char *name)){
+#define LOOKUP(ret,name,args) *(void **)(&p##name)=lookup("gl" #name);
+    FUNCTIONS(LOOKUP)
+#undef LOOKUP
+}
 typedef struct {GLuint texture,framebuffer;int width,height;} pass_target;
 static struct {GLuint program[3],vao,area,search;GLint metrics[3];pass_target target[3];int ready;} s;
 static int fail(char *error,size_t size,const char *message){if(size)snprintf(error,size,"%s",message);return 0;}

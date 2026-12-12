@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Entry hook for the model-path oracle (Rewrite 2 step 1, 9 December 2026).
 
-Adds one branch at the entry of the lifted transform routine 4875B8, after its
-register locals. With GP_MODEL_ORACLE unset the branch returns 0 and the
+Adds one branch at the entry of the lifted transform routine 4875B8 and of the
+face routine 489434 (Rewrite 3 stage A2, 11 December 2026: native face
+processing, src/native_faces.c), after their register locals. With
+GP_MODEL_ORACLE unset and the native routines off the branch returns 0 and the
 routine runs as before. Runs before integrate_register_handoffs.py, which adds
 the audited 'publish' wrapper for the call (evidence/lifted-native-handoffs.json).
 See docs/FRAMERATE-REWRITES.md. Idempotent; no executable-code writes."""
@@ -12,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DECL = 'int gp_model_oracle_enter(uint32_t entry, void (*body)(void));\n'
-HOOKS = ('4875B8',)
+HOOKS = ('4875B8', '489434')
 
 
 def integrate(directory):
