@@ -40,6 +40,7 @@ void gp_render_ground_textures(int enabled);
 #include "render/movie_frame.h"
 #include "render/fps_overlay.h"
 #include "render/shadows/native_shadow_live.h"
+#include "render/weapon_fx.h"
 #include "resource_overrides.h"
 #include <SDL2/SDL.h>
 #include <errno.h>
@@ -138,6 +139,23 @@ static void mouse_settings_applied(const GPConfig *accepted,void *context) {
     gp_render_bloom_shortcut(gp_sdl_scancode(gp_config_int(&config,"DebugKey","Bloom")),gp_input_bloom_down);
     gp_keyboard_configure(&config);gp_keyboard_config_loaded();
 }
+/* [Graphics] Effects as the level the effects module runs at: 0 original,
+ * 1 low, 2 medium. Medium needs the full renderer; on the legacy renderer the
+ * menu greys it out and a saved medium runs as low, with the reason logged
+ * once per change (docs/WEAPON-EFFECTS.md#setting). */
+static int effects_level(const GPConfig *c) {
+    static int reported=-1;
+    const char *value=gp_config_string(c,"Graphics","Effects");
+    int level=!strcmp(value,"medium")?2:!strcmp(value,"low")?1:0;
+    const int legacy=gp_render_is_legacy();
+    if(level==2&&legacy)level=1;
+    const int state=legacy&&!strcmp(value,"medium");
+    if(state!=reported){
+        if(state)fprintf(stderr,"[effects] Effects = medium needs the full renderer; the legacy renderer runs low\n");
+        reported=state;
+    }
+    return level;
+}
 static int graphics_settings_apply(const GPConfig *next,char *error,size_t size) {
     int legacy=gp_render_is_legacy();
     static int resources_dirty;
@@ -175,6 +193,7 @@ static int graphics_settings_apply(const GPConfig *next,char *error,size_t size)
     gp_hud_text_configure(gp_config_int(next,"HUD","Remastered")&&!gp_hud_art_enabled()&&gp_config_int(next,"HUD","VectorText"),gp_config_int(next,"HUD","TextStrokePercent"));
     gp_map_text_configure(gp_config_int(next,"HUD","Remastered")&&gp_config_int(next,"HUD","ScaleMap"));
     gp_fps_overlay_configure(gp_config_int(next,"Overlay","ShowFPS"),100,1);
+    gp_weapon_fx_configure(effects_level(next));
     config=*next;resources_dirty=0;if(size)*error=0;return 1;
 }
 static void add_controller_mappings(const char *file,int optional) {
@@ -433,6 +452,7 @@ static int run_game(int argc, char **argv) {
             gp_config_int(&config,"Shadows","Setting")==1?255:(unsigned)(gp_config_int(&config,"Shadows","OpacityPercent")*255+50)/100)){
             fprintf(stderr,"[native-shadow] Invalid native shadow settings\n");return 64;
         }
+        gp_weapon_fx_configure(effects_level(&config));
         if(!gp_frontend_images_attach(&memory)){fprintf(stderr,"[native-frontend] Cannot attach native image resources\n");return 3;}
         if(!gp_native_movie_attach(&memory,gp_config_int(&config,"Movies","ScaleToHeight"))){fprintf(stderr,"[native-movie] Cannot attach native movie output\n");return 3;}
         if(!gp_fps_overlay_configure(gp_config_int(&config,"Overlay","ShowFPS"),100,1))return 64;

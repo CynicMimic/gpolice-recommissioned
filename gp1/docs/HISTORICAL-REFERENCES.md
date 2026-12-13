@@ -14,6 +14,11 @@ SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
 SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
+<a id="ref-8d754bd6628b"></a>
+**`../ROADMAP.md#legacy-glow-20261213`**
+
+SHA-256 `78bba9f0fc57307aa851a0cc9edf5b5ad9baf3224a0638869b54312ca3c8451d`.
+
 <a id="ref-f56270895376"></a>
 **`../ROADMAP.md#optimisation-review-20261213`**
 
@@ -218,6 +223,11 @@ SHA-256 `e8e1eb1be296feffdb8cc5a1d5bfd762918975c0d1d9a3cd81474b6557c88956`.
 
 SHA-256 `9c87713b07b60b3f077c1b3071b671b956dae59b87b07e4223adfc9f0afb20fc`.
 
+<a id="ref-70b55974cae9"></a>
+**`docs/DEVELOPMENT.md#effects-levels-installed-20261213`**
+
+SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
+
 <a id="ref-ec8b19858f8d"></a>
 **`docs/DEVELOPMENT.md#installed-20261210b`**
 
@@ -248,6 +258,11 @@ SHA-256 `def21a238108d0ef51b70bef017a675d2be9cb1d602920971cf129243423756d`.
 
 SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
 
+<a id="ref-5b0d5d71788b"></a>
+**`docs/DEVELOPMENT.md#missile-effects-installed-20261214`**
+
+SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
+
 <a id="ref-7c4eff562e21"></a>
 **`docs/DEVELOPMENT.md#t43-usb-v7`**
 
@@ -257,6 +272,11 @@ SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
 **`docs/DEVELOPMENT.md#t43-usb-v7-results`**
 
 SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
+
+<a id="ref-4c1101eff6b0"></a>
+**`docs/DEVELOPMENT.md#weapon-effects-installed-20261213`**
+
+SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
 
 <a id="ref-dcbc540f5793"></a>
 **`docs/FLIGHT-BLUR.md`**
@@ -1885,5 +1905,10 @@ SHA-256 `e0c8ae82330d44e249d4636f74fae8faf491f39ba4ece29fbb618f777858e973`.
 **`src/render/smoke_catalog.h`**
 
 SHA-256 `c090f81242908decf696ad4d14162c251f6cfd4fd0d3f7ed5d29aa9606eb0e93`.
+<a id="ref-2656f52f7b4d"></a>
+**`src/render/weapon_fx_catalog.h`**
+
+SHA-256 `a6680653e6cde1619e3f85e000af09e8ffcb889a2485901f46e8f81948b57741`.
+
 <a id="ref-95eebe6b11da"></a>
 **`third_party/pcrecomp/runtime/win32hle/mss.c`**

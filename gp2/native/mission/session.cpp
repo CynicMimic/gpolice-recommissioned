@@ -152,7 +152,7 @@ void Session::reset(bool briefing) {
     // slots for the wider area.
     auto traffic=civilian_config_;
     traffic.capacity=woj::mission::civilian_capacity(density_capacity(civilian_config_.capacity,traffic_density_),civilian_range_);
-    scenario=Scenario(source_.script,source_.objectives,source_.profiles,&collision_,!source_.cinematic,&traffic,difficulty_,play_entry_);
+    scenario=Scenario(source_.script,source_.objectives,source_.profiles,&collision_,!source_.cinematic,&traffic,difficulty_,play_entry_,source_.custom_required);
     scenario.setCivilianRange(civilian_range_);scenario.setCivilianSight(civilian_sight_);
     loading_drawables_=false;
     scenario.cinematic=source_.cinematic;
@@ -178,6 +178,8 @@ void Session::reset(bool briefing) {
     panel.screen=briefing?Screen::briefing:Screen::flight;
     panel.briefing=brief_;panel.title=source_.title;
     panel.weapon_names=source_.weapon_names;
+    panel.gp1_layout=source_.gp1_hud;
+    if(source_.custom_required>=0)panel.custom_debrief=debrief_;
     next_message_=0;radio_fields_=0;pending_.clear();pending_training_.reset();audio_.restart();
     if (briefing) audio_.play("briefing",.94,true);
     const auto& player=scenario.actors.at(scenario.player_id);
@@ -228,6 +230,13 @@ void Session::transfer_player() {
     if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.string());
     collision_.weapon_assets=WeaponAssets::load(mounts);
     flight.set_vehicle(a.model);
+    if(source_.custom_required>=0) {
+        std::ifstream labels(assets_dir_/("weapons-"+std::to_string(a.model)+".txt"));
+        panel.weapon_names.clear();
+        for(std::string line;std::getline(labels,line);)panel.weapon_names.push_back(line);
+        panel.external=false;
+        panel.radar={};
+    }
     for(std::size_t i=0;i<world_.regions.size();++i) {
         const auto& b=world_.regions[i].play_bounds;
         if(a.spawn.x>=b.min.x && a.spawn.x<=b.max.x && a.spawn.z>=b.min.z && a.spawn.z<=b.max.z) {enter_region(int(i));break;}
@@ -1081,6 +1090,8 @@ void Session::report(std::ostream& os) const {
         os<<" berths "<<std::count_if(scenario.berths.begin(),scenario.berths.end(),[](const auto& b){return b.visited;})
           <<'/'<<scenario.berths.size()<<" dock_start "<<flight.dock_start<<" camera_setup "<<flight.camera_distance<<','<<flight.camera_height
           <<','<<flight.camera_tilt<<" flash_start "<<panel.dock_flash_start;
+    if(source_.custom_required>=0)
+        os<<" model "<<collision_.player_model<<" hud "<<(panel.first_game_hud(flight.inventory.vehicle)?"GP1":"GP2");
     os<<" audible "<<audio_.audible_frames<<" result "<<int(scenario.result)<<" events";
     for (int i:scenario.fired) os<<" "<<i;
     os<<" messages";

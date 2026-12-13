@@ -24,6 +24,9 @@ def desktop(dest):
     from gi.repository import Gio
     entry=Gio.DesktopAppInfo.new("gped.desktop")
     assert entry and Path(entry.get_filename())==dest/"home/share/applications/gped.desktop"
+    icon=dest/"home/share/icons/hicolor/256x256/apps/gped.png"
+    assert entry.get_string("Icon")==str(icon)
+    assert icon.read_bytes()==(dest/"Installed GPed/assets/icons/gped.png").read_bytes()
     project=dest/"Installed GPed/examples/gped/gate-watch.gped"
     assert entry.launch([Gio.File.new_for_path(str(project))],None)
     limit=time.monotonic()+40

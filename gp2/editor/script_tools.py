@@ -20,6 +20,8 @@ def index(source):
         elif op=="when" and len(words)>=3:
             event_lines[len(event_lines)]=(number,words[1])
             spec=TESTS.get(words[2],(0,""))[1];args=words[3:]
+        elif op == "transfer":
+            args=words[2:];spec="e"
         elif op in ACTIONS:
             spec=ACTIONS[op][1];args=words[1:]
         else:continue

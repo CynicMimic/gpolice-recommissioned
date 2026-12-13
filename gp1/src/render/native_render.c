@@ -117,6 +117,7 @@ static void bloom_input_frame(void);
 static int world_effects_uses_texture(uint32_t);
 static void bloom_close(void);
 static void shutter_close(void);
+static void fx_light_close(void);
 static void shutter_begin(void);
 static void shutter_legacy_frame(void);
 static void shutter_texture(GLuint texture,GLint format,int w,int h);
@@ -532,6 +533,7 @@ void gp_render_close(void){
     cockpit_close();
     smoke_close();
     shutter_close();
+    fx_light_close();
     bloom_close();
     }
     haze_close();
@@ -610,7 +612,7 @@ static int render_begin(gp_render_phase phase,int logical_width,int logical_heig
     int width=r.info.drawable_width,height=r.info.drawable_height;
     if(width<=0 || height<=0)return fail("Drawable is empty");
     unsigned samples=phase==GP_RENDER_GAME?r.options.msaa:0;
-    if(!make_target(&r.resolved,width,height,0,r.options.smaa||(phase==GP_RENDER_FRONTEND&&gp_render_crt_enabled()),!samples&&gp_render_shutter_enabled()) || (samples && !make_target(&r.multisample,width,height,(int)samples,1,0)))return 0;
+    if(!make_target(&r.resolved,width,height,0,r.options.smaa||(phase==GP_RENDER_FRONTEND&&gp_render_crt_enabled()),!samples&&(gp_render_shutter_enabled()||gp_render_fx_lights_available())) || (samples && !make_target(&r.multisample,width,height,(int)samples,1,0)))return 0;
     r.info.samples=samples;r.info.logical_width=logical_width;r.info.logical_height=logical_height;
     gp_render_fit_view(width,height,phase,&r.info.x,&r.info.y,&r.info.width,&r.info.height);
     gl_BindFramebuffer(GL_FRAMEBUFFER,samples?r.multisample.framebuffer:r.resolved.framebuffer);
@@ -818,6 +820,7 @@ static int upload_geometry(const gp_render_vertex *vertices,size_t vertex_count,
 }
 #include "flight_shutter.inc"
 #include "bloom_pass.inc"
+#include "fx_light_pass.inc"
 #include "haze_pass.inc"
 #include "legacy_haze.inc"
 #include "smoke_pass.inc"
@@ -930,6 +933,8 @@ void gp_render_suppress_draws(int enabled){
     scoped_draw_suppression=!!enabled;if(enabled)scoped_suppressed_packets=0;
 }
 unsigned gp_render_suppressed_draws(void){return scoped_suppressed_packets;}
+static gp_render_suppressed_observer suppressed_observer;
+void gp_render_observe_suppressed(gp_render_suppressed_observer observer){suppressed_observer=observer;}
 #include "ground_textures.inc"
 static int draw_packet_substituted(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]);
 static int draw_packet(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]){
@@ -946,13 +951,17 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
        (material->cutout!=0 && material->cutout!=1) ||
        (material->surface_decal!=0 && material->surface_decal!=1) ||
        !isfinite(material->ui_emission_gain) || material->ui_emission_gain<0 || material->ui_emission_gain>1 ||
-       !isfinite(material->emission_gain) || material->emission_gain<0 || material->emission_gain>1 ||
+       !isfinite(material->emission_gain) || material->emission_gain<0 || material->emission_gain>GP_RENDER_EMISSION_MAX ||
        !vertices || !indices || vertex_count<(primitive==GL_LINES?2:3) || vertex_count>1048576 ||
        !index_count || index_count%(primitive==GL_LINES?2:3) || index_count>INT_MAX)return fail("Unsupported native draw packet");
     GLuint object=texture?texture_object(texture):r.white;if(!object)return fail("Unknown or stale native texture handle");
     for(size_t i=0;i<vertex_count;i++){const gp_render_vertex *v=&vertices[i];if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->depth)||v->depth<0||v->depth>1||!isfinite(v->reciprocal_w)||v->reciprocal_w<=0||!isfinite(v->u)||!isfinite(v->v))return fail("Invalid native vertex");}
     for(size_t i=0;i<index_count;i++)if(indices[i]>=vertex_count)return fail("Native index exceeds vertex array");
-    if(scoped_draw_suppression){scoped_suppressed_packets++;return 1;}
+    if(scoped_draw_suppression){
+        scoped_suppressed_packets++;
+        if(suppressed_observer)suppressed_observer(material,vertices,vertex_count,visibility,fog_rgb);
+        return 1;
+    }
     if(hud_layout.group && !hud_layout.replaying)
         return hud_layout_capture(primitive,material,texture,vertices,vertex_count,indices,index_count,visibility,fog_rgb);
     gp_render_vertex hud_vertices[4];gp_render_material hud_material;
@@ -1099,7 +1108,7 @@ int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,cons
         (material->depth_test==0||material->depth_test==1)&&(material->depth_write==0||material->depth_write==1)&&
         (material->cutout==0||material->cutout==1)&&(material->surface_decal==0||material->surface_decal==1)&&
         isfinite(material->ui_emission_gain)&&material->ui_emission_gain>=0&&material->ui_emission_gain<=1&&
-        isfinite(material->emission_gain)&&material->emission_gain>=0&&material->emission_gain<=1;
+        isfinite(material->emission_gain)&&material->emission_gain>=0&&material->emission_gain<=GP_RENDER_EMISSION_MAX;
     if(shared&&!owner())return 0;
     /* same: the open batch's primitive, material, visibility and fog are this
      * run's (true once a face of the run has been appended). */

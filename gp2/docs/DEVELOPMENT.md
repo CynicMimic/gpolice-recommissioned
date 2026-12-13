@@ -1,5 +1,32 @@
 # Weapons of Justice public development record
 
+<a id="gped-combined-20261213"></a>
+
+## 13 December 2026 · Combined GPed maps and standalone play
+
+The `beta-3` branch carries this work. It is not a release; `main` still holds the Beta 2 source.
+
+* **One map, both games.** GPed starts from one blank city or orbital sector and authors a portable mission (project format 2) with shared resources, vehicle handovers and custom objectives. A map can place the first game's PC scenery beside the sequel's actors. One instance of the Weapons of Justice native player runs the finished mission, so a handover keeps a single clock, collision world, objective state and active vehicle ([handbook](GPED.md), [technical guide](GPED-IMPLEMENTATION.md), [commands](GPED-COMMANDS.md)).
+* **Custom Maps browser.** `./play --custom-maps` and `./GPed --maps` list portable `.gped` files, preview their briefing, equipment and objectives and start a private flight ([custom_browser.py](../editor/custom_browser.py)). Maps play apart from campaign progress.
+* **Instruments.** On Auto, the Havoc and Venom fly with GP1-style instruments; GP2 can be chosen, and specialist vehicles keep their own HUD. The GP1 option is an adaptation using PC shield artwork and native readings. It does not reproduce the PC simulation or every original HUD element.
+* **Setup.** The [setup script](../tools/beta2/setup.py) selects the editor only when both games are present. `--editor` requires both games and GPed; `--without-editor` keeps the custom browser and compiler and leaves out the authoring window.
+* **Owners.** [custom_maps.py](../editor/custom_maps.py) checks availability, builds the blank environment, selects vehicle resources, validates objectives and writes the custom sidecars. [custom_ui.py](../editor/custom_ui.py) owns the New and Mission settings dialogs, and [catalogue.py](../editor/catalogue.py) collects resources from both libraries. [session.cpp](../native/mission/session.cpp) ties the compiled data to the simulation, instruments and replay reports.
+* **Samples.** [Relay shift](../examples/gped/relay-shift.gped) and [Outer beacon](../examples/gped/outer-beacon.gped).
+
+**Checks.** Media: the PC OEM v1.19.2 data and the English PAL disc SCES-01625. `python3 -B gp2/verification/gped-custom-maps.py --flight`, run from the repository root, passed on the 64-bit and 32-bit players. Each flight used a private home and XDG locations, a dedicated absolute settings file, private saves, offscreen SDL, dummy audio, software OpenGL, a 640 × 480 window and blur off. The input sequence was `run 20 0`, `snap start`, `run 70 1`, `snap before`, `run 45 1`, `snap middle`, `run 100 1`, `snap last`, and successful flights also ran the native no-input success tail.
+
+| Replay | Observed |
+| --- | --- |
+| Relay shift | GP1 relay scenery, a deployed PAL aircraft with a scripted attack order and a Havoc using GP1-style instruments. After the handover, Rhino model 782 used its own HUD and received the depot waypoint. Objective 1 complete and 2 active at field 135; both complete at 235. Final result 1. |
+| Outer beacon | Corsair model 953 with its own instruments in a sector without source scenery. Final result 1. |
+| Raptor variant | An early success action did not end the mission. Model 3483 took over, kept the waypoint and finished both required tasks. |
+| Timer | An optional failure and an early success request left the required task active at field 90. The two-second flag condition completed it by field 135 and the mission succeeded. |
+| Venom | Model 3365 with GP1-style instruments, no objectives and no automatic victory. |
+
+A player-only tree without the authoring modules refused authoring, and its browser and compiler played the same Relay shift file to success. The first game's player still reached its frontend, and the sequel still loaded an unmodified campaign mission with its original events and objectives. The version 1 sample projects still pass `GPed --check`.
+
+**Not checked.** Packaging and a package installation from end to end, real upgrades and player-only installs. A real window manager, embedded gameplay in the editor, mouse capture, a controller, long missions and full campaign play. Sight lines blocked by buildings inside one region, and clearance over complex terrain.
+
 <a id="beta-3-blur-shadows"></a>
 
 ## 11 December 2026 · Speed-scaled flight blur, Blur Intensity, cockpit shadows and hard shadow edges

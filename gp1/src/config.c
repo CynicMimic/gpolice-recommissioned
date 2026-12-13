@@ -130,6 +130,20 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
      * master wins; zero intensity must not disable remastered geometry/art. */
     if(!result&&!seen[find("HUD","Remastered")]&&seen[find("HUD","Phosphor")])
         strcpy(next.values[find("HUD","Remastered")],next.values[find("HUD","Phosphor")]);
+    /* Effects (13 December 2026) is newer than the saved presets, and for a
+     * few hours it was WeaponEffects = original | remastered. An explicit
+     * Effects wins. Otherwise the old key is mapped (remastered is now
+     * medium); an INI with neither that names the Original preset keeps the
+     * original effects, as that preset sets them; every other INI takes the
+     * default. Medium needs the full renderer, so a default that lands on
+     * the legacy renderer is low (docs/WEAPON-EFFECTS.md#setting). */
+    if(!result&&!seen[find("Graphics","Effects")]){
+        char *effects=next.values[find("Graphics","Effects")];
+        if(seen[find("Graphics","WeaponEffects")])
+            strcpy(effects,!strcmp(next.values[find("Graphics","WeaponEffects")],"original")?"original":"medium");
+        else if(!strcmp(next.values[find("Graphics","Preset")],"original"))strcpy(effects,"original");
+        if(!strcmp(effects,"medium")&&gp_config_legacy_renderer(&next))strcpy(effects,"low");
+    }
     /* Explicit Setting wins. Old Enabled=false meant the original projection. */
     if(!result&&!seen[find("Shadows","Setting")]&&seen[find("Shadows","Enabled")])
         strcpy(next.values[find("Shadows","Setting")],gp_config_int(&next,"Shadows","Enabled")?"5":"1");

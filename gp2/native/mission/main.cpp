@@ -1225,11 +1225,16 @@ int run(int argc,char** argv) {
         auto item=[&](Action a,const char* what){return Panel::Item{controls.label(a),what,int(a)};};
         p.items.clear();
         switch(p.screen) {
-        case Screen::briefing: p.items={item(Confirm,loaded_save && !loaded_save->profile && loaded_save->completed==30?"Replay final mission":"Start mission"),item(LoadGame,"Load game"),item(Back,"Quit")};break;
+        case Screen::briefing:
+            if(s.scenario.custom_required>=0) {
+                p.items={item(Confirm,"Start mission"),item(Back,"Quit")};
+                break;
+            }
+            p.items={item(Confirm,loaded_save && !loaded_save->profile && loaded_save->completed==30?"Replay final mission":"Start mission"),item(LoadGame,"Load game"),item(Back,"Quit")};break;
         case Screen::training: p.items={item(Confirm,"Continue")};break;
         case Screen::pause: p.items={item(Pause,"Resume"),item(Restart,"Restart"),item(Quit,"Quit")};break;
         case Screen::result: p.items={item(Restart,s.scenario.cinematic?"Play again":"Fly again"),item(Back,"Exit")};
-            if(woj::debug::campaign_save_available(s,debug_host.kind,debug_host.number)) {
+            if(s.scenario.custom_required<0 && woj::debug::campaign_save_available(s,debug_host.kind,debug_host.number)) {
                 p.items.insert(p.items.begin(),item(SaveGame,"Save game"));
                 p.items.insert(p.items.begin(),item(Confirm,"Continue"));
             }
@@ -1718,6 +1723,10 @@ int run(int argc,char** argv) {
 }
 }
 int main(int argc,char** argv) {
+    if(argc==2 && std::string_view(argv[1])=="--custom-map-version") {
+        std::cout<<"2\n";
+        return 0;
+    }
     try {return run(argc,argv);}
     catch (const WindowClosed&) {return 0;}
     catch (const std::exception& error) {log_fatal_error(error.what());std::cerr<<"Weapons of Justice: "<<error.what()<<"\n";return 1;}

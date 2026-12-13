@@ -38,7 +38,7 @@ add_library(native-render STATIC src/crash_context.c src/render/native_render.c 
   src/render/engine_general_polygon.c src/render/engine_general_polygon_entry.c
   src/render/shadows/project.c src/render/shadows/mask.c src/render/shadows/receiver-mesh.c
   src/render/shadows/native_shadow_mesh.c src/render/shadows/native_shadow_project.c
-  src/render/shadows/native_shadow_collision.c src/render/shadows/native_shadow_live.c src/render/shadows/native_shadow_casters.c
+  src/render/shadows/native_shadow_collision.c src/render/shadows/native_shadow_live.c src/render/shadows/native_shadow_casters.c src/render/weapon_fx.c
   src/render/shadows/vehicle_shadows.c src/render/shadows/vehicle_sources.c src/render/shadows/cockpit_shadows.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c
   src/render/engine_material_state.c src/render/engine_material_resolve.c
@@ -521,6 +521,12 @@ target_include_directories(native-shadow-live-test PRIVATE src/render src/render
 target_link_libraries(native-shadow-live-test PRIVATE hle)
 target_compile_options(native-shadow-live-test PRIVATE -UNDEBUG)
 add_test(NAME native-shadow-live COMMAND native-shadow-live-test)
+# Remastered weapon fire (docs/WEAPON-EFFECTS.md): generated tables and replacement rules.
+add_executable(weapon-fx-test tests/weapon_fx.c src/render/weapon_fx.c)
+target_include_directories(weapon-fx-test PRIVATE src/render)
+target_link_libraries(weapon-fx-test PRIVATE hle m)
+target_compile_options(weapon-fx-test PRIVATE -UNDEBUG)
+add_test(NAME weapon-fx COMMAND weapon-fx-test)
 add_test(NAME native-shadow-source-integration COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_shadow_integration.py")
 add_test(NAME lifted-native-register-handoffs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/integrate_register_handoffs.py" --check)

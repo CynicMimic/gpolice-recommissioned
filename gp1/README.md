@@ -1,5 +1,18 @@
 # G-Police: Recommissioned
 
+**Remastered effects for six weapons · 13–14 December 2026.** **Options → Graphics Setup → Effects** chooses how weapon fire is drawn: **Original**, **Low** or **Medium**. When, where, how large and how long each effect appears is still decided by the original game, so sounds, damage and timing are unchanged, and the colours are the original's.
+- **Original:** the game's own effects, exactly as before.
+- **Low:** the fire of the Cannon, the Rockets and the IR, hypervelocity, Firestreak and Starburst missiles is drawn as animated 3D shapes. Cannon hits burst into sparks that fly off and fall, and leave a spot glowing on the surface. Rockets flash with rays and a star flare. Explosions open with a blast, throw embers and leave a faint afterglow. Missiles trail a ribbon of light.
+- **Medium:** everything in Low, and the hottest part of each effect throws a wide, soft glare, and effects light the walls, ground and craft around them. Medium's glare is part of **Bloom**: with Bloom off, Medium is Low plus the cast light.
+- **Settings:** saved as `[Graphics] Effects = original|low|medium`. A new settings file starts at Medium; the Original preset sets Original and the Low preset Low. The change applies as soon as you select **OK**, also in a mission.
+- **Where it works:** Original and Low on every renderer. Medium needs the full renderer (OpenGL 3.0 or later); on the legacy renderer it is greyed out, and a settings file that says Medium runs as Low there.
+- **How to try the three later missiles:** Mission 1 does not carry them. The [weapons editor](docs/DEBUG-TOOLS.md) adds them in any mission.
+- **Performance (1920 × 1080, every option at maximum, six-core desktop with a GeForce GTX 1660 SUPER):** Original costs nothing, and no level costs anything while no weapon fires. Firing adds about 0.2 to 0.5 ms to a 7.5 ms frame at Low or Medium, and about 1 ms in the worst case found, a stream of missiles exploding close in front.
+- **Limits:** other weapons, smoke and craft engine glows still use the original effects. Sparks, embers and cast light pass through walls. Checked with tests and scripted flights on both builds, at an OpenGL 3.0 ceiling and on the legacy renderer; not yet play-tested.
+- **Building from source:** `scripts/prepare-dev.sh` now also generates `src/render/weapon_fx_catalog.h` from your game data. Run it again before building this update.
+
+[How it works and how it was checked](docs/WEAPON-EFFECTS.md) · [Record](docs/DEVELOPMENT.md#missile-effects-20261213)
+
 **Faster city drawing, a render thread and a GPU frame limit, all on by default · 11–13 December 2026.** The city costs the processor much less now, with the same pictures and game state, checked with captures and frame logs on the 64-bit and 32-bit builds. Each part was measured against the build before it, on the development workstation at Max and 1920 × 1080, in the busiest view ahead over the city on the 64-bit build:
 - **Rewrite 3, finished for this round:** about 32 → 50 frames a second. City blocks draw through a native path, and every other face uses a native face routine. `GP_RESIDENT_WORLD=0` returns to the previous drawing. [Completion](docs/GPU-RESIDENT-GEOMETRY.md#rewrite-3-completion)
 - **A render thread:** about 52 → 59. With two or more CPU threads the game's OpenGL calls run on a second thread, in the same order; with one, the game calls OpenGL itself as before. `GP_RENDER_THREAD=0` turns it off. [Render thread](docs/RENDER-THREAD.md)

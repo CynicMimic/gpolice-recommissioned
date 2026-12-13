@@ -45,7 +45,7 @@ def configure(host=None,message=None):
     d.add_button("Cancel",Gtk.ResponseType.CANCEL);d.add_button("Save locations",Gtk.ResponseType.OK)
     body=pad(dialog_body(d),14);body.set_spacing(7)
     if message:pack(body,label(str(message)))
-    pack(body,label("Choose the installed games to use in GPed. A mixed map needs both libraries."))
+    pack(body,label("GPed and Custom Maps need both installed games, including their native players and original libraries."))
     grid=Gtk.Grid(column_spacing=10,row_spacing=7);pack(body,grid)
     paths=read();entries={}
     for i,(k,caption) in enumerate(FIELDS.items()):

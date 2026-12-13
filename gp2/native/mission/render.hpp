@@ -102,6 +102,11 @@ struct Panel {
     struct DemoBar { double position=0, total=0; bool paused=false; int hover=-1; std::string label; };
     std::optional<DemoBar> demo_bar;
     std::vector<std::string> debug_status;   // short lines at the top left ("REC 0:12", "TIME STOPPED")
+    bool gp1_layout=false;
+    std::string custom_debrief;
+    bool first_game_hud(PlayerVehicle vehicle) const {
+        return gp1_layout && (vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom);
+    }
     std::vector<std::string> weapon_names;
     int radio_speaker = 0;
     unsigned elapsed_fields = 0;

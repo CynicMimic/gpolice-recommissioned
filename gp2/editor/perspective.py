@@ -389,7 +389,12 @@ class Perspective(Gtk.GLArea):
             elif o.get("kind") in ("actor","player"):
                 lib=k;index=o["template"]
                 try:
-                    if "donor_actor" in o:
+                    if o["kind"]=="player" and h.p["version"]==2:
+                        from custom_maps import VEHICLES
+                        from media import kit as vehicle_kit
+                        lib=vehicle_kit("gp2", VEHICLES[h.p["vehicle"]])
+                        index=lib.player
+                    elif "donor_actor" in o:
                         from actors import donor_actor
                         lib,index=donor_actor(o["donor_actor"])
                     rid=u32(lib.script,lib.records[index]+12)

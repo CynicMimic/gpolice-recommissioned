@@ -176,6 +176,27 @@ int gp_render_shutter_enabled(void);
 void gp_render_shutter_pose(const gp_shutter_pose *pose);
 void gp_render_bloom_set_enabled(int enabled);
 int gp_render_bloom_world_end(void);
+/* Remastered effects at the medium level (docs/WEAPON-EFFECTS.md#glare and
+ * #cast-light). Neither exists on the legacy renderer, where the level is low.
+ *
+ * Glare: while enabled, a plain world material may carry an emission gain up
+ * to GP_RENDER_EMISSION_MAX, and the part of the emission above what ordinary
+ * emitters write feeds a second, wide halo. Disabled, nothing changes.
+ *
+ * Cast light: after the opaque world and its haze, multiply the colour already
+ * drawn by one plus the light that reaches each surface. Positions are in the
+ * engine's camera space as the effect module projects them; axis turns each
+ * camera axis into world units, in which radius is given. rgb is the light's
+ * colour times its strength. Returns 1 when there was nothing to do. */
+#define GP_RENDER_EMISSION_MAX 8.f
+#define GP_RENDER_FX_GLARE_GAIN 3.f /* emission gain of a hot effect layer at medium */
+enum { GP_RENDER_FX_LIGHTS=16 };
+typedef struct { float position[3],radius,rgb[3]; } gp_render_fx_light;
+typedef struct { float origin_x,origin_y,focal_x,focal_y,near_z,far_z,axis[3]; } gp_render_fx_view;
+void gp_render_fx_glare_enable(int enabled);
+void gp_render_fx_lights_enable(int enabled);
+int gp_render_fx_lights_available(void);
+int gp_render_fx_lights(const gp_render_fx_view *view,const gp_render_fx_light *lights,unsigned count);
 /* Optional R8 mask follows the original texture UVs; NULL means full image. */
 int gp_render_texture_emission(uint32_t handle,float gain,const uint8_t *mask,size_t bytes);
 /* Separate reviewed interface source; never enables world emission. */
@@ -210,6 +231,13 @@ void gp_render_suppress_draws(int enabled);
 /* Scoped original projection fade. Multiplies vertex alpha; 1 restores OEM state. */
 void gp_render_draw_opacity(float opacity);
 unsigned gp_render_suppressed_draws(void);
+/* Shows each validated packet that suppression holds back to one observer.
+ * A measurement aid: the weapon effects trace uses it to report the size,
+ * blend, visibility and fog the engine gave the shape being replaced
+ * (docs/WEAPON-EFFECTS.md#diagnostics). NULL removes it; nothing is drawn. */
+typedef void (*gp_render_suppressed_observer)(const gp_render_material *material,const gp_render_vertex *vertices,
+                                               size_t vertex_count,float visibility,const uint8_t fog_rgb[3]);
+void gp_render_observe_suppressed(gp_render_suppressed_observer observer);
 /* Independent pairs of logical-pixel endpoints. Uses native OpenGL width-1
  * diamond-exit rasterization (final endpoint excluded). Endpoints scale with
  * the viewport; line width is one physical drawable pixel.

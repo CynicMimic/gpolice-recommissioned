@@ -1,5 +1,12 @@
 # Native weapons editor and level selection
 
+**The weapons editor in scripted flights, 13 December 2026.** The effects of MIS-HYP, MIS-FIRE and MIS-STAR were built and checked by arming them in Mission 1, which does not carry them ([remastered effects](WEAPON-EFFECTS.md#validation-missiles)). The editor itself is unchanged. What a key route needs:
+
+- Give the editor a key in the flight's private settings file, for example `[DebugKey] Weapons = 48` (the scan code of B). Debug inputs start unassigned.
+- In the route: Escape to pause, the editor's key, Down once per row (the editor opens on MIS-IR; one Down is MIS-HYP, two MIS-FIRE, three MIS-STAR), Right once per round, Return to apply, Escape to resume.
+- Weapon Select then reaches the armed missile. With one missile armed, two presses from the Cannon select it (Cannon, Rockets, the armed missile, MIS-IR). With MIS-HYP, MIS-FIRE and MIS-STAR all armed, the presses after Rockets gave MIS-STAR, MIS-FIRE and MIS-HYP in that order.
+- Take a capture after arming and confirm in it that the HUD names the weapon and that its count falls when it fires, before measuring anything. A route step's key name cannot contain a space.
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 **Naming update — 2026-11-07:** the application shortcut is now **G-Police: Recommissioned**.

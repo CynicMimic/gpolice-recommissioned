@@ -55,15 +55,25 @@ def compile_gp2(k,p,changes,stage,sector_skies=None):
     if not p["objects"] and changes.keys()<={k.script_id,k.objective_id}:
         return out
     disc=OverlayDisc(k,changes)
+    unified = p["version"] == 2
+    if unified:
+        from custom_maps import prepare_custom
+        prepare_custom(p, k, disc, out)
     export_world(disc,out/"world.bin",k.route,sector_skies=sector_skies)
-    if any("donor_actor" in o for o in p["objects"].values()):
+    if unified or any("donor_actor" in o for o in p["objects"].values()):
         from hierarchy_assets import export_hierarchies
         from steering_assets import export_mounts
         export_hierarchies(disc,k.group,out/"hierarchy.bin")
         export_mounts(disc,out,k.group)
     export_collision(disc,k.group,k.grid_id,out/"collision.bin")
-    if k.grid:
+    if unified:
+        from steering_assets import export_steering
+        from cockpit_assets import export_cockpit_completion
+        export_steering(disc, out, k.route)
+        export_cockpit_completion(out / "cockpit-completion.bin", disc=disc, group=k.group)
+    elif k.grid:
         export_roads(disc,out,k.route)
+    if k.grid:
         export_ambient(disc,out,k.route)
     return out
 
@@ -125,6 +135,8 @@ def compile_gp1(k,p,changes,stage):
 
 
 def compile_project(p,stage):
+    from custom_maps import require_games
+    require_games()
     validate(p)
     stage=Path(stage).resolve()
     if stage.exists() and any(stage.iterdir()):raise ValueError("Build destination must be empty")
@@ -142,6 +154,9 @@ def compile_project(p,stage):
 
 def linked_assets(p):
     k=source(p);bank=AssetBank(k)
+    if p["version"]==2:
+        from custom_maps import check_objectives
+        check_objectives(p,k)
     def replace(rid,pair):
         flags=(pal().resource_type(k.group,rid)<<16 if k.game=="gp2" else pc().record(k.binding[rid])[2][1])
         bank.changed[rid]=(*pair,flags)
@@ -163,15 +178,23 @@ def linked_assets(p):
     return bank
 
 
-def launch_spec(p,stage,replay=None,captures=None):
+def launch_spec(p,stage,replay=None,captures=None,*,player=False):
     stage=Path(stage).resolve();home=stage/"home";cfgdir=home/"config"
     cfgdir.mkdir(parents=True,exist_ok=True);(stage/"saves").mkdir(exist_ok=True)
     env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(cfgdir),XDG_DATA_HOME=str(home/"data"),
              XDG_STATE_HOME=str(home/"state"),XDG_CACHE_HOME=str(home/"cache"))
-    if p["game"]=="gp2":
+    if p.get("game", "gp2") == "gp2":
         exe=GP2_BINARY
         ini=cfgdir/"GPoliceWOJ.ini"
-        ini.write_text("[Display]\nResolutionMode = fixed\nWidth = 1024\nHeight = 768\nFullscreen = false\n[CRT]\nEnabled = false\n")
+        if player:
+            from libraries import xdg
+            ini=xdg("XDG_CONFIG_HOME",".config")/"gped/CustomMaps.ini"
+            ini.parent.mkdir(parents=True,exist_ok=True)
+        if not player or not ini.exists():
+            ini.write_text("[Config]\nVersion = 1\n[Display]\nResolutionMode = fixed\nWidth = 1024\nHeight = 768\nFullscreen = false\n[CRT]\nEnabled = false\n")
+        if p["version"] == 2:
+            from custom_maps import hud_layout
+            (stage / "mission/custom-hud.txt").write_text(hud_layout())
         env["WOJ_CONFIG"]=str(ini)
         cmd=[exe,"--config",ini,stage/"mission","flight",replay or "",captures or ""]
     else:

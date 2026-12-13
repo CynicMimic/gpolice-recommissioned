@@ -19,10 +19,13 @@ from presentation_assets import decode_texture
 
 from libraries import read as library_settings
 
-prefs=library_settings()
+installed=(ROOT.parent / "installed.json").is_file()
+if installed:
+    DEFAULT_CUE=ROOT.parent / "media/Weapons of Justice.cue"
+prefs={} if installed else library_settings()
 DEFAULT_PC_ROOT=ROOT.parent / "gp1"
 PC_ROOT=Path(os.environ.get("GPED_GP1_ROOT") or prefs.get("gp1_root") or DEFAULT_PC_ROOT).resolve()
-PC_DATA=Path(os.environ.get("GPED_GP1_DATA") or prefs.get("gp1_data") or PC_ROOT/"local/oem-v1.19.2-game-data").resolve()
+PC_DATA=Path(os.environ.get("GPED_GP1_DATA") or prefs.get("gp1_data") or PC_ROOT/("local/oem-disc" if installed else "local/oem-v1.19.2-game-data")).resolve()
 CUE=Path(os.environ.get("WOJ_CUE") or prefs.get("gp2_cue") or DEFAULT_CUE).resolve()
 GP2_BINARY=Path(os.environ.get("WOJ_NATIVE_BINARY") or prefs.get("gp2_binary") or ROOT/"build/woj-native-mission").resolve()
 CELL = 131072

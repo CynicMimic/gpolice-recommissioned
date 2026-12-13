@@ -115,7 +115,10 @@ def display_arguments(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2]==["--custom-maps"]:
+        os.execv(sys.executable,[sys.executable,str(ROOT/"GPed"),"--maps",*sys.argv[2:]])
+    parser = argparse.ArgumentParser(description=__doc__,
+        epilog="Use ./play --custom-maps [FILE.gped] to open the combined map library.")
     route = parser.add_mutually_exclusive_group()
     parser.add_argument("--check-save", action="store_true", help="validate --load and its imported assets without starting a game")
     route.add_argument("--load", metavar="SLOT_OR_FILE", help="load native PC slot 1..4 or a .wojsave file (5 reads a legacy fifth slot)")

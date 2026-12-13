@@ -30,6 +30,7 @@ const GPGraphicsOption gp_graphics_options[GP_GRAPHICS_COUNT]={
  {"Traffic Density","Graphics","TrafficDensity","low|medium|high","Low|Medium|High","Original traffic budget. Takes effect on the next mission load.",0,0},
  {"Lensflare","Graphics","Lensflare","false|true","Off|On","Uses the original lens flare effect.",0,0},
  {"Animated Textures","Graphics","AnimatedTextures","low|normal|high|extreme","Low|Normal|High|Extreme","Uses the original animation and advert selection for each tier.",0,0},
+ {"Effects","Graphics","Effects","original|low|medium","Original|Low|Medium","Low draws weapon fire as animated 3D shapes with sparks and trails. Medium adds glare and cast light.",0,0},
  {"HUD","HUD","Style","original|hd","Original|HD","Changes HUD artwork and text when you apply settings.",0,0},
  {"Menus","Frontend","Style","original|hd-4x3|recommissioned","Original|HD 4:3|Recommissioned","Changes artwork, fonts and monitor presentation when you apply settings.",0,0},
  {"Full Detail","Graphics","FullDetail","false|true","Off|On","Keep full world detail in flight.",0,0},
@@ -56,7 +57,7 @@ static int choice_available(const GPConfig *c,int row,int choice){
  if(row==GP_GRAPHICS_AA && choice>=2)return choice==2?sample2:sample4;
  if(row==GP_GRAPHICS_HAZE && choice==2)return atmospheric_available(c);
  if(!gp_config_legacy_renderer(c))return 1;
- return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2);
+ return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2) && !(row==GP_GRAPHICS_EFFECTS && choice==2);
 }
 int gp_graphics_preset(GPConfig *c,int p){
  if(!c||p<0||p>4)return 0;
@@ -69,6 +70,8 @@ int gp_graphics_preset(GPConfig *c,int p){
  char value[8];snprintf(value,sizeof value,"%d",p+1);set(c,"Shadows","Setting",value);
  set(c,"Graphics","Haze",p>=3&&atmospheric_available(c)?"atmospheric":"original");set(c,"Graphics","TrafficDensity","high");
  set(c,"Graphics","Lensflare","true");set(c,"Graphics","AnimatedTextures","extreme");
+ /* Medium needs the full renderer (docs/WEAPON-EFFECTS.md#setting). */
+ set(c,"Graphics","Effects",!p?"original":p==1||gp_config_legacy_renderer(c)?"low":"medium");
  set(c,"HUD","Style",p?"hd":"original");set(c,"Frontend","Style",p?(gp_config_legacy_renderer(c)?"hd-4x3":"recommissioned"):"original");
  set(c,"Graphics","FullDetail",p?"true":"false");set(c,"Camera","UnlockedDrawDistance","false");
  set(c,"Graphics","Preset",gp_graphics_presets[p]);gp_config_resolve(c);return 1;

@@ -15,7 +15,8 @@ from widgets import *
 from perspective import Perspective
 from canvas import Plan,colour,text_at,PALETTE
 from media import ROOT, CELL, kit, resolve
-from project import load,save,create,entities,source,validate
+from project import load,save,entities,source,validate
+from custom_maps import custom_folder, project_title, require_games
 from terrain import cell_value,location,districts,detail_index
 from mission import parse, statement
 from orbital import scene as space_scene,compounds
@@ -58,6 +59,7 @@ class Studio(Gtk.Window):
         self.list.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
         self.list.get_selection().connect("changed",self.list_select);pack(left,scrolled(self.list,-1,96),True)
         self.donors=pack(left,Gtk.CheckButton(label="Show kit actors and points"))
+        self.donors.set_no_show_all(True)
         self.donors.connect("toggled",lambda w:self.toggle_donors(w.get_active()))
         pack(left,label("Layers","subheading"));grid=pack(left,Gtk.Grid(column_spacing=10,row_spacing=2))
         self.layer_eye={}
@@ -110,7 +112,7 @@ class Studio(Gtk.Window):
         if current!=self.workarea:
             self.workarea=current
             width,height=self.get_size()
-            if width>bounds.width or height>bounds.height:
+            if bounds.width>0 and bounds.height>0 and (width>bounds.width or height>bounds.height):
                 self.resize(min(width,bounds.width),min(height,bounds.height))
         return False
     def scale_changed(self):
@@ -135,6 +137,7 @@ class Studio(Gtk.Window):
         regs=self.regions
         return regs[self.region_id] if regs else None
     def reset_view(self):
+        self.donors.set_visible(self.p["version"]==1)
         self.k=source(self.p);self.regions=districts(self.k,self.p);self.selected="player";self.selection=("player",);self.asset=None;self.actor=None;self.actor_ref=None
         self.region_choice.remove_all()
         for i,r in enumerate(self.regions):
@@ -364,6 +367,10 @@ class Studio(Gtk.Window):
         a=AssetChooser(self,"SHP").run()
         if a:self.asset=a;self.inspector()
     def choose_actor(self):
+        if self.p["version"]==2:
+            actor=AssetChooser(self,"actor").run()
+            if actor:self.actor,self.actor_ref=actor;self.inspector()
+            return
         from actors import mapping, link_actor
         from assets import AssetBank
         from media import media_key
@@ -455,15 +462,15 @@ class Studio(Gtk.Window):
         copies=[]
         def apply(p):
             if any(k not in records or records[k].get("kind")=="player" for k in members):
-                raise ValueError("Import groups of scenery, lamps, actors or waypoints. Player starts and orbital compounds belong to their kit.")
+                raise ValueError("Import groups of scenery, lamps, actors or waypoints. Leave out player starts and orbital compounds.")
             first=records[members[0]]
             for key in members:
                 item=records[key];kind=item.get("kind")
                 layer=self.layer(item)
                 if self.locked[layer] or not self.visible[layer]:raise ValueError(f"Show and unlock {layer} before importing.")
-                if kind=="actor" and any(donor[field]!=p[field] for field in ("game","category","mission")):
-                    raise ValueError("Import actors into a map built from the same game and mission kit.")
-                if kind=="lamp" and not self.k.grid:raise ValueError("Import city lamps into an urban kit.")
+                if kind=="actor" and source(donor)!=source(p):
+                    raise ValueError("Actors need a compatible map environment.")
+                if kind=="lamp" and not self.k.grid:raise ValueError("Place lamps in a city.")
                 table="props" if key in donor["props"] else "lamps" if kind=="lamp" else "objects"
                 new=self.next_id(p,"copy");copies.append(new)
                 values={**item,**{a:target[a]+item[a]-first[a] for a in "xyz"}}
@@ -479,7 +486,7 @@ class Studio(Gtk.Window):
         keys=set(self.selection)
         if not keys or any(self.locked[self.layer(self.scene[k])] for k in keys):return
         if any(k in self.k.entities or k in compounds(self.k) or k.startswith("@") for k in keys):
-            self.notice("Delete works on project additions. The selection includes a kit placement.");return
+            self.notice("The selection includes a player start or another protected map object.");return
         def remove(p):
             for key in keys:
                 table=p["lamps"] if key in p.get("lamps",{}) else p["props"] if key in p["props"] else p["objects"]
@@ -589,7 +596,7 @@ class Studio(Gtk.Window):
                 self.select_many(keys);self.focus()
             pack(i,button("Select placement group",recall))
         pack(i,Gtk.Separator());pack(i,label("Map","subheading"))
-        pack(i,label(("G-Police" if self.p["game"]=="gp1" else "Weapons of Justice")+f'  ·  {self.p["category"].title()} {self.p["mission"]}',"coords"))
+        pack(i,label(project_title(self.p),"coords"))
         pack(i,button("Mission settings…",self.settings))
         pack(i,button("Import placement group…",self.import_group))
         if self.region():pack(i,button("Domes and gates…",self.domes))
@@ -631,7 +638,11 @@ class Studio(Gtk.Window):
         if a:self.change(lambda p:p["props"][self.selected].update(asset=a))
     def material(self):
         target=AssetChooser(self,"TEX",self.k)
-        for w in (target.game,target.route,target.num):w.set_sensitive(False)
+        for w in (target.game,target.route,target.num):
+            w.set_sensitive(False)
+            if self.p["version"]==2:
+                w.set_no_show_all(True)
+                w.hide()
         target.d.set_title("Choose the map material to replace")
         old=target.run()
         if not old:return
@@ -677,7 +688,7 @@ class Studio(Gtk.Window):
         show_reach(fields["radius"])
         pack(body, label("Sky background"))
         sky = pack(body, combo(labels))
-        pack(body, label("Star catalogue · all PAL orbital kits share 371 stars"))
+        pack(body, label("Star catalogue · orbital backgrounds share 371 stars"))
         stars = pack(body, combo(labels))
         remove = d.add_button("Remove sector", 2)
         apply = d.add_button("Apply", Gtk.ResponseType.OK)
@@ -743,6 +754,11 @@ class Studio(Gtk.Window):
         elif result==2:self.change(lambda p:connect(p,self.k,self.region_id,dest.get_active(),wall.get_active(),h.get_value_as_int()))
         d.destroy()
     def settings(self):
+        if self.p["version"]==2:
+            from custom_ui import settings
+            try:settings(self)
+            except (ValueError,OSError) as exc:self.error(exc)
+            return
         d=dialog("Mission settings",self);b=pad(dialog_body(d),14);b.set_spacing(8)
         pack(b,label("Mission title"));title=pack(b,Gtk.Entry());title.set_text(self.p["title"])
         pack(b,label("Briefing"));brief=Gtk.TextView();brief.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
@@ -766,7 +782,7 @@ class Studio(Gtk.Window):
     def check(self):
         try:
             from build import linked_assets
-            validate(self.p);bank=linked_assets(self.p)
+            require_games(editor=True);validate(self.p);bank=linked_assets(self.p)
             self.notice(f"Check passed  ·  {len(self.p['props'])} placed props  ·  {len(self.p['cells'])} painted cells  ·  {len(bank.changed)} linked resources")
         except Exception as e:self.error(e)
     def discard(self):
@@ -776,25 +792,11 @@ class Studio(Gtk.Window):
         result=d.run();d.destroy()
         return result==Gtk.ResponseType.NO or (result==Gtk.ResponseType.YES and self.save())
     def new(self):
-        d=dialog("Create map",self);b=pad(dialog_body(d),14);b.set_spacing(7)
-        g=pack(b,combo(["G-Police","G-Police 2 · Weapons of Justice"],1))
-        cat=pack(b,combo(["Story mission kit","Bonus mission kit"]))
-        n=self.spin(b,"Mission",1,1,30)
-        def update(*_):
-            pc=g.get_active()==0;cat.set_sensitive(not pc);n.set_range(1,35 if pc else 15 if cat.get_active() else 30)
-        g.connect("changed",update);cat.connect("changed",update)
-        mode=pack(b,combo(["New mission on source terrain","New mission with a cleared city","Edit original mission"]))
-        pack(b,label("A kit supplies the native vehicle, sounds, road blocks and actor templates."))
-        d.add_button("Create",Gtk.ResponseType.OK);d.show_all();result=d.run()
+        from custom_ui import create_dialog
         try:
-            if result==Gtk.ResponseType.OK:
-                p=create("gp1" if g.get_active()==0 else "gp2",int(n.get_value()),"bonus" if cat.get_active() and g.get_active() else "story",
-                         original=mode.get_active()==2,blank=mode.get_active()==1)
-                if mode.get_active()==1 and not source(p).regions:raise ValueError("Choose an urban mission for a cleared city")
-                validate(p)
-                if self.discard():self.install(p,None)
-        except Exception as e:self.error(e)
-        d.destroy()
+            p=create_dialog(self)
+            if p and self.discard():self.install(p,None)
+        except (ValueError,OSError) as exc:self.error(exc)
     def install(self,p,path):
         self.debug=None
         self.recovery.clear()
@@ -804,7 +806,10 @@ class Studio(Gtk.Window):
         d=Gtk.FileChooserDialog(title="Save map" if writing else "Open map",transient_for=self,action=action)
         d.add_button("Cancel",Gtk.ResponseType.CANCEL);d.add_button("Save" if writing else "Open",Gtk.ResponseType.OK)
         filt=Gtk.FileFilter();filt.set_name("GPed map projects");filt.add_pattern("*.gped");d.add_filter(filt)
-        d.set_current_folder(str(self.path.parent if self.path else ROOT/"examples/gped"))
+        folder=self.path.parent if self.path else custom_folder()
+        try:folder.mkdir(parents=True,exist_ok=True)
+        except OSError as e:d.destroy();self.error(e);return
+        d.set_current_folder(str(folder))
         if writing:
             d.set_do_overwrite_confirmation(True)
             d.set_current_name(self.path.name if self.path else "Untitled.gped")

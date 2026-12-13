@@ -1,5 +1,31 @@
 # G-Police: Recommissioned directory settings
 
+**13 December 2026 · Effects:** `[Graphics] Effects = original|low|medium` chooses how weapon fire is
+drawn. `low` draws it as animated 3D shapes with sparks, embers and a missile trail, on every renderer;
+`medium` adds glare and cast light and needs the full renderer. The default is `medium`; the Legacy
+template, which is the Original preset, has `original`. On the legacy renderer (`Renderer = legacy`, an
+`OpenGLVersion` below 3.0, or the automatic fallback) a saved `medium` is kept in the file, runs as
+`low`, and the game logs `[effects] Effects = medium needs the full renderer; the legacy renderer runs
+low`. A settings file without the key reads the earlier `WeaponEffects` key if it has one (`original`
+stays `original`, `remastered` becomes `medium`); otherwise it reads as `original` if it names
+`Preset = original` and as `medium` if not; in both cases `medium` becomes `low` on the legacy
+renderer. The file is not rewritten until Graphics Setup is next saved, and `WeaponEffects` is never
+written again: the startup report lists it as `retired`. The choice applies at once from Graphics
+Setup. Two environment variables exist for diagnosis only and write no setting:
+`GP_WEAPON_FX_TRACE=1|2|3` and `GP_WEAPON_FX_DETAIL=0|1|2`. Since the work on MIS-HYP, MIS-FIRE and
+MIS-STAR of 13 December 2026 (installed on 14 December 2026) the trace also takes `4`, which names the shapes
+the effect catalogue does not hold. That work adds no setting and no key.
+[Effects](WEAPON-EFFECTS.md#setting) · [Diagnostics](WEAPON-EFFECTS.md#diagnostics)
+
+**13 December 2026 · Weapon Effects** *(the key's first name, written by the players installed at
+14:08; replaced the same day by `Effects`, above, and still read)***:** `[Graphics] WeaponEffects = original|remastered` chooses how
+weapon fire is drawn. The default is `remastered`; the Legacy template, which is the Original preset,
+has `original`. A settings file written before the key existed reads as `original` if it names
+`Preset = original` and as `remastered` otherwise, and is not rewritten until Graphics Setup is next
+saved. The choice applies at once from Graphics Setup. Two environment variables exist for diagnosis
+only and write no setting: `GP_WEAPON_FX_TRACE=1|2|3` and `GP_WEAPON_FX_DETAIL=0|1|2`.
+[Weapon effects](WEAPON-EFFECTS.md#setting) · [Diagnostics](WEAPON-EFFECTS.md#diagnostics)
+
 **9 December 2026 · benchmark only:** `GP_BENCH_STEP_MS` (unset by default; a whole number of
 milliseconds from 1 to 100) gives the game a fixed clock for repeatable benchmark flights. It has
 no INI key, writes no setting and is experimental; leave it unset for play. The route commands

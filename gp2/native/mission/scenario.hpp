@@ -104,7 +104,7 @@ public:
     using Bytes = std::vector<std::uint8_t>;
     using Profiles = std::map<int, Bytes>;
     Scenario(const Bytes& mission, const Bytes& objectives, const Profiles& profiles,
-             const FlightWorld* world=nullptr,bool skip_flyin=false,const AmbientTraffic* initial_traffic=nullptr,int difficulty=1,bool staged_entry=false);
+             const FlightWorld* world=nullptr,bool skip_flyin=false,const AmbientTraffic* initial_traffic=nullptr,int difficulty=1,bool staged_entry=false,int required=-1);
     enum class Entry { none, prepared, tracking, chase, cockpit };
     Entry entry=Entry::none;
     int entry_letterbox_open=-1;
@@ -182,6 +182,7 @@ public:
     // MAING 8009cfb8 (action 12) only requests success; the mission keeps
     // running until speech drains (8009a460, 30000-clock cap), then end state 4
     // runs another 15000 clocks (800190b0). docs/native-mission-scenario.md#success-tail--1-december-2026
+    int custom_required=-1,original_player=-1;
     int success_request_clock=-1,success_scene_clock=-1;
     std::optional<std::size_t> discard_radio_before;
     int cinematic_end_clock=-1; // MAING retains the scene for15000 clocks after End.

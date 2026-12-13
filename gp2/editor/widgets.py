@@ -72,7 +72,8 @@ class AssetChooser:
     def __init__(self,host,kind,source=None):
         self.host=host;self.kind=kind;self.destination_slot=source is not None and kind=="TEX"
         k=source or host.k
-        self.d=dialog("Scenery library" if kind=="SHP" else "Material library",host,800,540)
+        self.combined=host.p["version"]==2 and not self.destination_slot
+        self.d=dialog({"actor":"Actor library","SHP":"Scenery library","TEX":"Material library"}[kind],host,800,540)
         self.use=self.d.add_button("Use selection",Gtk.ResponseType.OK)
         content=pad(dialog_body(self.d),14);content.set_spacing(10)
         top=pack(content,box());self.game=pack(top,combo(["G-Police","Weapons of Justice"],int(k.game=="gp2")))
@@ -89,7 +90,21 @@ class AssetChooser:
         self.catalog=[];self.k=k;self.library_error=""
         for w,signal in ((self.game,"changed"),(self.route,"changed"),(self.num,"value-changed")):w.connect(signal,self.refresh)
         self.filter.connect("search-changed",lambda *_:self.list())
-        self.refresh()
+        if self.combined:
+            from catalogue import entries
+            self.rows=entries(kind,k)
+            for w in (self.route,self.num,self.game):
+                w.set_no_show_all(True)
+                w.hide()
+            self.source=pack(top,combo(["Both games","GP1","GP2"]))
+            self.source.connect("changed",lambda *_:self.list())
+            navigation=pack(content,box())
+            self.back=pack(navigation,button("Previous",lambda:self.list(self.offset-300)))
+            self.total=pack(navigation,label(),True)
+            self.forward=pack(navigation,button("Next",lambda:self.list(self.offset+300)))
+            self.list()
+        else:
+            self.refresh()
     def refresh(self,*_):
         game="gp2" if self.game.get_active() else "gp1"
         self.route.set_sensitive(game=="gp2")
@@ -101,10 +116,21 @@ class AssetChooser:
             self.catalog=[(str(i),f"{k.label(i)}  ·  {i}" if game=="gp1" else f"Shape {i}" if self.kind=="SHP" else f"Texture {i}") for i in k.binding if k.kind(i)==self.kind]
         except (OSError,ValueError,KeyError) as exc:self.library_error=str(exc)
         self.list()
-    def list(self):
+    def list(self,offset=0):
         q=self.filter.get_text().strip().lower();self.store.clear()
-        for pair in self.catalog:
-            if q in pair[1].lower():self.store.append(pair)
+        if self.combined:
+            source=self.source.get_active_text().lower()
+            rows=[row for row in self.rows if (not self.source.get_active() or row[2].game==source)
+                  and q in row[1].lower()]
+            self.offset=offset
+            self.back.set_sensitive(offset>0)
+            self.forward.set_sensitive(offset+300<len(rows))
+            self.total.set_text(f"{offset+1}–{min(offset+300,len(rows))} of {len(rows)}" if rows else "No results")
+            self.page={ref:(lib,rid) for ref,_,lib,rid in rows[offset:offset+300]}
+            for ref,title,lib,rid in rows[offset:offset+300]:self.store.append((ref,title))
+        else:
+            for pair in self.catalog:
+                if q in pair[1].lower():self.store.append(pair)
         if len(self.store):self.view.set_cursor(0)
         else:self.inspect_selection()
     def inspect_selection(self,*_):
@@ -113,11 +139,22 @@ class AssetChooser:
         key=selected(self.view)
         self.use.set_sensitive(False)
         if key is None:
-            self.desc.set_text(self.library_error or "No matching assets in this kit.")
+            self.desc.set_text(self.library_error or "No matching assets.")
             return
-        rid=int(key)
+        self.k,rid=self.page[key] if self.combined else (self.k,int(key))
         try:
-            self.desc.set_text(placement_summary(self.k,rid,self.host.k,self.kind,self.destination_slot))
+            if self.kind=="actor":
+                from actors import mapping,link_actor
+                from assets import AssetBank
+                if key.isdigit():
+                    self.actor=(int(key),None)
+                else:
+                    target=mapping(self.host.k,key)
+                    link_actor(AssetBank(self.host.k),key,target)
+                    self.actor=(target,key)
+                self.desc.set_text(f"Movement, AI and sounds use native controller {self.actor[0]}.")
+            else:
+                self.desc.set_text(placement_summary(self.k,rid,self.host.k,self.kind,self.destination_slot))
             self.use.set_sensitive(True)
         except (OSError,ValueError,IndexError,KeyError,OverflowError,RuntimeError,struct.error) as exc:
             self.desc.set_text(f"{asset_ref(self.k,rid)}\n{exc}")
@@ -126,9 +163,9 @@ class AssetChooser:
         colour(cr,"#15232a");cr.paint()
         key=selected(self.view)
         if key is None:return
-        rid=int(key);width=w.get_allocated_width();height=w.get_allocated_height()
+        rid=self.page[key][1] if self.combined else int(key);width=w.get_allocated_width();height=w.get_allocated_height()
         try:
-            if self.kind=="SHP":
+            if self.kind in ("SHP","actor"):
                 render_model(cr,self.k,rid,width,height)
             else:
                 from gi.repository import GdkPixbuf
@@ -143,7 +180,9 @@ class AssetChooser:
         self.d.show_all();answer=self.d.run();rid=selected(self.view)
         accepted=answer==Gtk.ResponseType.OK and rid and self.use.get_sensitive()
         self.d.destroy()
-        return asset_ref(self.k,int(rid)) if accepted else None
+        if not accepted:return None
+        if self.kind=="actor":return self.actor
+        return rid if self.combined else asset_ref(self.k,int(rid))
 
 import struct
 
@@ -155,12 +194,17 @@ def script_dialog(host,line=0,reference=None):
     body=pad(dialog_body(d),12);body.set_spacing(8)
     pack(body,label("Mission events","subheading"))
     hint="Use ActivateEvent in Startup to enable a named event. Its actions run when its condition becomes true."
+    unified=host.p["version"]==2
+    if unified:hint+=" Objectives 1–16 are required, 17–32 optional. Event durations use seconds."
     if host.k.game=="gp1":hint+=" PC objective labels fit one 530-pixel report line, up to 59 characters. Longer labels end in ... and the project keeps the full text."
     pack(body,label(hint))
     edit=Gtk.TextView();edit.set_monospace(True);edit.set_left_margin(10);edit.set_top_margin(10)
     buf=edit.get_buffer();buf.set_text(host.p["script"]);pack(body,scrolled(edit),True)
     tools=pack(body,box())
     commands=command_menu(host.k.game)
+    if unified:
+        commands=[row for row in commands if row[0] not in ("Wrecked","QuickTimeRelative")]
+        if host.regions:commands.append(("Transfer","  ","e"))
     ops=pack(tools,combo([name for name,_,_ in commands]))
     help_text=pack(body,label(""))
     refs=pack(body,box())
@@ -172,7 +216,9 @@ def script_dialog(host,line=0,reference=None):
         begin=buf.get_iter_at_line(number-1);end=begin.copy();end.forward_to_line_end()
         buf.select_range(begin,end);edit.scroll_to_iter(begin,.15,False,0,0);edit.grab_focus()
     def update_refs(*_):
-        categories=[set(entities(host.p))|special_entities(host.k).keys(),set(),set(),set()]
+        special=set(special_entities(host.k))
+        if unified:special.intersection_update(("@first","@second","@var1","@var2"))
+        categories=[set(entities(host.p))|special,set(),set(),set()]
         by_head={"group":0,"team":0,"when":1,"message":2,"objective":3}
         source=buf.get_text(*buf.get_bounds(),True)
         for line in source.splitlines():
@@ -215,12 +261,22 @@ def script_dialog(host,line=0,reference=None):
     names.connect("notify::popup-shown",lambda w,_:update_refs() if w.get_property("popup-shown") else None)
     def syntax(*_):
         name,prefix,spec=commands[ops.get_active()]
+        if name=="Transfer":
+            help_text.set_text("Transfer Rhino yard   ·   Put a city vehicle and a waypoint ID under a when event.")
+            kind.set_active(0)
+            return
         condition=bool(prefix.strip()) or name=="Startup"
         code=opcodes.names(host.k.game,condition).index(name)
         from shared_action_operands import flight_hint
         operands="  ·  ".join([prefix.lstrip()+name,*operand_labels(condition,code,spec)])
         help_text.set_line_wrap(True)
-        help_text.set_text("\n".join(filter(None,(operands,flight_hint(host.k.game,name)))))
+        info=flight_hint(host.k.game,name)
+        if unified and name in ("Seen","NotSeen"):
+            info="Tests a clear path between deployed actors in one region. Camera direction does not matter."
+        elif unified and name=="TimeActivated":
+            operands=prefix.lstrip()+name+"  ·  flag  ·  seconds"
+            info="The flag must stay set for this many whole seconds."
+        help_text.set_text("\n".join(filter(None,(operands,info))))
         choices={"e":0,"E":0,"t":1,"T":1,"m":2,"o":3}
         for field in spec:
             if field in choices:
@@ -242,7 +298,7 @@ def script_dialog(host,line=0,reference=None):
         response=d.run()
         if response not in (Gtk.ResponseType.OK,2):break
         text=buf.get_text(*buf.get_bounds(),True)
-        try:parse(text,entities(host.p),len(host.regions),host.k.game,special_entities(host.k))
+        try:parse(text,entities(host.p),len(host.regions),host.k.game,special_entities(host.k),unified=unified)
         except ValueError as e:
             import re
             help_text.set_text(str(e));match=re.match(r"Script line (\d+)",str(e))

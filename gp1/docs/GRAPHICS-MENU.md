@@ -1,5 +1,11 @@
 # Graphics Setup
 
+**13 December 2026 · Effects covers three more weapons (installed on 14 December 2026 at 09:08).** At **Low** and **Medium** the row now also draws the hypervelocity, Firestreak and Starburst missiles (MIS-HYP, MIS-FIRE, MIS-STAR) as 3D shapes. The row, its three values, its help line, the presets and the greyed-out Medium on the legacy renderer are unchanged, and **Original** still draws the original effects. [What they look like](WEAPON-EFFECTS.md)
+
+**13 December 2026 · Effects: Original, Low, Medium.** The row directly below Animated Textures is now **Effects**. **Original** draws the original effects. **Low** draws the fire of Mission 1's weapons (Cannon, Rockets, IR missile) as animated 3D shapes in the original colours, stronger than the original's, with sparks, embers, hot spots and a missile trail. **Medium** adds a wide glare around the hottest parts and light cast on the surroundings. It is saved as `[Graphics] Effects = original|low|medium` and applies at once when the page is accepted, also during a mission. Low works on every renderer. **Medium needs the full renderer: on the legacy renderer it is greyed out and skipped**, and a settings file that says `medium` runs as Low there, with a log line. The Original preset sets Original, the Low preset Low, and Medium, High and Extreme set Medium (Low on the legacy renderer). Its help line reads “Low draws weapon fire as animated 3D shapes with sparks and trails. Medium adds glare and cast light.” The earlier key `WeaponEffects` is still read. Built and checked on 13 December 2026 in scripted flights and installed in both players at 17:56 that day; committed on 14 December 2026; not yet play-tested. [Effects](WEAPON-EFFECTS.md#setting)
+
+**13 December 2026 · Weapon Effects** *(the first form of the row above, in the players installed at 14:08; renamed and extended the same day)*. A new row directly below Animated Textures chooses how weapon fire is drawn: **Original**, or **Remastered**, which draws the fire of Mission 1's weapons (Cannon, Rockets, IR missile) as animated 3D shapes in the original colours. It is saved as `[Graphics] WeaponEffects = original|remastered` and applies at once when the page is accepted, also during a mission. Every renderer and OpenGL version can draw it, so the row is never greyed out. The Original preset sets Original; Low, Medium, High and Extreme set Remastered. Its help line reads “Remastered draws weapon fire as animated 3D shapes in the original colours.” Installed in both players at 14:08 on 13 December 2026; committed on 14 December 2026. [Weapon effects](WEAPON-EFFECTS.md#setting)
+
 **13 December 2026 · Blur Mode defaults to Remastered.** A settings file without a `BlurMode` line now gets **Remastered (Beta)**, as Weapons of Justice already did. The row, its choices and its greying out below OpenGL 3.0 and on the legacy renderer are unchanged, and presets still keep it. [Flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480)
 
 **11 December 2026 · Blur Intensity.** A slider directly below Blur Mode sets the length of Remastered's trails from 10 % to 100 %, saved as `[Graphics] BlurIntensity` (default 100). 100 % is the strongest: twice the 10 December 2026 blur, which is now 50 %. Its help line reads “Remastered trail length; 100% is strongest. Remembered while Blur Mode is Off.” It is greyed out, keeping its value, while Blur Mode is Off and on the legacy renderer. The Preset help now reads “Preserves resolution, blur, FOV, V-Sync, gamma, intensity and opacity sliders.” Presets do not change it. [How it works (reference)](HISTORICAL-REFERENCES.md#ref-62a9d476667a)
@@ -94,6 +100,8 @@ Changing them does not turn a matching quality preset into Custom.
 | Traffic Density | Low, Medium, High | High |
 | Lensflare | Off/On | On |
 | Animated Textures | Low, Normal, High, Extreme | Extreme |
+| [Effects](WEAPON-EFFECTS.md#setting) | Since 13 December 2026: Original, Low or Medium. Low on every renderer; Medium greyed out on the legacy renderer. Applies at once. | Medium |
+
 | HUD | Original, HD | HD |
 | Menus | Original, HD 4:3, Recommissioned | Recommissioned |
 | Unlocked Draw Distance | Off/On; not recommended | Off |
@@ -143,6 +151,7 @@ For frame times on the Mint GTX 1660 SUPER at 3840 × 2160, including forward fl
 | Haze | Original | Original | Original | Atmospheric | Atmospheric |
 | HUD | Original | HD | HD | HD | HD |
 | Menus | Original | Recommissioned | Recommissioned | Recommissioned | Recommissioned |
+| Effects *(13 December 2026)* | Original | Low | Medium (Low on the legacy renderer) | Medium (Low on the legacy renderer) | Medium (Low on the legacy renderer) |
 
 Every preset has High traffic, lensflare On, Extreme animated textures and
 unlocked distance Off. Low intentionally inherits High traffic and Extreme

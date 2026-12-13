@@ -54,7 +54,7 @@ def pc_script_values(observer, sample):
 
 class PlayDebug:
     def __init__(self,project):
-        self.game=project["game"]
+        self.game=project.get("game", "gp2")
         self.lines=index(project["script"])[2] if project["logic"]=="custom" else {}
         self.data={}
         self.note="Waiting for the native mission."

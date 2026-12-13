@@ -183,7 +183,7 @@ static void capture(const step *s){
     }
     size_t bytes=(size_t)info.drawable_width*(size_t)info.drawable_height*3;
     uint8_t *pixels=malloc(bytes);
-    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback\n",s->name);return;}
+    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback: %s\n",s->name,gp_render_error());return;}
     char path[1024];FILE *f=NULL;
     if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=fopen(path,"wb");
     int ok=f&&fprintf(f,"P6\n%d %d\n255\n",info.drawable_width,info.drawable_height)>0&&fwrite(pixels,1,bytes,f)==bytes;

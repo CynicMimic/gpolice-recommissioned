@@ -40,6 +40,35 @@ def export(repo, dest, temp):
         tar.extractall(dest, filter="data")
 
 
+def overlay_custom_maps(second):
+    # The archived Beta 2 tree predates the combined map format. Stage the
+    # matched editor, player and native display dependencies before applying
+    # the existing Python 3.10 compatibility patch. Never package local caches.
+    for name in ("GPed", "play", "config/GPoliceWOJ.ini", "examples/gped/relay-shift.gped",
+                 "examples/gped/outer-beacon.gped", "verification/gped-custom-maps.py",
+                 "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
+        copy(GP2 / name, second / name)
+    modules = """
+        actors assets build catalogue custom_browser custom_maps custom_ui libraries media
+        mission perspective play_debug project script_tools widgets window
+    """
+    for module in modules.split():
+        name = f"editor/{module}.py"
+        copy(GP2 / name, second / name)
+    sources = """
+        mission_files.cpp mission_files.hpp scenario.cpp scenario.hpp session.cpp session.hpp
+        steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
+        bloom_catalog.cpp bloom_catalog.hpp bloom_catalog.inc bloom_catalog.py
+        display_config.cpp display_config.hpp flight_motion.hpp frame_interpolation.cpp
+        frame_interpolation.hpp frame_pacing.cpp frame_pacing.hpp frontend_blur.cpp
+        frontend_blur.hpp graphics.cpp graphics.hpp graphics_menu.cpp graphics_menu.hpp
+        graphics_page.cpp projected_shadow.hpp shadows.cpp shadows.hpp shutter_shader.hpp
+        tests/display_config.cpp
+    """
+    for name in sources.split():
+        copy(GP2 / "native/mission" / name, second / "native/mission" / name)
+
+
 def build(args):
     out = args.output.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +83,7 @@ def build(args):
         tree = lib / "source"
         tree.mkdir(parents=True)
         export(args.public, tree, work / "public.tar")
+        overlay_custom_maps(tree / "gp2")
         subprocess.run(["patch", "--batch", "--fuzz=0", "-s", "-p1", "-d", tree, "-i", HERE / "python310.patch"], check=True)
         first, second = tree / "gp1", tree / "gp2"
         for location in (lib, first / "scripts", second / "editor"):
@@ -113,10 +143,10 @@ def build(args):
                 sounds[game] = dict(file=filename, sha256=pins[filename], members=z.namelist())
         (lib / "sounds.json").write_text(json.dumps(sounds, indent=2))
         copy(HERE / "setup.py", lib / "setup.py")
-        for name in ("gpolice-setup", "gpolice-play", "gpolice-woj", "gpolice-editor"):
+        for name in ("gpolice-setup", "gpolice-play", "gpolice-woj", "gpolice-editor", "gpolice-maps"):
             copy(HERE / "launcher", deb / "usr/bin" / name)
         for command,title,icon in (("gpolice-play","G-Police: Recommissioned","gp1/assets/icons/gpolice-recomp.png"),
-                              ("gpolice-woj","G-Police: Weapons of Justice",None),("gpolice-editor","GPed",None)):
+                              ("gpolice-woj","G-Police: Weapons of Justice",None)):
             desktop = deb / "usr/share/applications" / (command + ".desktop")
             desktop.parent.mkdir(parents=True, exist_ok=True)
             desktop.write_text(f"[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nIcon=" +
