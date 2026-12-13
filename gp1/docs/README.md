@@ -1,5 +1,10 @@
 # G-Police: Recommissioned documentation index
 
+[Object projection range guard](PROJECTION-RANGE.md): minimal platform-neutral
+integration and bounded Linux source/instruction/render-replay validation.
+A complete regenerated Linux game was not validated.
+
+
 **13 December 2026.** [Implemented features on by default](DEVELOPMENT.md#defaults-on-20261213): every optimisation already was; [Remastered flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480) now is too, and the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) stays on.
 
 **12 December 2026, late.** [Resident runs](GPU-RESIDENT-GEOMETRY.md#resident-runs), [shadow receivers on a worker thread](GPU-RESIDENT-GEOMETRY.md#receiver-thread), the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) that removes the 4K test flights' freezes, and the [stage A3 preparation](GPU-RESIDENT-GEOMETRY.md#stage-a3-preparation).

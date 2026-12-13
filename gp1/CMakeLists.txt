@@ -60,6 +60,11 @@ target_compile_options(gpolice-native PRIVATE -include ${CMAKE_CURRENT_SOURCE_DI
 add_executable(hle-host-test "${PCRECOMP}/runtime/win32hle/host_selftest.c")
 target_link_libraries(hle-host-test PRIVATE hle)
 enable_testing()
+# Platform-independent projection/pacing regressions.
+add_executable(light-projection-range tests/projection_range.c)
+target_include_directories(light-projection-range PRIVATE src)
+add_test(NAME light-projection-range COMMAND light-projection-range)
+
 add_executable(crt-presentation-test tests/crt_presentation.c)
 target_include_directories(crt-presentation-test PRIVATE src/render)
 target_link_libraries(crt-presentation-test PRIVATE m)

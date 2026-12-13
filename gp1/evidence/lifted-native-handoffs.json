@@ -738,5 +738,9 @@
   "gp_native_shadow_live_cockpit_finish": {
     "abi": "arguments",
     "source": "src/render/shadows/native_shadow_live.c"
+  },
+  "gp_light_projection_limit": {
+    "abi": "arguments",
+    "source": "src/projection_range.h"
   }
 }

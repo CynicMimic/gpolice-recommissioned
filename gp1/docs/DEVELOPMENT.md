@@ -1,5 +1,15 @@
 # G-Police: Recommissioned development record
 
+## 13 December 2026 — Linux object projection guard
+
+Prepared the minimal range-helper/lift/manifest change on upstream beta-3,
+without Windows adapters or renderer modifications. Focused Linux tests cover
+arithmetic, original instruction slices, the native projection source and an
+actual captured polygon. Known aliases integrate idempotently; full fresh lift
+and game execution remain outside the completed checks.
+[Implementation and validation scope](PROJECTION-RANGE.md).
+
+
 ## 10 December 2026 · Frame-rate work on the `performance-rewrite` branch
 
 This branch carries the first game's frame-rate work since the Beta 2 source. It is not a release, and `main` still holds the Beta 2 source. Every change below keeps the pictures the same: each was checked against the previous code with byte-for-byte image, depth and state comparisons, or with identical guest-memory results. Build and test as described in the [build guide](../BUILDING.md).
