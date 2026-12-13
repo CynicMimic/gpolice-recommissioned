@@ -1,5 +1,14 @@
 # G-Police: Recommissioned development record
 
+## 13 December 2026 — Linux pacing correction
+
+Applied the minimal deadline-before-subtraction guard and shared-function clock
+test on upstream beta-3. Linux original/corrected deterministic checks and a
+real SDL timer check passed their intended controls. No prepared Linux game
+runtime was available for a STEP 14/PACE 14 mission route; renderer stability
+work remains separate. [Implementation and checks](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing-and-linux-checks--13-december-2026).
+
+
 ## 10 December 2026 · Frame-rate work on the `performance-rewrite` branch
 
 This branch carries the first game's frame-rate work since the Beta 2 source. It is not a release, and `main` still holds the Beta 2 source. Every change below keeps the pictures the same: each was checked against the previous code with byte-for-byte image, depth and state comparisons, or with identical guest-memory results. Build and test as described in the [build guide](../BUILDING.md).

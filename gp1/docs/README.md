@@ -1,5 +1,10 @@
 # G-Police: Recommissioned documentation index
 
+[Deadline-safe pacer and Linux tests](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing-and-linux-checks--13-december-2026):
+nine deterministic cases, original-source negative control and a real SDL timer
+check. A full STEP/PACE Linux gameplay route was not run.
+
+
 **13 December 2026.** [Implemented features on by default](DEVELOPMENT.md#defaults-on-20261213): every optimisation already was; [Remastered flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480) now is too, and the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) stays on.
 
 **12 December 2026, late.** [Resident runs](GPU-RESIDENT-GEOMETRY.md#resident-runs), [shadow receivers on a worker thread](GPU-RESIDENT-GEOMETRY.md#receiver-thread), the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) that removes the 4K test flights' freezes, and the [stage A3 preparation](GPU-RESIDENT-GEOMETRY.md#stage-a3-preparation).

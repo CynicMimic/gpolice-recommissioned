@@ -14,6 +14,46 @@ Each finding is labelled by how it is known:
 * **Static:** read from the lifted code in `generated/` without running it.
 * **Lead:** a plausible explanation that no experiment has tested.
 
+## Deadline-safe pacing and Linux checks — 13 December 2026
+
+The existing unsigned remaining-time calculation could wrap if SDL_Delay woke
+after the deadline. The minimal correction compares the newly sampled counter
+with the deadline before subtracting. The final short spin, nominal deadline
+update, first/late-frame handling and disabled/non-game return paths remain.
+STEP configuration and the virtual simulation clock are unchanged. The small
+pace() body is included from `src/bench_pace.inc`, allowing the test to execute
+the actual function with controlled clocks rather than a duplicated algorithm.
+
+In the existing isolated Alpine x86-64 environment, GCC 14.2.0 compiled the
+original and corrected waits at -O0/-g and -O2/-g. The original source repeated
+a sleep after a forced deadline overshoot; the bounded negative control stopped
+it with expected exit 1. The corrected production function passed all nine
+scripted-clock cases in both modes. Cases include before/exact/after deadline,
+oversleep, short spin, initial/late/exact-next entry and disabled/non-game paths.
+This reproduces the source defect deterministically, not a full-game hang.
+
+A separate real Linux SDL 2.32.8 timer harness called the corrected pacer 32
+times at 14 ms and completed in 434.044 ms without hanging. It was not the full
+STEP 14/PACE 14 game route. The reused environment had an isolated renderer
+fixture, not a prepared complete GP1 Linux runtime; no such gameplay run or
+fresh full application build was performed. No Windows gameplay acceptance is
+transferred to Linux. These developer checks support upstream review of the
+benchmark tool correction, not campaign or distribution acceptance.
+
+The Linux CMake target/test is `bench-pace`. The hardware-free test can also
+be compiled directly from the gp1 directory:
+
+```sh
+mkdir -p build/pacing-checks
+cc -O0 -g tests/bench_pace.c -o build/pacing-checks/pace-debug
+build/pacing-checks/pace-debug
+cc -O2 -g tests/bench_pace.c -o build/pacing-checks/pace-optimized
+build/pacing-checks/pace-optimized
+```
+
+No renderer or simulation repair is included and separate stability work is
+not resumed. Earlier timing experiments below retain their original scope.
+
 ## Summary
 
 The stage 3 shadow flights of 8 December varied by up to 38 % in the city-turn section between flights of the same player. Three separate causes were found.

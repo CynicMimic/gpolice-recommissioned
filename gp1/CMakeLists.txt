@@ -60,6 +60,8 @@ target_compile_options(gpolice-native PRIVATE -include ${CMAKE_CURRENT_SOURCE_DI
 add_executable(hle-host-test "${PCRECOMP}/runtime/win32hle/host_selftest.c")
 target_link_libraries(hle-host-test PRIVATE hle)
 enable_testing()
+add_executable(bench-pace tests/bench_pace.c)
+add_test(NAME bench-pace COMMAND bench-pace)
 add_executable(crt-presentation-test tests/crt_presentation.c)
 target_include_directories(crt-presentation-test PRIVATE src/render)
 target_link_libraries(crt-presentation-test PRIVATE m)
