@@ -1,5 +1,26 @@
 # Direct native renderer
 
+<a id="texture-name-checks"></a>
+## Texture registration and diagnostics · 14 December 2026
+
+In [native_render.c](../src/render/native_render.c), `new_texture_name`
+clears the destination, requests one name and reports the purpose if the
+result is zero. Scene attachments, fallback images, masks, bloom, effects,
+headquarters and CRT targets use that check. [SMAA](../src/render/native_smaa.c)
+checks its own dispatch table's result. The [flight shutter](FLIGHT-BLUR.md#shutter-allocation)
+also checks a group of five. Both recorded modes use the same
+[reservations](RENDER-THREAD.md#texture-name-pool). Direct calls check their
+results too.
+
+An RGBA upload publishes its native handle only after obtaining a name and
+passing the existing upload checks. The low 16 bits select a nonzero image
+slot. The high 16 bits identify that slot's generation. A zero draw handle
+requests the white fallback. Failed draw lookups now distinguish a bad slot,
+a generation mismatch, a missing GL object and a missing white texture. An
+invalid index is rejected before indexing the registry. These checks do
+not add a synchronous driver query to every draw. A queued driver error may
+still surface at a later synchronisation point.
+
 ## Ordered draw submission and vehicle shadows — 8 November 2026
 
 Each stream flush applies the full state to the first ordinary draw. Consecutive draws reuse matching material uniforms, texture bindings, emission buffers and depth/blend settings. The smoke pass owns its bindings and ends this reuse. World geometry and vehicle faces keep their submission order. The mixed-height shadow pass resets its stencil winding counters as it folds each batch into the union. The flat shadow pass uses a tighter scissor rectangle when all receiving heights agree and a conservative caster projection is available. [Traffic render path](TRAFFIC-DENSITY-20261106.md) · [Shadow bounds and fallback](SHADOWS.md) · [4K performance and haze timing](TRAFFIC-SHADOW-4K-20261108.md)

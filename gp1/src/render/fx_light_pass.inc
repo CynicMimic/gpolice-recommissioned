@@ -93,7 +93,8 @@ static int fx_light_allocate(int w,int h){
     gl_GenFramebuffers(1,&fx_light.fbo);
     if(r.info.samples){
         /* Depth alone: a framebuffer with no colour draws and reads nothing. */
-        gl_ActiveTexture(GL_TEXTURE0);gl_GenTextures(1,&fx_light.depth);
+        gl_ActiveTexture(GL_TEXTURE0);
+        if(!new_texture_name(&fx_light.depth,"effect light depth"))return 0;
         shutter_texture(fx_light.depth,GL_DEPTH24_STENCIL8,w,h);
         gl_GenFramebuffers(1,&fx_light.depth_fbo);gl_BindFramebuffer(GL_FRAMEBUFFER,fx_light.depth_fbo);
         gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,fx_light.depth,0);

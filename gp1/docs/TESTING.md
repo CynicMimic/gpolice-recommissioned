@@ -1,5 +1,101 @@
 # Native testing and manual handover
 
+<a id="texture-name-pool"></a>
+## Queued texture allocation
+
+Work in a disposable copy of `gp1` with [prepared input and both Release builds](../BUILDING.md).
+Keep the player, config and captures private. The [reservation test](../tests/texture_name_pool.c)
+needs only C11. Run at both optimisation levels and add `-m32` for the second
+ABI on a multilib host. CMake also keeps assertions enabled in this test.
+
+```sh
+set -eu
+mkdir -p .local/texture-tests
+for opt in 0 2; do
+  cc -std=c11 -Wall -Wextra -Werror -O"$opt" -UNDEBUG -Isrc/render \
+    tests/texture_name_pool.c -o .local/texture-tests/pool
+  .local/texture-tests/pool
+done
+```
+
+Expect every combination of 0–64 held names and requests of 1–64 to deliver
+unique names in order. Verify the generation count, untouched output guards,
+remaining stock, repeated close, 10,000 mixed calls, delegation outside the
+pooled range and refusal of an impossible stock count. With four held and a
+request for five, the mock omits each of 60 results in turn. Each trial must
+return only the new reservations to the driver and leave all four old names
+available. This test never runs an unsafe implementation.
+
+For the [GL fixture](../tests/flight_shutter_pixels.c), start with a fresh
+directory and the correct local EGL driver and libraries for each ABI. Use
+the following in a private shell. Ensure the test build contains the latest
+fixture. The second argument to the fixture selects SMAA.
+
+```sh
+set -eu
+mkdir -p .local/texture-tests
+private=$(mktemp -d "$PWD/.local/texture-tests/run.XXXXXXXX")
+export HOME="$private/home" XDG_CONFIG_HOME="$private/config"
+export XDG_DATA_HOME="$private/data" XDG_CACHE_HOME="$private/cache"
+export XDG_RUNTIME_DIR="$private/runtime"
+mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS PULSE_SERVER
+export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
+for dir in build build32; do
+  cmake --build "$dir" --target texture-name-pool-test flight-shutter-pixels-test
+  ctest --test-dir "$dir" --output-on-failure -R '^texture-name-pool$'
+  for mode in off inplace on; do
+    for aa in '0 0' '0 1' '2 0' '4 0'; do
+      GP_RENDER_THREAD="$mode" timeout 60 "$dir/flight-shutter-pixels-test" $aa
+    done
+  done
+done
+```
+
+On hardware supporting all four settings, require 982 checks per combination
+and confirm the requested mode in the log. Each of 32 cycles creates a red
+image, draws it with blur off, updates it to green and draws it with blur on,
+reads the centre pixel both times and releases the handle. The drawable changes
+between 320×240 and 160×120 every two cycles. Every other cycle disables
+anti-aliasing. A missing shutter, wrong size or sample count, stale image
+or unchanged handle after replacement fails the fixture. Check software GL
+separately with `LIBGL_ALWAYS_SOFTWARE=1` and verify the logged device.
+
+### Private flight checks
+
+The benchmark runner explicitly sets blur off. To exercise the five-target
+allocation, override it as below. Apply the [vendor and i686 library setup](#bench-pace)
+to a private runner copy where necessary. Supply a new output directory
+for each run. The shadow `--mode` and the render thread switch are independent.
+
+```sh
+mkdir "$private/pictures"
+python3 -B scripts/bench_shadows.py run "$private/flight" \
+  --binary build/gpolice-native --bits 64 --mode off --size 1920x1080 \
+  --route bench/projection-mission9.txt --timeout 310 --step-ms 14 \
+  --ini Graphics.BlurMode=remastered --ini Graphics.AntiAliasing=msaa4 \
+  --ini Overlay.ShowFPS=false --ini DebugKey.Levels=38 --ini Camera.HorPlus=false \
+  --env GP_RENDER_THREAD=on --env "GP_BENCH_CAPTURE_DIR=$private/pictures"
+```
+
+Require `mission_index=8`, the expected thread mode, a Remastered shutter
+message of the right size, the two captures, section `end` and a clean exit.
+Investigate any reservation, attachment, fallback, GL or stale-handle error.
+Compare RGB values per channel at both events against the previous direct
+player at identical settings. Investigate differences above one 8-bit level.
+Repeat at 3840×2160 with STEP 28, and at 1024×768 with i686, STEP 21 and
+`smaa`. For repeated starts omit the capture directory, use 640×480 with
+STEP 14 or 28 and test all three modes. The menu uses wall time. If the
+attract demo starts before L, shorten the initial 1,000 ms wait in a private
+route copy. If L is lost, allow the menu to settle longer. Reject runs
+that missed the mission or timed out even when they exit with status zero.
+
+Check the legacy renderer separately. It should report the existing lack of
+blur support. For real-time checks omit both benchmark clocks, pause a flight
+with Escape, resume and try **Restart** from the pause menu. Wait for flight
+to return before repeating. Use separate, uncaptured runs for timing. See
+[validation scope](DEVELOPMENT.md#texture-name-pool-20261215).
+
 <a id="object-projection"></a>
 ## Object projection
 

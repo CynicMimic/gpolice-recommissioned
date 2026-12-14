@@ -1,5 +1,21 @@
 # G-Police: Recommissioned development record
 
+<a id="texture-name-pool-20261215"></a>
+## 15 December 2026 · Queued texture allocation
+
+[Mario (M4Ri0Cz)](https://github.com/M4Ri0Cz) identified the queued texture allocation defect and supplied renderer comparisons and diagnostic evidence in [Issue #3](https://github.com/CynicMimic/gpolice-recommissioned/issues/3).
+
+The group of five names for [motion blur](FLIGHT-BLUR.md#shutter-allocation)
+could overfill a partially used pool. Both recording modes now keep existing
+reservations and check the refill before delivery. The renderer also checks
+for zero names and reports attachment and handle failures separately.
+On both Linux architectures the pool tests and offscreen shutter fixture
+passed in direct, in-place and threaded rendering with no anti-aliasing,
+SMAA, 2× MSAA and 4× MSAA. This confirms the capacity repair. The exact
+sequence of symptoms on the reported Windows configuration remains unverified.
+
+[How texture reservations work](RENDER-THREAD.md#texture-name-pool) · [Reproduce the checks](TESTING.md#texture-name-pool) · [Credits](../../CREDITS.md#port-contributors).
+
 <a id="object-projection-20261215"></a>
 ## 15 December 2026 · Object projection
 

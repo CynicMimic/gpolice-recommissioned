@@ -325,6 +325,12 @@ static int check_gl_now(const char *where){
     GLenum error=gl_GetError();return error==GL_NO_ERROR ? 1 : fail("OpenGL error 0x%x at %s",error,where);
 }
 static int extension(const char *name){GLint n=0;gl_GetIntegerv(GL_NUM_EXTENSIONS,&n);for(GLint i=0;i<n;i++)if(!strcmp((const char*)gl_GetStringi(GL_EXTENSIONS,(GLuint)i),name))return 1;return 0;}
+/* A name is a reservation until first bind. glIsTexture cannot validate it. */
+static int new_texture_name(GLuint *name,const char *purpose){
+    *name=0;
+    gl_GenTextures(1,name);
+    return *name!=0 || fail("No texture name for %s",purpose);
+}
 static void drop_target(target *t){
     if(t->depth){if(t->depth_texture)gl_DeleteTextures(1,&t->depth);else gl_DeleteRenderbuffers(1,&t->depth);}
     if(t->colour){if(t->colour_texture)gl_DeleteTextures(1,&t->colour);else gl_DeleteRenderbuffers(1,&t->colour);}
@@ -342,7 +348,7 @@ static int make_target(target *t,int width,int height,int samples,int sampled_co
     GLuint *attachments[]={&t->colour,&t->depth};GLenum formats[]={GL_RGB8,GL_DEPTH24_STENCIL8};
     for(int i=0;i<2;i++){
         if(samples&&smoke_requested()){
-            gl_GenTextures(1,attachments[i]);
+            if(!new_texture_name(attachments[i],"multisample attachment")){drop_target(t);return 0;}
             if(i)t->depth_texture=1;else t->colour_texture=1;
             gl_BindTexture(GL_TEXTURE_2D_MULTISAMPLE,*attachments[i]);
             gl_TexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE,samples,formats[i],width,height,GL_TRUE);
@@ -354,13 +360,15 @@ static int make_target(target *t,int width,int height,int samples,int sampled_co
         if(i==1 && !samples && sampled_depth){
             // The shutter reads world depth while its velocity FBO is bound.
             // The same D24S8 storage continues to serve stencil shadows.
-            gl_GenTextures(1,&t->depth);t->depth_texture=1;
+            if(!new_texture_name(&t->depth,"scene depth")){drop_target(t);return 0;}
+            t->depth_texture=1;
             shutter_texture(t->depth,GL_DEPTH24_STENCIL8,width,height);
             gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,t->depth,0);
             continue;
         }
         if(i==0&&!samples&&sampled_colour){
-            gl_GenTextures(1,&t->colour);t->colour_texture=1;
+            if(!new_texture_name(&t->colour,"scene colour")){drop_target(t);return 0;}
+            t->colour_texture=1;
             gl_ActiveTexture(GL_TEXTURE0);gl_BindTexture(GL_TEXTURE_2D,t->colour);
             gl_TexImage2D(GL_TEXTURE_2D,0,GL_RGB8,width,height,0,GL_RGB,GL_UNSIGNED_BYTE,NULL);
             gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
@@ -498,7 +506,8 @@ int gp_render_open(void *sdl_window){
     gl_EnableVertexAttribArray(0);gl_VertexAttribPointer(0,4,GL_FLOAT,GL_FALSE,sizeof(gp_render_vertex),(void*)offsetof(gp_render_vertex,x));
     gl_EnableVertexAttribArray(1);gl_VertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(gp_render_vertex),(void*)offsetof(gp_render_vertex,u));
     gl_EnableVertexAttribArray(2);gl_VertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(gp_render_vertex),(void*)offsetof(gp_render_vertex,rgba));
-    uint8_t white[]={255,255,255,255};gl_GenTextures(1,&r.white);gl_BindTexture(GL_TEXTURE_2D,r.white);
+    uint8_t white[]={255,255,255,255};if(!new_texture_name(&r.white,"white fallback"))goto error;
+    gl_BindTexture(GL_TEXTURE_2D,r.white);
     gl_TexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     gl_Disable(GL_DITHER);gl_Disable(GL_FRAMEBUFFER_SRGB);gl_Disable(GL_CULL_FACE);
@@ -741,6 +750,15 @@ void gp_render_present(void){
 }
 int gp_render_get_info(gp_render_info *out){if(!out || !r.context)return 0;*out=r.info;return 1;}
 static GLuint texture_object(uint32_t handle){unsigned slot=handle&65535;return slot>0 && slot<GP_RENDER_TEXTURE_CAPACITY && r.textures[slot].generation==(handle>>16)?r.textures[slot].object:0;}
+static int reject_texture(uint32_t handle){
+    unsigned slot=handle&65535,expected=handle>>16;
+    if(!handle)return fail("Missing native white texture");
+    if(!slot||slot>=GP_RENDER_TEXTURE_CAPACITY)
+        return fail("Unknown or stale native texture handle 0x%x (invalid slot %u)",handle,slot);
+    unsigned current=r.textures[slot].generation;
+    return fail("Unknown or stale native texture handle 0x%x (slot=%u expected=%u current=%u, %s)",
+                handle,slot,expected,current,expected!=current?"generation mismatch":"missing GL object");
+}
 static int apply_draw_state(const gp_render_material *material,uint32_t texture,
                             float visibility,const uint8_t fog_rgb[3],const stream_command *previous){
     const gp_render_material *last=previous?&previous->material:NULL;
@@ -780,7 +798,7 @@ static int apply_draw_state(const gp_render_material *material,uint32_t texture,
         gl_Uniform4f(r.fog_uniform,fog_rgb[0]/255.f,fog_rgb[1]/255.f,fog_rgb[2]/255.f,visibility);
     if(!previous || previous->texture!=texture){
         GLuint object=texture?texture_object(texture):r.white;
-        if(!object)return fail("Native batch texture became unavailable before flush");
+        if(!object)return reject_texture(texture);
         gl_BindTexture(GL_TEXTURE_2D,object);
     }
     return 1;
@@ -954,7 +972,7 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
        !isfinite(material->emission_gain) || material->emission_gain<0 || material->emission_gain>GP_RENDER_EMISSION_MAX ||
        !vertices || !indices || vertex_count<(primitive==GL_LINES?2:3) || vertex_count>1048576 ||
        !index_count || index_count%(primitive==GL_LINES?2:3) || index_count>INT_MAX)return fail("Unsupported native draw packet");
-    GLuint object=texture?texture_object(texture):r.white;if(!object)return fail("Unknown or stale native texture handle");
+    GLuint object=texture?texture_object(texture):r.white;if(!object)return reject_texture(texture);
     for(size_t i=0;i<vertex_count;i++){const gp_render_vertex *v=&vertices[i];if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->depth)||v->depth<0||v->depth>1||!isfinite(v->reciprocal_w)||v->reciprocal_w<=0||!isfinite(v->u)||!isfinite(v->v))return fail("Invalid native vertex");}
     for(size_t i=0;i<index_count;i++)if(indices[i]>=vertex_count)return fail("Native index exceeds vertex array");
     if(scoped_draw_suppression){
@@ -1121,7 +1139,7 @@ int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,cons
             same=0;continue;
         }
         if(batch.error)return fail("Previous native batch submission failed");
-        GLuint object=sub?texture_object(sub):r.white;if(!object)return fail("Unknown or stale native texture handle");
+        GLuint object=sub?texture_object(sub):r.white;if(!object)return reject_texture(sub);
         for(size_t i=0;i<n;i++){const gp_render_vertex *v=&vertices[i];if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->depth)||v->depth<0||v->depth>1||!isfinite(v->reciprocal_w)||v->reciprocal_w<=0||!isfinite(v->u)||!isfinite(v->v))return fail("Invalid native vertex");}
         if(!haze_capture(GL_TRIANGLES,material,vertices,n,fan_indices,ni))return 0;
         if(batch.index_count){
@@ -1188,7 +1206,9 @@ uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *pixels,size_
     unsigned slot;for(slot=1;slot<GP_RENDER_TEXTURE_CAPACITY && (r.textures[slot].object || r.textures[slot].generation==UINT16_MAX);slot++);
     if(slot==GP_RENDER_TEXTURE_CAPACITY){fail("Native texture registry exhausted");return 0;}
     if(!frontend_invalidate())return 0;
-    GLuint object;gl_GenTextures(1,&object);gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
+    GLuint object;
+    if(!new_texture_name(&object,"native RGBA upload"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
     int mip=sampling==GP_SAMPLE_UI_TRILINEAR || (sampling==GP_SAMPLE_WORLD && r.options.mipmaps);
     if(legacy_mode)gl_TexParameteri(GL_TEXTURE_2D,GL_GENERATE_MIPMAP,mip?GL_TRUE:GL_FALSE);
     if(legacy_mode){if(!legacy_texture(width,height,pixels)){gl_DeleteTextures(1,&object);return 0;}}

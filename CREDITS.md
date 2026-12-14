@@ -3,7 +3,7 @@
 ## Port contributors
 
 - **mimic** — G-Police Recommissioned project maintainer.
-- **[Mario (M4Ri0Cz)](https://github.com/M4Ri0Cz)** — Traced stretched polygons in Mission 9 to signed overflow in object projection. Contributed the focal-dependent bound, captured examples and regression tests in PR #1. Identified and fixed a deadline underflow that could stall paced G-Police benchmarks. Contributed regression tests in PR #2.
+- **[Mario (M4Ri0Cz)](https://github.com/M4Ri0Cz)** — Traced stretched polygons in Mission 9 to signed overflow in object projection. Contributed the focal-dependent bound, captured examples and regression tests in PR #1. Identified and fixed a deadline underflow that could stall paced G-Police benchmarks. Contributed regression tests in PR #2. Identified the queued texture-name allocation defect in Issue #3 and supplied renderer comparisons and diagnostic evidence linking it to the flight motion blur framebuffer failure.
 
 ## Original games
 

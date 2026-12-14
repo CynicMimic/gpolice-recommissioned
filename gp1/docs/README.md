@@ -1,5 +1,7 @@
 # G-Police: Recommissioned documentation index
 
+**Queued texture allocation.** [How texture reservations work](RENDER-THREAD.md#texture-name-pool) · [Regression checks](TESTING.md#texture-name-pool) · [Development record](DEVELOPMENT.md#texture-name-pool-20261215).
+
 **Object projection.** [Range and rounding](NATIVE-PROJECTION.md#object-projection) · [Regression checks](TESTING.md#object-projection) · [Development record](DEVELOPMENT.md#object-projection-20261215).
 
 **Benchmark pacing.** [How STEP and PACE interact](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Regression checks](TESTING.md#bench-pace) · [Development record](DEVELOPMENT.md#bench-pace-20261215).

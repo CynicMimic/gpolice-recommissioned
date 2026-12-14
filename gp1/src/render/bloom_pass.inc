@@ -121,14 +121,16 @@ static void bloom_note(const gp_render_material *m,uint32_t texture,const gp_ren
         }
     }
 }
-static void bloom_texture(GLuint *texture,int w,int h){
-    gl_GenTextures(1,texture);gl_BindTexture(GL_TEXTURE_2D,*texture);
+static int bloom_texture(GLuint *texture,int w,int h){
+    if(!new_texture_name(texture,"bloom target"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,*texture);
     /* RGB floating storage: source alpha still supplies blend factors. */
     gl_TexImage2D(GL_TEXTURE_2D,0,GL_R11F_G11F_B10F,w,h,0,GL_RGB,GL_FLOAT,NULL);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    return 1;
 }
 /* Keep the filter and conservative scissor on the same footprint. */
 static float bloom_radius(void){return 1.4f*fmaxf(.5f,r.info.height/1080.f);}
@@ -156,13 +158,15 @@ static int bloom_prepare(void){
     bloom.step=gl_GetUniformLocation(bloom.program,"step_size");bloom.mode=gl_GetUniformLocation(bloom.program,"mode");bloom.gain=gl_GetUniformLocation(bloom.program,"gain");bloom.bounds=gl_GetUniformLocation(bloom.program,"bounds");
     gl_Uniform1f(gl_GetUniformLocation(bloom.program,"near_limit"),glare_cap);
     gl_GenVertexArrays(1,&bloom.vao);
-    gl_ActiveTexture(GL_TEXTURE0);bloom_texture(&bloom.emission,w,h);
+    gl_ActiveTexture(GL_TEXTURE0);
+    if(!bloom_texture(&bloom.emission,w,h))return 0;
     gl_GenFramebuffers(1,&bloom.resolve);gl_BindFramebuffer(GL_FRAMEBUFFER,bloom.resolve);
     gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,bloom.emission,0);
     if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Bloom resolve unavailable");
     gl_GenFramebuffers(2,bloom.fbo);
     for(int i=0;i<2;i++){
-        bloom_texture(&bloom.work[i],(w+1)/2,(h+1)/2);gl_BindFramebuffer(GL_FRAMEBUFFER,bloom.fbo[i]);
+        if(!bloom_texture(&bloom.work[i],(w+1)/2,(h+1)/2))return 0;
+        gl_BindFramebuffer(GL_FRAMEBUFFER,bloom.fbo[i]);
         gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,bloom.work[i],0);
         if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Bloom blur target unavailable");
     }
@@ -367,7 +371,9 @@ int gp_render_texture_emission(uint32_t handle,float gain,const uint8_t *mask,si
     if((mask&&bytes!=(size_t)im->width*im->height)||(!mask&&bytes))return fail("Invalid emission mask dimensions");
     GLuint object=0;
     if(mask){
-        gl_ActiveTexture(GL_TEXTURE0);gl_GenTextures(1,&object);gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
+        gl_ActiveTexture(GL_TEXTURE0);
+        if(!new_texture_name(&object,"emission mask"))return 0;
+        gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
         gl_TexImage2D(GL_TEXTURE_2D,0,GL_R8,im->width,im->height,0,GL_RED,GL_UNSIGNED_BYTE,mask);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);

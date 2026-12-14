@@ -1,5 +1,16 @@
 # Engine architecture and ownership
 
+## Texture ownership · 14 December 2026
+
+The game thread owns the [queue's unused texture names](RENDER-THREAD.md#texture-name-pool).
+A synchronous reservation executes on the context owner. A successful delivery
+transfers ownership to a render target, a native image or another renderer
+resource. [Native handles](NATIVE-RENDERER.md#texture-name-checks) refer to
+generations of image slots. The [flight shutter](FLIGHT-BLUR.md#shutter-allocation)
+owns its temporary images directly. Releasing the shutter therefore does
+not retire a slot in the game's texture registry. Queue shutdown returns
+unused reservations with the context current.
+
 ## Ownership of high-density draw preparation — 8 November 2026
 
 The linked-face bridge decodes the guest edge stream, validates the whole face and hands the renderer its counted vertex and index spans. The texture owner resolves a resident handle and revision before attempting a staged upload. The OpenGL stream can reuse equivalent state only between consecutive ordinary draws within one flush. The vehicle-shadow collector supplies rotated caster bounds in world coordinates. The stencil renderer projects them at the flat receiver's height to bound its clears and composites. For mixed heights the persistent high stencil bit represents coverage across batches. The fold pass updates that bit and clears the seven temporary winding bits together. [Render-path details](TRAFFIC-DENSITY-20261106.md) · [Shadow projection](SHADOWS.md)

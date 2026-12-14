@@ -24,7 +24,9 @@ static void crt_drop(crt_target *t){
 }
 static int crt_allocate(crt_target *t,int width,int height,int linear_light){
     if(t->framebuffer&&t->width==width&&t->height==height)return 1;
-    crt_drop(t);gl_GenTextures(1,&t->texture);gl_BindTexture(GL_TEXTURE_2D,t->texture);
+    crt_drop(t);
+    if(!new_texture_name(&t->texture,"CRT target"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,t->texture);
     gl_TexImage2D(GL_TEXTURE_2D,0,linear_light?GL_RGBA16F:GL_RGB8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -72,7 +74,8 @@ static GLuint crt_program(const char *fragment){
 static int crt_open(void){
     if(!crt.enabled)return 1;
     uint8_t *data=crt_read_asset(crt.asset);if(!data)return 0;
-    gl_GenTextures(1,&crt.room);gl_ActiveTexture(GL_TEXTURE0);gl_BindTexture(GL_TEXTURE_2D,crt.room);
+    if(!new_texture_name(&crt.room,"CRT room")){free(data);return 0;}
+    gl_ActiveTexture(GL_TEXTURE0);gl_BindTexture(GL_TEXTURE_2D,crt.room);
     gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
     gl_TexImage2D(GL_TEXTURE_2D,0,GL_RGB8,2773,1191,0,GL_RGB,GL_UNSIGNED_BYTE,data);free(data);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);

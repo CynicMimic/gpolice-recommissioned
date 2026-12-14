@@ -254,7 +254,8 @@ static int legacy_open(void){
     legacy_Fogi(GL_FOG_MODE,GL_LINEAR);legacy_Fogf(GL_FOG_START,0);legacy_Fogf(GL_FOG_END,1);
     legacy_Fogi(GL_FOG_COORDINATE_SOURCE,GL_FOG_COORDINATE);
     gl_Disable(GL_DITHER);gl_Disable(GL_CULL_FACE);
-    const uint8_t white[]={255,255,255,255};gl_GenTextures(1,&r.white);gl_BindTexture(GL_TEXTURE_2D,r.white);
+    const uint8_t white[]={255,255,255,255};if(!new_texture_name(&r.white,"legacy white fallback"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,r.white);
     gl_TexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     fprintf(stderr,"[native-render] Legacy fixed-function OpenGL %s; %s; direct backbuffer, optional fixed-function enhancements\n",r.info.version,r.info.renderer);

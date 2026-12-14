@@ -66,13 +66,15 @@ static GLuint program(const char *fragment,char *error,size_t size){
     if(!ok){char log[1024]={0};pGetProgramInfoLog(result,sizeof log,NULL,log);fail(error,size,log);pDeleteProgram(result);return 0;}
     return result;
 }
-static void texture(GLuint *id,GLenum internal,int width,int height,GLenum format,const void *data,int linear){
-    pGenTextures(1,id);pBindTexture(GL_TEXTURE_2D,*id);
+static int texture(GLuint *id,GLenum internal,int width,int height,GLenum format,const void *data,int linear){
+    *id=0;pGenTextures(1,id);if(!*id)return 0;
+    pBindTexture(GL_TEXTURE_2D,*id);
     pTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,linear?GL_LINEAR:GL_NEAREST);
     pTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,linear?GL_LINEAR:GL_NEAREST);
     pTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     pTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     pTexImage2D(GL_TEXTURE_2D,0,internal,width,height,0,format,GL_UNSIGNED_BYTE,data);
+    return 1;
 }
 static void drop_target(pass_target *t){
     if(t->framebuffer)pDeleteFramebuffers(1,&t->framebuffer);
@@ -81,7 +83,9 @@ static void drop_target(pass_target *t){
 }
 static int target(pass_target *t,int width,int height,int edge,char *error,size_t size){
     if(t->framebuffer&&t->width==width&&t->height==height)return 1;
-    drop_target(t);texture(&t->texture,edge?GL_RG8:GL_RGBA8,width,height,edge?GL_RG:GL_RGBA,NULL,1);
+    drop_target(t);
+    if(!texture(&t->texture,edge?GL_RG8:GL_RGBA8,width,height,edge?GL_RG:GL_RGBA,NULL,1))
+        return fail(error,size,"No texture name for SMAA target");
     pGenFramebuffers(1,&t->framebuffer);pBindFramebuffer(GL_FRAMEBUFFER,t->framebuffer);
     pFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,t->texture,0);
     if(pCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){drop_target(t);return fail(error,size,"SMAA framebuffer incomplete");}
@@ -103,8 +107,10 @@ int gp_smaa_open(char *error,size_t size){
         for(int j=0;j<3 && samplers[i][j];j++)pUniform1i(pGetUniformLocation(s.program[i],samplers[i][j]),j);
     }
     pUseProgram(0);pGenVertexArrays(1,&s.vao);
-    texture(&s.area,GL_RG8,AREATEX_WIDTH,AREATEX_HEIGHT,GL_RG,areaTexBytes,1);
-    texture(&s.search,GL_R8,SEARCHTEX_WIDTH,SEARCHTEX_HEIGHT,GL_RED,searchTexBytes,0);
+    if(!texture(&s.area,GL_RG8,AREATEX_WIDTH,AREATEX_HEIGHT,GL_RG,areaTexBytes,1)||
+       !texture(&s.search,GL_R8,SEARCHTEX_WIDTH,SEARCHTEX_HEIGHT,GL_RED,searchTexBytes,0)){
+        gp_smaa_close();return fail(error,size,"No texture name for SMAA lookups");
+    }
     if(pGetError()!=GL_NO_ERROR){gp_smaa_close();return fail(error,size,"SMAA lookup texture initialization failed");}
     s.ready=1;
     if(size)*error=0;
