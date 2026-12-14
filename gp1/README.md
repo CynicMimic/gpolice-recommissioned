@@ -1,5 +1,7 @@
 # G-Police: Recommissioned
 
+**CRT on by default.** New native profiles use the animated headquarters monitor. [Prepare the artwork](BUILDING.md#menu-artwork-and-crt) before using the updated player. Existing profiles keep their settings.
+
 **Queued texture allocation.** The renderer now refills only the free slots when a group of textures is requested. Flight blur keeps its usual settings. [How texture reservations work](docs/RENDER-THREAD.md#texture-name-pool) · [Contributor credit](../CREDITS.md#port-contributors).
 
 **Object projection.** A guard on both projection axes keeps distant corners from wrapping across the screen at large focal scales. No camera or quality setting needs to change. [Range and rounding](docs/NATIVE-PROJECTION.md#object-projection) · [Contributor credit](../CREDITS.md#port-contributors).

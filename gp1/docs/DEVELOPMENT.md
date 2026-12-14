@@ -1,5 +1,13 @@
 # G-Police: Recommissioned development record
 
+## 15 December 2026 · Public CRT artwork
+
+The source edition now includes the [monitor still and loop](../assets/monitor/README.md)
+and [menu masters and layers](../assets/menus/README.md). Both Linux players
+share the locally built packs. The native template selects `recommissioned`
+so fresh profiles use CRT. The HUD, legacy renderer and existing profiles
+keep their previous settings. [Build and check the packs](../BUILDING.md#menu-artwork-and-crt).
+
 <a id="texture-name-pool-20261215"></a>
 ## 15 December 2026 · Queued texture allocation
 

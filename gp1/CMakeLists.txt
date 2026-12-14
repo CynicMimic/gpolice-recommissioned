@@ -823,8 +823,8 @@ target_include_directories(legacy-config-test PRIVATE src)
 target_compile_options(legacy-config-test PRIVATE -UNDEBUG)
 add_test(NAME legacy-configuration COMMAND legacy-config-test "${CMAKE_CURRENT_SOURCE_DIR}/config/GPoliceLegacy.ini")
 
-# The public checkout uses original disc graphics. Enable these checks when
-# their optional presentation pack or source masters are present at configure time.
+# Check the prepared menu and monitor artwork and any optional packs present
+# when this build directory is configured.
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/assets/menus/GPoliceMenus.bin")
   set_tests_properties(native-frontend-master-art native-frontend-image-resources PROPERTIES DISABLED TRUE)
 endif()

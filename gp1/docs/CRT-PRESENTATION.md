@@ -9,11 +9,13 @@ The high-resolution menu masters and text remain high resolution beneath a
 480-line VGA-style CRT treatment. The FPS counter is drawn at the top-right of
 the user's complete output, after composition, outside the monitor image.
 
-Set `[CRT] Enabled=false` in the INI beside the executable and restart to
-disable the whole presentation: CRT treatment, room, bezel, reflections, glow
-and camera transitions. The parser fallback and starting template are `true`.
-This setting is independent of `[Frontend] Enabled`, which chooses replacement
-artwork, and `[Overlay] ShowFPS`, which controls the counter. With CRT off,
+New native profiles select `Style = recommissioned` under `[Frontend]`.
+This enables the replacement menu backgrounds and animated monitor. Select
+`hd-4x3` for the same backgrounds without the CRT, or `original` for disc
+menus. Schema 2 derives `CRT.Enabled` from that choice. See the
+[artwork build](../BUILDING.md#menu-artwork-and-crt) for the required source
+files and steps to update an existing checkout. `[Overlay] ShowFPS` controls
+the counter independently. With CRT off,
 movies again obey the existing `[Movies] ScaleToHeight` setting. The reference
 software renderer is unchanged; this feature belongs to native OpenGL.
 

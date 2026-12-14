@@ -82,3 +82,5 @@ evidence/overlap-original-*/
 
 !/evidence/lifted-native-handoffs.json
 /src/demo_shape_ids.inc
+/assets/monitor/GPoliceMonitor.motion
+/assets/menus/.pack.*/

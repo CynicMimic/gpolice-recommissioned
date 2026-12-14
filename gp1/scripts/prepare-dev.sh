@@ -4,6 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 media=local/oem-disc
 [[ -f "$media/GPOLICE.EXE" && -x .venv/bin/python ]] || { echo 'Run bootstrap and import the disc first. See BUILDING.md.' >&2; exit 1; }
+bash scripts/prepare-presentation.sh
 python3 scripts/demo_shape_ids.py "$media/RES.RDI"
 .venv/bin/python scripts/dev_disc_inputs.py "$media"
 .venv/bin/python scripts/prepare.py "$media/GPOLICE.EXE" local/original-v2.gpn
