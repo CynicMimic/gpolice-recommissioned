@@ -1,5 +1,7 @@
 # G-Police: Recommissioned
 
+**Benchmark pacing.** Paced benchmark runs now handle a late wake without wrapping the remaining wait. Ordinary play and STEP alone keep their existing timing. [How STEP and PACE interact](docs/BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Contributor credit](../CREDITS.md#port-contributors).
+
 **14 December 2026 · Beta 3.** GPed can open and save the 35 campaign missions. Restart the game to pick up a published slot. See [campaign editing and restore](../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher checks](docs/DEVELOPMENT.md#campaign-launcher).
 
 **Remastered effects for six weapons · 13–14 December 2026.** **Options → Graphics Setup → Effects** chooses how weapon fire is drawn: **Original**, **Low** or **Medium**. When, where, how large and how long each effect appears is still decided by the original game, so sounds, damage and timing are unchanged, and the colours are the original's.

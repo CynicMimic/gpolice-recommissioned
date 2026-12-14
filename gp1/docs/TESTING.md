@@ -1,5 +1,43 @@
 # Native testing and manual handover
 
+<a id="bench-pace"></a>
+## Benchmark pacing
+
+From `gp1`, [prepare and configure a build](../BUILDING.md). For i686 use
+`build32` in place of `build`. Run the real-clock probes separately from
+performance measurements.
+
+```sh
+cmake --build build --target gpolice-native bench-pace bench-pace-sdl
+ctest --test-dir build --output-on-failure -R '^bench-pace(-runner)?$'
+timeout 5 build/bench-pace-sdl 14 32
+timeout 5 build/bench-pace-sdl 14 4 late
+```
+
+The [clock fixture](../tests/bench_pace.c) checks the exact counter reads,
+sleeps and next target. The [runner test](../tests/bench_pace_runner.py)
+checks both log formats, missing or mismatched settings and summary filtering.
+The [SDL probe](../tests/bench_pace_sdl.c) must exit successfully even when
+the first sleep crosses the target. Elapsed times depend on the scheduler.
+
+For an optional flight after disc preparation, use a fresh private directory.
+The [runner](../scripts/bench_shadows.py) selects NVIDIA EGL by default.
+For Mesa, point `NVIDIA_EGL` in a local runner copy in `scripts/` to the
+installed Mesa vendor file. For i686 use the matching libraries and adjust
+`I386` in the copy if needed. It creates private settings, home and saves
+and uses silent offscreen SDL. It clears inherited `GP_*` variables.
+
+```sh
+python3 -B scripts/bench_shadows.py run .local/pace-check-64 \
+  --binary build/gpolice-native --bits 64 --mode off --size 640x480 \
+  --route bench/shadow-mission1.txt --ini Graphics.AntiAliasing=off \
+  --step-ms 14 --env GP_BENCH_PACE_MS=14 --timeout 180
+```
+
+Check the STEP and wall-clock messages in `game.log`, `pace_ms` in
+`result.json` and a clean exit. Allow more wall time for slower settings.
+Omit PACE when measuring throughput. [Clock behaviour](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing).
+
 For campaign changes use the [private GTK and Qt checks](../../gp2/docs/GPED-IMPLEMENTATION.md#qt-regression). Save two different slots in a temporary library. Restore one, confirm the other still contains the edit, then check the normal launcher against that isolated installation.
 
 **13 December 2026 · MIS-HYP, MIS-FIRE and MIS-STAR effects (installed on 14 December 2026 at 09:08).** No new CTest case: `weapon-fx` grew, and CTest still has 141 tests, 133 passing on both architectures with the usual eight needing optional packs or a display.

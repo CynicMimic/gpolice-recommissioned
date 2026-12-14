@@ -1,5 +1,10 @@
 # Source-clean build and handoff
 
+The [benchmark clock](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) and its
+two C fixtures include [bench_pace.inc](../src/bench_pace.inc). Keep it with
+[bench_input.c](../src/bench_input.c) when rebuilding the player.
+[Clock and runner tests](TESTING.md#bench-pace).
+
 For this source distribution, see [building and testing from your own disc](../BUILDING.md). Historical results below describe their recorded checkpoints.
 
 For the current Mint machine, follow the [destination-native rebuild](MINT-XFCE-20261107.md). It reuses the verified generated code and links against Mint libraries using the distribution’s SDL headers. The older source-clean experiments below retain their original toolchains.

@@ -44,22 +44,13 @@ static SDL_atomic_t virtual_ms,reads_since_present,stall_advances;
  * docs/GPU-RESIDENT-GEOMETRY.md#guest-dumps-at-an-equal-pace). The audio,
  * speech and 10 ms timer threads run in real time, so two builds of
  * different speed leave different guest memory even on the fixed clock. With
- * a pace, each gameplay frame's presentation waits until pace_ms of wall time
- * have passed since the previous one, so both builds show those threads the
- * same time per frame. The wait falls in the next frame's work_ms: not for
- * timing. Needs GP_BENCH_STEP_MS. */
+ * a pace, the gameplay presentation hook follows a nominal wall-clock schedule.
+ * Small overshoots shorten the next wait. Late frames restart the schedule.
+ * The wait falls in the next frame's work_ms: not for timing.
+ * Needs GP_BENCH_STEP_MS. */
 static unsigned pace_ms;
 static uint64_t pace_last;
-static void pace(int game){
-    if(!pace_ms||!game)return;
-    const uint64_t now=SDL_GetPerformanceCounter(),span=frequency*pace_ms/1000u;
-    if(pace_last&&now-pace_last<span){
-        const uint64_t until=pace_last+span;
-        for(uint64_t left=until-now;left*1000u/frequency>=2u;left=until-SDL_GetPerformanceCounter())SDL_Delay(1);
-        while(SDL_GetPerformanceCounter()<until){}
-        pace_last=until;
-    } else pace_last=now;
-}
+#include "bench_pace.inc"
 /* With a fixed step, the steps after the first until-game run in the
  * presentation hook, timed in game milliseconds, so every key reaches the same
  * frame in every run. handoff holds that step's index + 1 once the input
@@ -377,7 +368,7 @@ void gp_bench_configure(void){
         char *end=NULL;long v=strtol(pace_env,&end,10);
         if(*end||v<1||v>1000||!step_ms){fprintf(stderr,"GP_BENCH_PACE_MS must be a whole number of milliseconds from 1 to 1000, with GP_BENCH_STEP_MS\n");exit(2);}
         pace_ms=(unsigned)v;
-        fprintf(stderr,"[bench] wall-clock pace: each gameplay frame presented %u ms after the previous one at the earliest (not for timing)\n",pace_ms);
+        fprintf(stderr,"[bench] wall-clock pace: %u ms nominal gameplay interval (not for timing)\n",pace_ms);
     }
     if(frames||step_count||step_ms)gp_render_present_hook(presented);
 }

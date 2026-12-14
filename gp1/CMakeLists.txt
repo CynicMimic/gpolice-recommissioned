@@ -60,6 +60,13 @@ target_compile_options(gpolice-native PRIVATE -include ${CMAKE_CURRENT_SOURCE_DI
 add_executable(hle-host-test "${PCRECOMP}/runtime/win32hle/host_selftest.c")
 target_link_libraries(hle-host-test PRIVATE hle)
 enable_testing()
+add_executable(bench-pace tests/bench_pace.c)
+target_compile_options(bench-pace PRIVATE -Wall -Wextra -Werror)
+add_test(NAME bench-pace COMMAND bench-pace)
+set_tests_properties(bench-pace PROPERTIES TIMEOUT 5)
+# Manual real-clock probe. Wall time depends on the host scheduler.
+add_executable(bench-pace-sdl EXCLUDE_FROM_ALL tests/bench_pace_sdl.c)
+target_link_libraries(bench-pace-sdl PRIVATE hle)
 add_executable(crt-presentation-test tests/crt_presentation.c)
 target_include_directories(crt-presentation-test PRIVATE src/render)
 target_link_libraries(crt-presentation-test PRIVATE m)
@@ -152,6 +159,8 @@ target_include_directories(crash-report-harness PRIVATE src "${PCRECOMP}/runtime
 target_compile_definitions(crash-report-harness PRIVATE RECOMP_STRICT_DISPATCH=1)
 target_link_libraries(crash-report-harness PRIVATE pthread)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME bench-pace-runner COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_pace_runner.py")
+set_tests_properties(bench-pace-runner PROPERTIES TIMEOUT 10)
 add_test(NAME crash-reporting COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_reporting.py" --harness $<TARGET_FILE:crash-report-harness> --temporary-output)
 
 add_executable(config-test tests/config.c src/config.c)

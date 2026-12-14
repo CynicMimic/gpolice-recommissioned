@@ -1,5 +1,7 @@
 # G-Police: Recommissioned documentation index
 
+**Benchmark pacing.** [How STEP and PACE interact](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Regression checks](TESTING.md#bench-pace) · [Development record](DEVELOPMENT.md#bench-pace-20261215).
+
 For installed campaign changes see the [GPed handbook](../../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher notes](DEVELOPMENT.md#campaign-launcher).
 
 **13 December 2026 · Effects for MIS-HYP, MIS-FIRE and MIS-STAR.** [Guide](WEAPON-EFFECTS.md): at Low and Medium the hypervelocity, Firestreak and Starburst missiles are drawn as meshes (a green bolt, a violet trail with thrown bits, blue bolts and burst domes), armed for every check with the [weapons editor](DEBUG-TOOLS.md). Original is unchanged; no new setting. Built and checked in scripted flights on both architectures and every renderer tier; not yet play-tested. [Record](DEVELOPMENT.md#missile-effects-20261213)

@@ -3,6 +3,7 @@
 ## Port contributors
 
 - **mimic** — G-Police Recommissioned project maintainer.
+- **[Mario (M4Ri0Cz)](https://github.com/M4Ri0Cz)** — Identified and fixed a deadline underflow that could stall paced G-Police benchmarks. Contributed regression tests in PR #2.
 
 ## Original games
 

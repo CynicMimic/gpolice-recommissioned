@@ -1,5 +1,18 @@
 # G-Police: Recommissioned development record
 
+<a id="bench-pace-20261215"></a>
+## 15 December 2026 · Benchmark pacing
+
+[Mario (M4Ri0Cz)](https://github.com/M4Ri0Cz) identified and fixed the deadline underflow and contributed regression tests in [PR #2](https://github.com/CynicMimic/gpolice-recommissioned/pull/2).
+
+The player and clock fixtures now use the same wait loop. The runner
+validates the requested interval and keeps paced records out of performance
+summaries. The scripted clock checks exact deadlines, delayed wakeups,
+preemption, disabled pacing and boundary intervals. A separate real-time
+probe checks SDL. Scheduler delays can still change frame intervals.
+
+[How STEP and PACE interact](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Reproduce the checks](TESTING.md#bench-pace) · [Credits](../../CREDITS.md#port-contributors).
+
 <a id="campaign-launcher"></a>
 ## 14 December 2026 · Campaign revisions and i686 launch
 

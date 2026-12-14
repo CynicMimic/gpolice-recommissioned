@@ -31,9 +31,10 @@ milliseconds from 1 to 100) gives the game a fixed clock for repeatable benchmar
 no INI key, writes no setting and is experimental; leave it unset for play. The route commands
 `until-no-world` and `until-world` wait for the mission start. [Benchmark settings (reference)](HISTORICAL-REFERENCES.md#ref-7be603d867d6)
 · [Fixed clock](BENCH-DETERMINISM-20261209.md#fixed-clock)
-*(11 December 2026: `GP_BENCH_PACE_MS`, with the fixed clock, also holds each gameplay frame to a
-fixed wall-clock pace, for comparing guest memory between builds of different speed. Benchmark
-only. [Pace](BENCH-DETERMINISM-20261209.md#fixed-clock))*
+With a fixed game clock, `GP_BENCH_PACE_MS` targets a nominal presentation
+interval of 1–1,000 whole milliseconds. It defaults to off and has no INI
+key. A late wake can shorten the next interval. Use it only for
+[benchmark state comparisons](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing).
 
 The [Control Setup guide](CONTROL-SETUP.md) describes the active binding sections, existing CFG import, atomic saves and current defaults. The earlier shortcut assignments in this document are historical.
 
