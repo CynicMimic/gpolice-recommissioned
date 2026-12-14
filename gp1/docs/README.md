@@ -1,5 +1,7 @@
 # G-Police: Recommissioned documentation index
 
+**Object projection.** [Range and rounding](NATIVE-PROJECTION.md#object-projection) · [Regression checks](TESTING.md#object-projection) · [Development record](DEVELOPMENT.md#object-projection-20261215).
+
 **Benchmark pacing.** [How STEP and PACE interact](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Regression checks](TESTING.md#bench-pace) · [Development record](DEVELOPMENT.md#bench-pace-20261215).
 
 For installed campaign changes see the [GPed handbook](../../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher notes](DEVELOPMENT.md#campaign-launcher).

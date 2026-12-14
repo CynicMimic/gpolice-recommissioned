@@ -1,5 +1,76 @@
 # Native testing and manual handover
 
+<a id="object-projection"></a>
+## Object projection
+
+Work from `gp1` in an isolated development copy with the pinned dependencies
+and prepared owned input described in [the build guide](../BUILDING.md).
+Keep private settings, saves, audio, display and XDG directories for every run.
+The standalone test has no game or graphics dependencies. Add `-m32` on a
+multilib host to check the other ABI.
+
+```sh
+mkdir -p .local/projection
+cc -std=c11 -Wall -Wextra -Werror -O2 -UNDEBUG -Isrc tests/projection_range.c -o .local/projection/bounds
+.local/projection/bounds
+```
+
+[The numeric test](../tests/projection_range.c) uses an independent division
+bound, floor shifts, signed extremes, both local endpoints and the reported
+corner values. It models the previous wrap in unsigned arithmetic. A wrong
+sign, extra shift at a boundary or out-of-range sum fails the test. For a
+clean lift, start with an empty generated directory in the disposable copy.
+
+```sh
+exe=local/oem-disc/GPOLICE.EXE
+bash scripts/prepare-dev.sh
+.venv/bin/python -B scripts/integrate_projection_range.py --exe "$exe" --check
+.venv/bin/python -B scripts/integrate_projection_range.py --verify
+.venv/bin/python -B scripts/integrate_register_handoffs.py --check
+.venv/bin/python -B tests/test_projection_integration.py --exe "$exe"
+.venv/bin/python -B tests/projection_range_integration.py
+```
+
+A dry run reports the number of files it would change. Verification requires
+zero. Expect X/Y counts of 17/18, 10/11 and 1/1 and 159 handoffs at this
+revision. The [integration test](../tests/projection_range_integration.py)
+reconstructs the original branches in temporary copies, tests repeat application,
+alters site identities, targets, headers and axes, and forces a replacement to
+fail. It checks rollback and rejection of the interrupted tree. After
+[building both players](../BUILDING.md), run the full suite in both
+build directories. For a short check use the following filter.
+
+```sh
+ctest --test-dir build --output-on-failure -R 'native-projection|lifted-native-register-handoffs'
+ctest --test-dir build32 --output-on-failure -R 'native-projection|lifted-native-register-handoffs'
+```
+
+For a private Mission 9 flight use the [capture route](../bench/projection-mission9.txt).
+The example assumes the runner's default EGL vendor is installed. For Mesa use
+its installed vendor JSON in the private runner's `NVIDIA_EGL` variable. For
+i686 set `I386` to the private 32-bit library directory as needed. Each output
+must be new. Use the same settings and route for both binaries.
+
+```sh
+mkdir -p .local/projection/captures
+python3 -B scripts/bench_shadows.py run .local/projection/mission9 \
+  --binary build/gpolice-native --bits 64 --mode off --size 3840x2160 \
+  --route bench/projection-mission9.txt --timeout 220 --step-ms 28 \
+  --ini Graphics.AntiAliasing=off --ini Overlay.ShowFPS=false \
+  --ini DebugKey.Levels=38 --ini Camera.HorPlus=false \
+  --env GP_RENDER_THREAD=1 --env "GP_BENCH_CAPTURE_DIR=$PWD/.local/projection/captures"
+```
+
+Verify `mission_index=8`, both capture messages, the renderer and the thread
+mode in `game.log`. Reject an accidental Mission 1 launch even if the program
+exited successfully. The selector runs on wall time. The supplied route allows one second after
+`menu` for it to settle. Increase that wait if a keystroke is lost. The route starts comparison after the first
+sustained world frames. Compare each RGB channel at the two named events.
+Repeat changed views, localise differences above one level and check geometry
+before accepting them. Never time the readbacks. Use separate unpaced runs of
+`bench/shadow-mission1.txt` in both orders and inspect the logged workload.
+[Validation scope](DEVELOPMENT.md#object-projection-20261215).
+
 <a id="bench-pace"></a>
 ## Benchmark pacing
 

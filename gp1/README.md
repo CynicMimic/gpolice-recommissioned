@@ -1,5 +1,7 @@
 # G-Police: Recommissioned
 
+**Object projection.** A guard on both projection axes keeps distant corners from wrapping across the screen at large focal scales. No camera or quality setting needs to change. [Range and rounding](docs/NATIVE-PROJECTION.md#object-projection) · [Contributor credit](../CREDITS.md#port-contributors).
+
 **Benchmark pacing.** Paced benchmark runs now handle a late wake without wrapping the remaining wait. Ordinary play and STEP alone keep their existing timing. [How STEP and PACE interact](docs/BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Contributor credit](../CREDITS.md#port-contributors).
 
 **14 December 2026 · Beta 3.** GPed can open and save the 35 campaign missions. Restart the game to pick up a published slot. See [campaign editing and restore](../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher checks](docs/DEVELOPMENT.md#campaign-launcher).

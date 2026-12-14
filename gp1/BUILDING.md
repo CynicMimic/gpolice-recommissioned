@@ -1,6 +1,15 @@
 # Build and test the native Linux port
 
-This is the 6 December 2026 Beta 2 contributor source. Run the commands below from the `gp1/` directory. Work in your own checkout on x86-64 Linux. The instructions use Ubuntu or Linux Mint, Python 3.11 or newer, CMake 3.20 or newer, and an OpenGL-capable desktop for playing. Allow several GB for the disc import and generated code. The first build can take tens of minutes.
+Run the commands below from the `gp1/` directory. Work in your own checkout on x86-64 Linux. The instructions use Ubuntu or Linux Mint, Python 3.11 or newer, CMake 3.20 or newer, and an OpenGL-capable desktop for playing. Allow several GB for the disc import and generated code. The first build can take tens of minutes.
+
+## Updating an existing build
+
+For the [object projection correction](docs/NATIVE-PROJECTION.md#object-projection),
+regenerate the game code from the supported disc in a fresh build tree. Run
+`bash scripts/prepare-dev.sh` after bootstrap and disc import as described
+below, then configure and rebuild both players. Reusing a lift from before
+this change will fail verification. Keep any interrupted working tree for
+diagnosis and start again in a clean copy. [Check the result](docs/TESTING.md#object-projection).
 
 ## Set up a checkout
 

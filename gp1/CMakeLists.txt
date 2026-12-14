@@ -223,6 +223,19 @@ target_compile_options(projection-test PRIVATE -UNDEBUG)
 target_link_libraries(projection-test PRIVATE m)
 add_test(NAME native-projection COMMAND projection-test)
 
+# Reject stale or incomplete generated units even on a player-only build.
+add_custom_target(check-projection-range
+  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/integrate_projection_range.py" --build
+  VERBATIM)
+add_dependencies(gpolice-native check-projection-range)
+add_executable(projection-range-test tests/projection_range.c)
+target_include_directories(projection-range-test PRIVATE src)
+target_compile_options(projection-range-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME native-projection-range COMMAND projection-range-test)
+add_test(NAME native-projection-range-integration
+  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/projection_range_integration.py")
+set_tests_properties(native-projection-range native-projection-range-integration PROPERTIES TIMEOUT 30)
+
 foreach(kind geometry texture oem)
   add_executable(native-render-${kind}-test tests/native_render_${kind}.c)
   target_link_libraries(native-render-${kind}-test PRIVATE native-render)

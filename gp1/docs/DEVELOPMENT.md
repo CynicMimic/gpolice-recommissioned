@@ -1,5 +1,19 @@
 # G-Police: Recommissioned development record
 
+<a id="object-projection-20261215"></a>
+## 15 December 2026 · Object projection
+
+[Mario (M4Ri0Cz)](https://github.com/M4Ri0Cz) traced stretched polygons in Mission 9 to signed overflow and contributed the focal-dependent bound, examples and regression tests in [PR #1](https://github.com/CynicMimic/gpolice-recommissioned/pull/1).
+
+The accepted guard allows room for every signed 16-bit model coordinate.
+The lift applies it before multiplication at all 59 copies of the setup
+loops. The build checks the generated units again. Both Linux architectures
+passed the numeric boundary cases, integration checks and register handoff
+audit. This guards the covered object paths. A new distortion still needs
+a reproducible view and camera settings for diagnosis.
+
+[Range and rounding](NATIVE-PROJECTION.md#object-projection) · [Reproduce the checks](TESTING.md#object-projection) · [Credits](../../CREDITS.md#port-contributors).
+
 <a id="bench-pace-20261215"></a>
 ## 15 December 2026 · Benchmark pacing
 

@@ -1,5 +1,7 @@
 # G-Police: Recommissioned — active native baseline
 
+**15 December 2026 · Object projection.** A guard on both projection axes keeps distant corners from wrapping across the screen at large focal scales. No camera or quality setting needs to change. [Implementation](NATIVE-PROJECTION.md#object-projection) · [Checks](TESTING.md#object-projection).
+
 **15 December 2026 · Benchmark pacing.** Paced benchmark runs now handle a late wake without wrapping the remaining wait. Ordinary play and STEP alone keep their existing timing. [Implementation](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Checks](TESTING.md#bench-pace).
 
 The Linux launcher loads a published campaign revision when available. Each new process selects the active revision. An explicit `--data` keeps the supplied folder. [Campaign workflow](../../gp2/docs/GPED.md#opening-an-original-game-map).

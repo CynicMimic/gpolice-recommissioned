@@ -1,5 +1,13 @@
 # Source-clean build and handoff
 
+The [projection pass](../scripts/integrate_projection_range.py) runs as part
+of [disc preparation](../BUILDING.md). It checks all 59 axis predicates.
+An interrupted write leaves a `.projection-range.pending` directory that
+blocks further use. Rebuild from a fresh source tree and empty generated
+directory. Keep the marker in the interrupted copy. CMake verifies the
+three affected units even on an incremental build.
+[Verification commands](TESTING.md#object-projection).
+
 The [benchmark clock](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) and its
 two C fixtures include [bench_pace.inc](../src/bench_pace.inc). Keep it with
 [bench_input.c](../src/bench_input.c) when rebuilding the player.
