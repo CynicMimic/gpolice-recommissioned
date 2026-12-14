@@ -1,5 +1,7 @@
 # G-Police: Recommissioned — active native baseline
 
+**15 December 2026 · Mouse regression tests.** Both Linux builds pass the [four mouse tests](TESTING.md#mouse-gamepad), including [gamepad suppression and mouse restoration](MOUSE-MENU.md#gamepad-handoff). The tests simulate the active input device. Player controls are unchanged.
+
 **15 December 2026 · Queued texture allocation.** The renderer now refills only the free slots when a group of textures is requested. Flight blur keeps its usual settings. [Implementation](RENDER-THREAD.md#texture-name-pool) · [Checks](TESTING.md#texture-name-pool).
 
 **15 December 2026 · Object projection.** A guard on both projection axes keeps distant corners from wrapping across the screen at large focal scales. No camera or quality setting needs to change. [Implementation](NATIVE-PROJECTION.md#object-projection) · [Checks](TESTING.md#object-projection).

@@ -213,7 +213,10 @@ target_link_libraries(mouse-menu-test PRIVATE hle)
 add_test(NAME native-mouse-menu COMMAND mouse-menu-test)
 set_tests_properties(native-mouse-menu PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 add_test(NAME native-mouse-menu-integration COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_menu_integration.py")
-add_test(NAME native-mouse-original-hit-testing COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_menu_hit_original.py")
+# The Python interpreter may be 64-bit even for the i686 build.
+math(EXPR MOUSE_TEST_BITS "8 * ${CMAKE_SIZEOF_VOID_P}")
+add_test(NAME native-mouse-original-hit-testing COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_menu_hit_original.py" --bits ${MOUSE_TEST_BITS})
 add_test(NAME native-mouse-original-activity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_activity_original.py")
 
 add_executable(projection-test tests/projection.c src/projection.c)

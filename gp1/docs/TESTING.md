@@ -1,5 +1,35 @@
 # Native testing and manual handover
 
+<a id="mouse-gamepad"></a>
+## Mouse selection and gamepad navigation
+
+From `gp1/`, use [prepared sources and configured builds](../BUILDING.md).
+Reconfigure both build directories after updating the tests so CTest passes
+the target width to the hit test. Run from an isolated test environment.
+
+```sh
+for dir in build build32; do
+  cmake -S . -B "$dir"
+  cmake --build "$dir" --target mouse-menu-test
+  ctest --test-dir "$dir" --verbose -R '^native-mouse-'
+done
+```
+
+Expect four passes in each directory. The hit test must print `64-bit`
+and `32-bit` respectively, each with 289,536 positions. The Python test
+compiles a temporary C program using `cc`. On x86-64 the i686 check needs
+multilib headers, libraries and support for running 32-bit programs.
+The 64-bit test allocates guest memory relative to a base. The 32-bit test
+uses the player's flat addressing and reserves the range from `0x400000` up
+to but excluding `0x800000` without replacing any existing mapping. A compiler,
+mapping or execution failure should be investigated on that architecture.
+
+If the count or a fingerprint changes, inspect the [two gamepad conditions](MOUSE-MENU.md#gamepad-handoff)
+and the generated function before changing the expected values. A real
+controller check should also verify that the highlighted option follows
+the pad while the mouse is stationary and that moving the mouse restores
+pointer selection.
+
 <a id="texture-name-pool"></a>
 ## Queued texture allocation
 

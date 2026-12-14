@@ -1,5 +1,25 @@
 # G-Police: Recommissioned development record
 
+<a id="mouse-gamepad-20261215"></a>
+## 15 December 2026 · Mouse menu regression checks
+
+The integration test still expected 73 insertions after the gamepad checks
+brought the count to 75. The original hit-test fingerprint also stopped the
+test before it could check a single pointer position. Both failures occurred
+on the earlier public source and remained after the CRT update.
+
+The tests now check both [gamepad conditions](MOUSE-MENU.md#gamepad-handoff)
+and verify the current and original arithmetic. CTest selects the compiled
+fixture’s pointer width from the configured target. The i686 fixture uses
+flat memory. No player code or settings changed.
+
+The four focused checks passed on x86-64 and i686, including 289,536 pointer
+positions per build across mouse, simulated gamepad and mouse again.
+Removing either guard in a disposable copy caused the checks to fail.
+The full Linux Release suites each passed all 144 enabled tests. The optional
+game font and HUD artwork tests were disabled. Physical controller switching
+and live cursor appearance were outside this check. [Reproduction](TESTING.md#mouse-gamepad).
+
 ## 15 December 2026 · Public CRT artwork
 
 The source edition now includes the [monitor still and loop](../assets/monitor/README.md)

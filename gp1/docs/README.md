@@ -1,5 +1,7 @@
 # G-Police: Recommissioned documentation index
 
+**Mouse and gamepad selection.** [Menu behaviour](MOUSE-MENU.md#gamepad-handoff) · [Both Linux test builds](TESTING.md#mouse-gamepad) · [Validation record](DEVELOPMENT.md#mouse-gamepad-20261215).
+
 **Queued texture allocation.** [How texture reservations work](RENDER-THREAD.md#texture-name-pool) · [Regression checks](TESTING.md#texture-name-pool) · [Development record](DEVELOPMENT.md#texture-name-pool-20261215).
 
 **Object projection.** [Range and rounding](NATIVE-PROJECTION.md#object-projection) · [Regression checks](TESTING.md#object-projection) · [Development record](DEVELOPMENT.md#object-projection-20261215).
