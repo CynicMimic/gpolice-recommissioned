@@ -1,5 +1,12 @@
 # G-Police: Recommissioned development record
 
+<a id="campaign-launcher"></a>
+## 14 December 2026 · Campaign revisions and i686 launch
+
+`scripts/play_native.py` pins a published [campaign revision](../../gp2/docs/GPED-IMPLEMENTATION.md#four-view-workspace-and-campaign-compatibility) while the game reads it. Explicit `--data` selects the supplied directory. For the i686 player, `--32` prepends `build32/local-libs/lib/i386-linux-gnu` when present. This allows a local i386 SDL2_ttf runtime without changing 64-bit library selection. Otherwise install the distribution’s i386 SDL2_ttf runtime.
+
+Run `python3 scripts/play_native.py --check` from `gp1/`, then repeat with `--32` after building that player. Confirm the selected executable and dependencies. Both installed player builds reached an original startup movie frame with private settings and silent audio.
+
 ## 10 December 2026 · Frame-rate work on the `performance-rewrite` branch
 
 This branch carries the first game's frame-rate work since the Beta 2 source. It is not a release, and `main` still holds the Beta 2 source. Every change below keeps the pictures the same: each was checked against the previous code with byte-for-byte image, depth and state comparisons, or with identical guest-memory results. Build and test as described in the [build guide](../BUILDING.md).

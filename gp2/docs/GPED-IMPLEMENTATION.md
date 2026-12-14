@@ -1,10 +1,47 @@
 # GPed implementation guide
 
-*Public edition, 14 December 2026: files that are not in this repository (verification evidence, private checks and records, artwork made from the game's models) are named in plain text instead of linked.*
+14 December 2026 · Qt and GTK workspaces, shared graphics, integrated map library and four-view workspace
 
-13 December 2026 · Combined custom maps, format 2
+[User handbook](GPED.md) · [Command reference](GPED-COMMANDS.md) · [Installation checks](DEVELOPMENT.md#gped-install-20261214) · [Earlier flight tests](DEVELOPMENT.md#gped-combined-20261213)
 
-[User handbook](GPED.md) · [Command reference](GPED-COMMANDS.md) · Project documentation rule · [Test record](DEVELOPMENT.md#gped-combined-20261213)
+## Qt workspace
+
+Development phases 1–5 run together on Linux. [Install and use the editor](GPED.md#qt-workspace) · [Dated results](DEVELOPMENT.md#gped-qt-20261214). Use `--ui qt` to require PySide6, `--ui gtk` to require GTK 3 or `--ui auto` to prefer the available Qt widgets. [GPed](../GPed) parses these before loading a front end. CLI overrides `GPED_UI` and the default is auto. Checks, builds, campaign preparation and session workers bypass UI selection. A failed Qt import permits the automatic GTK fallback. A failed launch or invalid project is reported directly. Both libraries and both native players are mandatory. [custom_maps.py](../editor/custom_maps.py) checks the installed flags and media, then requires combined format 2 and graphics protocol 1 from the sequel.
+
+1. **Shared editing.** [authoring.py](../editor/authoring.py) provides layer visibility, object selection, snapping, tile and model placement, grouping, validation, 80 undo revisions and [recovery](../editor/recovery.py). Changes operate on a copy. Only a valid revision replaces the map. [desktop_io.py](../editor/desktop_io.py) centralises platform names for players and preview libraries, configuration paths, locks and isolated file copies. Linux can clone a file with FICLONE. An ordinary copy also keeps the source independent. Absolute XDG locations win, followed by the system directory defaults. [GTK views](../editor/gtk_views.py) keep the original event bindings separate from the shared projections. [Drawing units](../editor/view_units.py) and [tool icons](../editor/tool_icons.py) avoid importing either toolkit.
+2. **Window and documents.** [qt_studio.py](../editor/qt_studio.py) combines QMainWindow, QAction menus, a fixed left tool rail, map tabs and per-document path, baseline, recovery lock, undo/redo, selection, draft, cameras and last debugger state. The validated map and its script draft are separate until Apply, Check, a new edit, Save or Play. File-backed entries deduplicate by resolved path. A Save As cannot replace an open sibling or a campaign slot. A normal campaign Save checks the previous baseline in [map_library.py](../editor/map_library.py). [Qt forms](../editor/qt_common.py) and [dialogs](../editor/qt_dialogs.py) edit the existing version 1 and 2 schemas. No UI state is added to a `.gped` file.
+3. **Four views.** [qt_views.py](../editor/qt_views.py) translates logical input and wheel deltas for the shared [Plan](../editor/canvas.py) and [elevations](../editor/elevation.py). Cairo draws directly into premultiplied QImage storage at the rounded-up device scale. Plan draws markers first, places the selected label first and skips lower-priority labels when all six positions overlap. QPainter presents the images and draws the 3D marker overlay. QOpenGLWidget requests a 3.2 core context, resolves GL entry points and supplies the current Qt framebuffer after resize. [Perspective](../editor/perspective.py) keeps the native effects target and independent colour/depth pick pass. Picking converts logical coordinates using the device pixel ratio. No native shader, game renderer or graphics fallback was replaced.
+4. **Workspace and browsers.** [qt_workspace.py](../editor/qt_workspace.py) retains all four views in three splitters. QSettings stores `geometry` and version 1 Qt dock state under `last/docks` or `layouts/<name>/docks` in `qt-workspace.ini`. The corresponding `panes` JSON stores mode, previous split, active view and three positive size pairs. Hidden panes retain the previous positive sizes. Floating panels outside all screens redock on restore. Missing state starts from Four and reads valid GTK divider fractions if present. Reset restores the default layout. Appearance, scale and menu shortcuts have separate keys. [qt_panels.py](../editor/qt_panels.py) links Scene, Layers, Properties and Assets to one selection. Its resource preview checks models, controller mappings, block availability and textures before placement. The disabled action and detail message expose failed checks. Resource lists are filtered before paging.
+5. **Missions and play.** The script dock uses [script_tools.py](../editor/script_tools.py) and the existing [mission compiler](../editor/mission.py). The original-event form uses [stock_events.py](../editor/stock_events.py). Problems links recognised lines and scene IDs. F7 also links assets. F5 and Open and play call [qt_play.py](../editor/qt_play.py). A QProcess starts `GPed --session` with a private `snapshot.gped`, `graphics.json` and expected `GPED_PLAYTEST_STATE` path. [build.py](../editor/build.py) compiles into `run`, supplies absolute INI paths and private saves/cards, then the worker replaces itself with the native player. [play_debug.py](../editor/play_debug.py) reads the sequel’s `mission-state.json` or uses the Linux observer for an original PC session. Available event states map back to source. The temporary session owns the log, and failures expose its tail in Problems.
+
+Embedded is the default. On X11 the 3D stack adopts only a viewable client whose PID matches the worker. Ctrl+Esc returns control. The Wayland path uses [private_display.py](../editor/private_display.py) for an authenticated Xvfb display, presents its 1024 × 768 image with preserved aspect ratio and forwards input. Missing bridge dependencies surface in Problems. Windowed and Fullscreen remain explicit user choices. Stop targets only the owned process, waits briefly and escalates to a forced stop if needed. Completion detaches the surface, drops private files and restores the saved view configuration. Restart repeats compilation. Editing and tab changes are disabled during play.
+
+The [Debian overlay](../tools/beta2/build.py) includes the shared modules, both UIs and the Qt check. PySide6 remains optional for installations using GTK. Only x86-64 Linux has been exercised for this workspace. Windows and macOS need native game and player integrations, campaign storage and embedding checks. The Windows campaign writer deliberately reports unsupported storage. Native GP1 observation is Linux-specific. Keep i686 compatibility for the original games. GPed and custom maps receive i686 work only where trivial. The Vulkan experiments remain future work.
+
+### Qt regression
+
+Use the native inputs under [Verification](#verification), a matching preview library and the [Qt dependencies](GPED.md#starting-the-development-editor) plus `xvfb` and `xauth`. Set absolute paths to the two game installations and personal media before substituting the test home. Run from the checkout root in a subshell.
+
+```sh
+(
+    set -eu
+    : "${GPED_GP1_ROOT:?}" "${GPED_GP1_DATA:?}" "${WOJ_CUE:?}" "${WOJ_NATIVE_BINARY:?}"
+    mkdir -p gp2/.local
+    scratch=$(mktemp -d "$PWD/gp2/.local/qt-check.XXXXXX")
+    export HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
+    export XDG_RUNTIME_DIR="$scratch" XDG_CACHE_HOME="$scratch/cache" XDG_STATE_HOME="$scratch/state"
+    export GPED_MAP_LIBRARY="$scratch/library" GP1_CAMPAIGN_MAPS="$scratch/maps1" GP2_CAMPAIGN_MAPS="$scratch/maps2"
+    export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy ALSOFT_DRIVERS=null
+    export PULSE_SERVER="unix:$scratch/no-pulse" GSETTINGS_BACKEND=memory PYTHONDONTWRITEBYTECODE=1
+    unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XAUTHORITY
+    gp2/GPed --check-install
+    for map in gp2/examples/gped/*.gped; do gp2/GPed --check "$map"; done
+    xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python3 -B gp2/verification/gped-qt.py --play
+    QT_SCALE_FACTOR=1.5 xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python3 -B gp2/verification/gped-qt.py
+)
+```
+
+[The regression](../verification/gped-qt.py) also creates a private home and private campaign roots before importing the editor. Omit `--play` for editing only. Optional `--output gp2/.local/qt-check` writes a private workspace image. Repeat in a fresh private environment using the same Xvfb prefix with `gp2/verification/gped-workspace.py --output "$scratch/gtk"`, `gp2/verification/gped-map-library.py` and `gp2/verification/gped-graphics.py --gui --play --output "$scratch/graphics"` for GTK and shared regressions. Inspect physical input, Wayland, real displays, GPU drivers and package upgrades separately.
 
 ## System boundaries
 
@@ -12,21 +49,36 @@ GPed edits a portable mission. The installed games supply resources under their 
 
 | Step | Source and responsibility |
 | --- | --- |
-| Start | [GPed](../GPed) handles the editor, browser, installation checks, command-line builds and private session workers. [play](../play) forwards an initial `--custom-maps` argument. |
+| Start | [GPed](../GPed) opens Studio and handles project checks, compilation and private session workers. [play](../play) launches the regular sequel. |
 | Locate data | [libraries.py](../editor/libraries.py) and [media.py](../editor/media.py) resolve paths, open the PC index and containers and read the PAL catalogue. |
 | Choose rules | [custom_maps.py](../editor/custom_maps.py) checks availability, constructs the blank environment, selects vehicle resources, validates objectives and writes custom sidecars. |
-| Edit | [window.py](../editor/window.py) owns the project, history, selection, inspector, validation and playtest. [custom_ui.py](../editor/custom_ui.py) owns the New and Mission settings dialogs and shared HUD selector. |
-| Preview and place | [canvas.py](../editor/canvas.py) draws the plan. [perspective.py](../editor/perspective.py) selects the actual player model. [catalogue.py](../editor/catalogue.py) collects resources and [widgets.py](../editor/widgets.py) filters, pages and preflights them. |
+| Edit | [Qt Studio](../editor/qt_studio.py) and [GTK Studio](../editor/window.py) share [authoring operations](../editor/authoring.py). GTK uses the following dialog module. [custom_ui.py](../editor/custom_ui.py) owns the New and Mission settings dialogs and shared HUD selector. |
+| Preview and place | [canvas.py](../editor/canvas.py) draws the plan. [perspective.py](../editor/perspective.py) selects the actual player model. [catalogue.py](../editor/catalogue.py) collects resources and [Qt panels](../editor/qt_panels.py) or [GTK widgets](../editor/widgets.py) filter, pages and preflights them. |
 | Compile | [project.py](../editor/project.py) validates the schema and saves atomically. [build.py](../editor/build.py) links assets and creates the private runtime. [mission.py](../editor/mission.py) emits the script and objective records. |
-| Play | [custom_browser.py](../editor/custom_browser.py) lists portable files, previews objectives and starts a worker. [session.cpp](../native/mission/session.cpp) ties the compiled data to the simulation, instruments and replay reports. |
+| Play | Qt uses its library dialog. On GTK [custom_browser.py](../editor/custom_browser.py) returns a project, path and play choice to Studio. Both Open and play and F5 call `Studio.play`. [session.cpp](../native/mission/session.cpp) handles the simulation, instruments and replay results. |
+
+## Shared graphics
+
+[GraphicsDialog](../editor/graphics_ui.py) builds five Settings pages from [graphics.py](../editor/graphics.py). Each key has a default and either an enum or an inclusive integer range. Switches use the native strings `true` and `false`. `graphics.json` is a UTF-8 JSON object keyed by `Section.Name`. Missing keys take defaults. Unknown keys are ignored. Invalid values cause a logged fallback to defaults. Apply flushes a temporary file before replacement. The existing `custom-hud.txt` preference stays authoritative for both dialogs. [Controls and defaults](GPED.md#graphics).
+
+[Studio](../editor/window.py) snapshots the current draft after Apply alongside `snapshot.gped` in a private session. The worker checks its state path and validates the profile again. [launch_spec](../editor/build.py) writes a private INI and passes it explicitly. Version 1 PC projects start from `gp1/config/GPoliceNative.ini` schema 2 and map framing to HorPlus, HD instruments to HUD style and CRT to frontend style. The PC template advertises `Graphics.Effects` on newer builds. Only these builds receive `original`, `low` or `medium`. GPed disables Medium below a 3.0 ceiling and omits the key for earlier templates. The installer builder checks the exported PC schema before carrying the new key into an older package. PAL and combined projects use `GPoliceWOJ.ini` schema 1. Embedded play fixes the game surface at 1024 × 768. Windowed and fullscreen use the selected mode and resolution. Only the session gets runtime menu changes. No change to either portable project format or script vocabulary.
+
+For combined maps only, `mission/custom-graphics.txt` contains three space-separated integers. The first is the fade endpoint in native units (0 uses the native range, otherwise 50,000–8,388,608). Further scales the PC black distance by 110000/195000. Unlocked distance takes precedence. The second is an animation step of 0, 4, 2 or 1 for Low, Normal, High or Extreme. Zero freezes the frame. Other choices preserve cycle duration. The last is 0 or 1 for flare. [main.cpp](../native/mission/main.cpp) requires the combined marker before reading this file and rejects invalid values. Missing sidecars retain ordinary native behavior. [render.cpp](../native/mission/render.cpp) applies the frame step. [graphics.cpp](../native/mission/graphics.cpp) uses the visible emission buffer for the combined flare even with bloom strength zero. This is a new effect. PC missions keep the original PC implementation. [gamma_assets.py](../native/mission/gamma_assets.py) rebuilds gamma data for changed materials.
+
+[Preview](../editor/preview_graphics.py) loads [libgped-preview.so](../native/mission/gped_preview.cpp) from `gp2/build` or beside the selected player. QOpenGLWidget or GTK GLArea owns the context. The library shares native scene targets, SMAA, exact MSAA counts, selective bloom and palette code. [Perspective](../editor/perspective.py) draws to the editor framebuffer after processing, with a separate ID pass for picking. Apply refreshes materials and targets. The editor checks sample counts and anisotropy, greys unavailable choices and reports fallbacks. Missing library symbols or a mismatched architecture leave the basic pane available and print a diagnostic. Use a library matching the editor process architecture. Play remains authoritative for motion, traffic, vehicle shadows, HUD and cockpit. The playtest GL ceiling does not change the editor’s context.
+
+Follow the [native build guide](../README.md#build-the-native-player) and run `./build.sh --native` in `gp2/`. The `woj-native-mission` CMake target builds the [preview dependency](../native/mission/gped_preview.cmake). Use `./build.sh --32` for the original i686 player. Run the [profile regression](../verification/gped-graphics.py) with the private paths in [Verification](#verification). The first command checks 15 profiles and retired launch arguments. The second also exercises Apply, Cancel, 4∶3 picking, library play, native settings and cleanup on a private display. Add `--output gp2/.local/graphics-ui` for private captures with ImageMagick.
+
+```sh
+/usr/bin/python3 -B gp2/verification/gped-graphics.py
+xvfb-run -a -s '-screen 0 1366x768x24 -nolisten tcp' /usr/bin/python3 -B gp2/verification/gped-graphics.py --gui --play
+```
 
 ## Installation and path precedence
 
 ### Editor application icon
 
-[GPed](../GPed) loads assets/icons/gped.png as the GTK window default. The archive builder includes the icons directory. The Debian builder copies it over the pinned source export. A new version of the artwork therefore requires no change to native code. Preserve the alpha channel and square aspect ratio. See the artwork record.
-
-When GPed is selected, setup checks for the PNG before activating the new generation. After activation, `install_editor_icon` copies it from `current/gp2/assets/icons` to `$XDG_DATA_HOME/icons/hicolor/256x256/apps/gped.png` using an atomic replacement. The default data directory is `~/.local/share`. The setup-managed `applications/gpolice-editor.desktop` points to that file and sets `StartupWMClass=gped`. The standalone shortcut tool uses `applications/gped.desktop` and the same icon location. Keep manually managed entries intact. Compare the installed PNG with the project file using `sha256sum` and check the active entry with `desktop-file-validate`. Verification record.
+[The shortcut installer](../tools/install-app-shortcut.py) uses `applications-games` when `assets/icons/gped.png` is absent. [Setup](../tools/beta2/setup.py) uses the same fallback. The Qt and GTK launchers accept a missing icon. The public repository omits game-derived artwork.
 
 ### Setup choices
 
@@ -35,14 +87,24 @@ The [setup program](../tools/beta2/setup.py) requires the supported PC disc. Its
 | Available input | Default | Explicit `--editor` | `--without-editor` |
 | --- | --- | --- | --- |
 | PC only | First game only | Reject before creating the new generation | First game only |
-| PC and supported PAL | Both games, Custom Maps, GPed | Both games, Custom Maps, GPed | Both games and Custom Maps |
+| PC and supported PAL | Both games and GPed | Both games and GPed | Both games, campaigns only |
 | Missing PC or invalid required input | Setup error | Setup error | Setup error |
 
-The per-user generation stores `gp1`, `gp2` and `editor` booleans in `installed.json`. The PC-only path removes the map entry point and editor package from the staging directory. Player-only setup retains the loader, compiler, browser and shared GTK code, omitting the authoring window and related modules. Setup invokes `GPed --check-install` with the staged paths before activation. It manages only its own marked desktop entries in the XDG applications folder. [launcher](../tools/beta2/launcher) supplies `gpolice-maps` and `gpolice-editor`. [install-app-shortcut.py](../tools/install-app-shortcut.py) supports independent source checkouts.
+The per-user generation stores `gp1`, `gp2` and `editor` booleans in `installed.json`. With PAL media setup checks `GPed --check-install` before activation. The [launcher](../tools/beta2/launcher) exposes `gpolice-editor` for opening projects. No map launcher is packaged. The editor owns the only interactive library and Play route. Earlier standalone arguments are rejected. Project checks and offline compilation remain available.
 
 In a source checkout, process overrides take precedence over `gped/libraries.json` and then the defaults in the [handbook](GPED.md#installation-libraries-and-configuration). In a setup generation the defaults refer to its sibling PC folder, local OEM data, PAL CUE and native build. Saved checkout paths are ignored. Explicit process overrides still apply. The directory of a shared map is never used to find executables.
 
-`require_games` reads the PC catalogue and checks all five containers/index files, follows the PAL CUE, reads the disc directory, checks the PAL boot identity and enumerates routes. It checks both executable paths and requires the sequel's `--custom-map-version` probe to return 2. Setup also verifies the disc during import. The launch check does not rehash the entire installation. Repair or reselect missing media and rebuild an outdated player. An older executable would otherwise ignore the custom success and HUD rules.
+`require_games` reads the PC catalogue and checks all five containers/index files, follows the PAL CUE, reads the disc directory, checks the PAL boot identity and enumerates routes. It checks both executable paths and requires the sequel's `--custom-map-version` probe to return 2 and `--gped-graphics-version` to return 1. Setup also verifies the disc during import. The launch check does not rehash the entire installation. Repair or reselect missing media and rebuild an outdated player. An older executable would otherwise ignore the custom success and HUD rules.
+
+## Four-view workspace and campaign compatibility
+
+For [Qt](#qt-workspace), New opens a tab. The next two paragraphs describe GTK and shared save rules. Under GTK [GPed](../GPed) starts [Studio](../editor/window.py) with `new_map()` when no path is supplied. The [workspace](../editor/workspace.py) keeps the saved layout or opens Four with Plan active. File → New calls [create_dialog](../editor/custom_ui.py). The new map is installed only after the user accepts it and resolves unsaved changes. Version 2 hides the original actor list. [Elevation](../editor/elevation.py) and [perspective](../editor/perspective.py) use the selected vehicle's model even when its city resource library comes from another mission.
+
+For an untitled project or an example, `Studio.choose_file` suggests `custom_folder()` for format 2 and `Campaign Maps/Custom` for format 1. Open offers the other library as a sidebar shortcut. The [browser](../editor/custom_browser.py) reads only combined maps. [map_library.slot](../editor/map_library.py) recognises campaign paths, including revision paths. A normal Save on an installed mission calls `publish` with the last saved version as the expected input. An edit by a different window fails the comparison. Reopen or save a separate copy. Save As cannot replace a campaign slot. A normal portable save uses [project.save](../editor/project.py).
+
+Setup runs `GPed --prepare-campaigns` in the new generation with `gp1` and, when present, `gp2`. That maintenance command only prepares campaign slots. When the editor is disabled, setup removes the editor, examples and entry point before activation. The [Debian builder](../tools/beta2/build.py) overlays the editor, style sheet, campaign loaders and both game launchers on the pinned export. The [standalone archive](../tools/package-native-mod.py) includes both guides and the combined examples.
+
+The [first-game launcher](../../gp1/scripts/play_native.py) and [sequel loader](../native/mission/campaign_storage.py) pin the active campaign revision for each running game. Restart a game to observe a published edit. The library and F5 share one temporary compilation path. The [campaign regression](../verification/gped-map-library.py) sets `GPED_MAP_LIBRARY`, `GP1_CAMPAIGN_MAPS` and `GP2_CAMPAIGN_MAPS` inside its temporary home. With private game paths set as in [Verification](#verification), run `/usr/bin/python3 -B gp2/verification/gped-map-library.py` on a private GTK display. It checks the default format 2 save folder, browser discovery, campaign switching, stale saves and restore.
 
 ## Portable source
 
@@ -89,11 +151,11 @@ Use whole seconds in the combined script. TimeActivated doubles the written dura
 | `briefing.txt`, `debrief.txt` | Authored text. Stock briefing, debrief and indexed radio clips are removed from the private copy to prevent unrelated dialogue. |
 | `hud.bin` | The private city atlas includes eleven PC shield states under separate IDs. [hud.cpp](../native/mission/hud.cpp) and [urban_hud.cpp](../native/mission/urban_hud.cpp) adapt the display to the active vehicle. |
 
-Required tasks with no completion action fail Check and Play. A draft may still be saved while writing the script. Success cannot precede the last required completion. A failed optional objective does not end the mission. With a zero mask, an explicit success command is needed to end free play successfully. The result panel displays a short debrief and the browser can show the complete text. Custom flights do not offer campaign continuation or saving.
+Required tasks with no completion action fail Check and Play. A draft may still be saved while writing the script. Success cannot precede the last required completion. A failed optional objective does not end the mission. With a zero mask, an explicit success command is needed to end free play successfully. The result panel displays a short debrief. Custom flights do not offer campaign continuation or saving.
 
 ## Isolation, diagnosis and verification
 
-Each run saves an owner-only snapshot under `gp2/.local/gped/sessions`. The worker resolves both libraries again, copies a private mission from the local import cache and compiles in a sibling temporary directory. Only a successful build is renamed into place. Editor sessions use temporary configuration and saves. Browser runs share only dedicated custom settings. Files in `gp2/.local` may include disc-derived content. Distribute the source file alone.
+Each run saves an owner-only snapshot under `gp2/.local/gped/sessions`. The worker resolves both libraries again, copies a private mission from the local import cache and compiles in a sibling temporary directory. Only a successful build is renamed into place. All play sessions use temporary configurations and saves. Files in `gp2/.local` may include disc-derived content. Distribute the source file alone.
 
 | Symptom | Check |
 | --- | --- |
@@ -102,11 +164,11 @@ Each run saves an owner-only snapshot under `gp2/.local/gped/sessions`. The work
 | Missing or incompatible asset | Locate the exact source reference in the chooser. Check the preview's linker error. A static prop can still be useful when a rig lacks a matching controller. |
 | Mission never finishes | Check each required declaration, event activation and ID. Use the debugger's armed and fired events, then test both the success and failure routes. |
 | Transfer has no route | Place an in-bounds waypoint on clear ground and issue `Move player` after Transfer. |
-| A browser file is missing | Check the XDG data directory, extension and Refresh. Open an external file directly or save a copy in the library. |
+| A library file is missing | Check the XDG data directory, .gped extension and Refresh. Use File → Open for another folder. |
 
 ## Verification
 
-From the repository root, build the native players using the project checkpoint. For the following checks set absolute `GPED_GP1_ROOT`, `GPED_GP1_DATA`, `WOJ_CUE` and `WOJ_NATIVE_BINARY` paths to private test inputs if the source defaults do not resolve. The test ignores saved editor settings, uses a private home, XDG directories, absolute private INIs, offscreen SDL, dummy audio and software OpenGL. The test's transient packages and captures stay under the ignored local directory.
+From the repository root, build the native players using the [first game](../../gp1/BUILDING.md) and [sequel](../README.md) build guides. For the following checks set absolute `GPED_GP1_ROOT`, `GPED_GP1_DATA`, `WOJ_CUE` and `WOJ_NATIVE_BINARY` paths to private test inputs if the source defaults do not resolve. The test ignores saved editor settings, uses a private home, XDG directories, absolute private INIs, offscreen SDL, dummy audio and software OpenGL. The test's transient packages and captures stay under the ignored local directory.
 
 ```sh
 /usr/bin/python3 -B gp2/GPed --check-install
@@ -115,3 +177,5 @@ From the repository root, build the native players using the project checkpoint.
 ```
 
 Omit `--flight` for the dependency, negative input, schema, asset, script and save checks. The [replay test](../verification/gped-custom-maps.py) also runs the mixed relay, orbital beacon, Raptor handover, timer with failed optional task and Venom free flight. Repeat with the shared file in a second installation, an empty map cache and the other HUD preference. For release acceptance, build the actual installer, exercise all setup choices including failed media and removal, and test real desktop, controller, multi-dome, occlusion and long-session behavior on each supported architecture.
+
+**Public tree, 14 December 2026.** A copy of exactly the published files built the 64-bit player, and the check above without `--flight` passed against it with a private home, once the contributor-prepared `assets/cockpit`, `assets/monitor` and `assets/audio` were in place. Without them the check stops at the missing `assets/cockpit/havoc-completion.json`. Flights, the 32-bit build and packaging were not repeated from the public tree.

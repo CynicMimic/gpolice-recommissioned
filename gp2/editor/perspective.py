@@ -7,21 +7,21 @@ import math
 import struct
 import time
 import numpy as np
-import display_style as ui
-from gi.repository import Gtk,Gdk,GLib
+import view_units as ui
 from assets import model,first_frame
-from media import CELL,resolve,u16,u32
+from media import CELL,resolve,u16,u32,decode_texture
 from orbital import layout, sector_at, sky_kits, sky_scene
-from terrain import block_preview,cell_value,detail_key
+from terrain import cell_value,detail_key
 from world_assets import COMPACT_GROUND,COMPACT_LOD,full_vertices
 from space_assets import rotation
 from preview_lighting import detail_chain, lit_batches, orbital_level, sequence
 from world_assets import instance_lamps, placements, rotate
 from terrain import preview_grid
 from types import SimpleNamespace
+from graphics import ANIMATION
+from preview_graphics import Preview, view_rect, projection, flight_range
 
 UNIT=16384.
-FOV=64
 VERT='''#version 150
 in vec3 position;
 in vec2 uv;
@@ -57,8 +57,11 @@ uniform vec4 selectionColor;
 in vec2 texCoord;
 in vec3 color;
 in float depth;
+uniform sampler2D emissionMask;
 out vec4 pixel;
+out vec4 emission;
 void main(){
+    emission=vec4(0.0);
     vec4 tex=texture(material,texCoord);
     if(tex.a<0.45) discard;
     if(selectionColor.a>0.5){pixel=selectionColor;return;}
@@ -67,25 +70,33 @@ void main(){
     float dist=radial?len:depth;
     float fade=clamp((dist-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
     vec3 lit=tex.rgb*color;
+    float peak=max(tex.r,max(tex.g,tex.b));
+    vec3 glow=lit*smoothstep(0.016,0.12,peak)*texture(emissionMask,texCoord).r*(1.0-fade);
     vec3 farColour=haze;
     if(atmosphere.w>0.0){
         float dy=scenePosition.y-eye.y;
         float mean=abs(dy)<0.0001?clamp((eye.y-atmosphere.w)/atmosphere.w,0.0,1.0):(integral(scenePosition.y)-integral(eye.y))/dy;
-        lit=mix(atmosphere.rgb,lit,exp(-mean*len/16.0));
+        float transmission=exp(-mean*len/16.0);
+        glow*=transmission;
+        lit=mix(atmosphere.rgb,lit,transmission);
         float distance=max(len,fogRange.y);
         float endY=eye.y+dy*distance/max(len,0.0001);
         float farMean=abs(dy)<0.0001?mean:(integral(endY)-integral(eye.y))/(endY-eye.y);
         farColour=atmosphere.rgb*(1.0-exp(-farMean*distance/16.0));
     }
     pixel=vec4(mix(lit,farColour,fade),1.0);
+    emission=vec4(glow,1.0);
 }
 '''
 
 
 class GL:
-    def __init__(self):
-        self.lib=C.CDLL(find_library("GL"));u=C.c_uint;i=C.c_int;v=C.c_void_p;f=C.c_float
-        specs={"CreateShader":(u,u),"ShaderSource":(None,u,i,C.POINTER(C.c_char_p),v),
+    def __init__(self, lookup=None):
+        self.lib=None if lookup else C.CDLL(find_library("GL"));u=C.c_uint;i=C.c_int;v=C.c_void_p;f=C.c_float
+        specs={"BindFragDataLocation":(None,u,u,C.c_char_p),"ActiveTexture":(None,u),
+               "GetIntegerv":(None,u,v),"GetStringi":(C.c_char_p,u,u),"PixelStorei":(None,u,i),
+               "Scissor":(None,i,i,i,i),"ClearBufferfv":(None,u,i,v),
+               "CreateShader":(u,u),"ShaderSource":(None,u,i,C.POINTER(C.c_char_p),v),
                "CompileShader":(None,u),"GetShaderiv":(None,u,u,C.POINTER(i)),"GetShaderInfoLog":(None,u,i,v,v),
                "CreateProgram":(u,),"AttachShader":(None,u,u),"LinkProgram":(None,u),
                "GetProgramiv":(None,u,u,C.POINTER(i)),"GetProgramInfoLog":(None,u,i,v,v),"UseProgram":(None,u),
@@ -102,7 +113,15 @@ class GL:
                "IsEnabled":(C.c_ubyte,u),"ReadPixels":(None,i,i,i,i,u,u,v)}
         for n in ("Buffers","VertexArrays","Textures"):specs["Delete"+n]=(None,i,C.POINTER(u))
         for name,(ret,*args) in specs.items():
-            fn=getattr(self.lib,"gl"+name);fn.argtypes=args;fn.restype=ret;setattr(self,name,fn)
+            if lookup:
+                address = lookup(("gl"+name).encode())
+                if not address:
+                    raise RuntimeError(f"OpenGL function gl{name} unavailable")
+                fn = C.CFUNCTYPE(ret, *args)(int(address))
+            else:
+                fn = getattr(self.lib,"gl"+name)
+                fn.argtypes, fn.restype = args, ret
+            setattr(self, name, fn)
     def name(self,kind):
         v=C.c_uint();getattr(self,"Gen"+kind)(1,C.byref(v));return v.value
     def program(self):
@@ -113,6 +132,8 @@ class GL:
             if not ok.value:
                 log=C.create_string_buffer(1024);self.GetShaderInfoLog(s,1024,None,log);raise ValueError(log.value.decode())
             self.AttachShader(p,s);self.DeleteShader(s)
+        self.BindFragDataLocation(p,0,b"pixel")
+        self.BindFragDataLocation(p,1,b"emission")
         self.LinkProgram(p);ok=C.c_int();self.GetProgramiv(p,0x8b82,C.byref(ok))
         if not ok.value:raise ValueError("OpenGL could not link the GPed viewport shader")
         return p
@@ -162,13 +183,27 @@ def sky_batches(k, layer):
     return output
 
 
+def block_centre(region, index):
+    return (region.x + (index % region.columns) * CELL + CELL // 2,
+            region.z + (region.rows - 1 - index // region.columns) * CELL + CELL // 2)
+
+
+@lru_cache(maxsize=140)
+def block_contents(kit, tile, detail):
+    """The model placements and lighting records used by all city views."""
+    cell = SimpleNamespace(x=0, z=0, columns=1, rows=1, cells=bytes((tile, 0)))
+    lamps, levels = [], {}
+    stamps = tuple(placements(preview_grid(kit, tile, detail), region=cell,
+                              lamps=lamps, placement_levels=levels))
+    return stamps, tuple(row[2] for row in lamps), levels
+
+
 @lru_cache(maxsize=140)
 def block_mesh(k,variant):
     tile,detail,turn,extra=variant
-    dummy=SimpleNamespace(x=0,z=0,columns=1,rows=1,cells=bytes((tile,0)))
-    lamps=[];levels={};out=defaultdict(list)
-    stamps=list(placements(preview_grid(k,tile,detail),region=dummy,lamps=lamps,placement_levels=levels))
-    sources=[row[2] for row in lamps]+list(extra)
+    stamps, lamps, levels = block_contents(k, tile, detail)
+    sources = lamps + extra
+    out = defaultdict(list)
     for rid,(x,y,z,yaw) in stamps:
         try:
             if k.game=="gp2" and u16(k.get(rid),0)!=COMPACT_LOD:
@@ -205,18 +240,13 @@ def block_mesh(k,variant):
     return {mat:np.concatenate(parts) for mat,parts in out.items()}
 
 
-class Perspective(Gtk.GLArea):
-    def __init__(self,host):
-        super().__init__();self.host=host;self.set_required_version(3,2);self.set_has_depth_buffer(True);self.set_auto_render(False)
-        self.set_can_focus(True);self.keys=set();self.drag=None;self.gl=None;self.failure=None
+class PerspectiveView:
+    def init_camera(self, host):
+        self.host=host
+        self.keys=set();self.drag=None;self.gl=None;self.failure=None;self.preview=None
         self.eye=np.zeros(3);self.yaw=0.;self.pitch=-.12;self.gpu={};self.tex={};self.vertexarrays=[];self.buffers=[]
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK|Gdk.EventMask.BUTTON_RELEASE_MASK|Gdk.EventMask.POINTER_MOTION_MASK|Gdk.EventMask.SCROLL_MASK)
-        for name,cb in (("realize",self.setup),("unrealize",self.cleanup),("render",self.render),("button-press-event",self.press),("button-release-event",self.release),
-                        ("motion-notify-event",self.motion),("key-press-event",self.key),("key-release-event",self.key),("scroll-event",self.scroll),
-                        ("focus-out-event",self.unfocus)):
-            self.connect(name,cb)
-        self.started=self.last=time.monotonic();self.animated=False;self.timer=GLib.timeout_add(24,self.tick)
-        self.connect("destroy",lambda *_:GLib.source_remove(self.timer))
+        self.started=self.last=time.monotonic();self.next_material_change=None
+
     def frame(self,key=None):
         h=self.host;o=h.scene.get(key) or h.scene.get("player")
         if not o:return
@@ -228,14 +258,24 @@ class Perspective(Gtk.GLArea):
         self.make_current()
         if self.get_error():self.host.notice(str(self.get_error()));return
         try:
-            g=self.gl=GL();self.program=g.program();self.shader={k:g.GetAttribLocation(self.program,k.encode()) for k in ("position","uv","tint")}
+            self.failure=None
+            g=self.gl=GL(getattr(self,"lookup",None));self.preview=Preview(g);self.program=g.program();self.shader={k:g.GetAttribLocation(self.program,k.encode()) for k in ("position","uv","tint")}
             self.shader.update({k:g.GetUniformLocation(self.program,k.encode()) for k in ("camera","turn","pose","haze","background","fogRange","atmosphere","eye","radial","selectionColor")})
+            g.UseProgram(self.program)
+            g.Uniform1i(g.GetUniformLocation(self.program,b"emissionMask"),1)
+            g.UseProgram(0)
         except Exception as e:self.failure=str(e);self.host.notice("Perspective: "+str(e))
+    def apply_graphics(self):
+        if self.preview:self.preview.options=None
+        self.queue_render()
+    def texture_names(self):
+        return [name for pair in self.tex.values() for name in pair]
     def cleanup(self,*_):
         if not self.gl:return
         self.make_current()
         if not self.get_error():
-            for kind,ids in (("Buffers",self.buffers),("Textures",list(self.tex.values())),("VertexArrays",self.vertexarrays)):
+            if self.preview:self.preview.close()
+            for kind,ids in (("Buffers",self.buffers),("Textures",self.texture_names()),("VertexArrays",self.vertexarrays)):
                 getattr(self.gl,"Delete"+kind)(len(ids),(C.c_uint*len(ids))(*ids))
             if hasattr(self,"program"):self.gl.DeleteProgram(self.program)
         self.gpu.clear();self.tex.clear();self.buffers.clear();self.vertexarrays.clear();self.gl=None
@@ -246,16 +286,24 @@ class Perspective(Gtk.GLArea):
         except (ValueError,KeyError,struct.error):timeline=None
         if timeline:
             period,frames=timeline
-            self.animated=True
-            mat=frames[(self.material_clock//period)%len(frames)]
+            slot = self.material_clock // period
+            step = ANIMATION[self.host.graphics["Graphics.AnimatedTextures"]] if self.host.p["version"]==2 else 1
+            index = slot % len(frames)
+            mat = frames[index-index%step if step else 0]
+            if step and len(frames) > step:
+                change = (slot + min(step-index%step,len(frames)-index)) * period
+                if self.next_material_change is None or change < self.next_material_change:
+                    self.next_material_change = change
         if k==self.host.k and str(mat) in self.host.p["textures"]:k,mat=resolve(self.host.p["textures"][str(mat)],"TEX")
         key=(k,mat)
         if key not in self.tex:
-            g=self.gl;t=g.name("Textures");g.BindTexture(3553,t)
-            w,h,rgba=(1,1,b"\xff"*4) if mat is None else k.texture(mat)
-            g.TexImage2D(3553,0,0x1908,w,h,0,0x1908,0x1401,rgba)
-            g.TexParameteri(3553,0x2800,0x2600);g.TexParameteri(3553,0x2801,0x2703);g.GenerateMipmap(3553)
-            self.tex[key]=t
+            if mat is None:
+                w,h,rgba,indices=1,1,b"\xff"*4,None
+            elif self.preview.gamma:
+                w,h,rgba,indices=decode_texture(k,mat,k.group,with_indices=True)
+            else:
+                w,h,rgba=k.texture(mat);indices=None
+            self.tex[key]=self.preview.upload(mat,w,h,rgba,indices)
         return self.tex[key]
     def upload(self,k,typ,rid):
         key=k,typ,rid
@@ -275,7 +323,9 @@ class Perspective(Gtk.GLArea):
     def draw_mesh(self,k,typ,id,pos,angle):
         g=self.gl;g.Uniform4f(self.shader["pose"],*pos,0);g.Uniform2f(self.shader["turn"],math.cos(angle),math.sin(angle))
         for mat,vao,n in self.upload(k,typ,id):
-            g.BindTexture(3553,self.texture(k,mat));g.BindVertexArray(vao);g.DrawArrays(0 if typ=="sky" and id=="stars" else 4,0,n)
+            material,mask=self.texture(k,mat)
+            g.ActiveTexture(0x84c1);g.BindTexture(3553,mask)
+            g.ActiveTexture(0x84c0);g.BindTexture(3553,material);g.BindVertexArray(vao);g.DrawArrays(0 if typ=="sky" and id=="stars" else 4,0,n)
     def camera_matrix(self,matrix):
         data=np.ascontiguousarray(matrix.T,dtype="f4")
         self.gl.UniformMatrix4fv(self.shader["camera"],1,0,data.ctypes.data)
@@ -293,7 +343,7 @@ class Perspective(Gtk.GLArea):
             except (ValueError,KeyError,struct.error):continue
             if i==0 or level is None:
                 anchor=transform@np.array([x/UNIT,y/UNIT,z/UNIT,1])
-                level=orbital_level(chain,(anchor[:3]-self.eye)*UNIT)
+                level=0 if self.host.graphics["Graphics.FullDetail"]=="true" else orbital_level(chain,(anchor[:3]-self.eye)*UNIT)
             if level<len(chain):
                 pose=rotation(o["yaw"],o["pitch"],o["roll"])
                 self.draw_mesh(k,"orbital",(chain[level][0],pose),(x/UNIT,y/UNIT,z/UNIT),0)
@@ -331,31 +381,57 @@ class Perspective(Gtk.GLArea):
             self.failure=str(exc);self.host.notice(f"Perspective error: {exc}")
             import traceback;traceback.print_exc()
         return True
+    def clock_at(self, now):
+        elapsed = now - self.started
+        return 11100 + int(elapsed * 50) * 1040 // 50 if self.host.k.game == "gp2" else int(elapsed * 1000)
+
     def paint(self,ids=None):
-        h=self.host;g=self.gl;k=h.k
-        elapsed=time.monotonic()-self.started
-        self.material_clock=(11100+int(elapsed*50)*1040//50 if k.game=="gp2" else int(elapsed*1000))
-        self.animated=False
+        h=self.host;g=self.gl;values=h.graphics
+        combined=h.p["version"]==2
+        if self.preview.options!=(values,combined):
+            ids_to_drop=self.texture_names()
+            if ids_to_drop:g.DeleteTextures(len(ids_to_drop),(C.c_uint*len(ids_to_drop))(*ids_to_drop))
+            self.tex.clear()
+            self.preview.configure(values,combined)
+        scale=self.get_scale_factor()
         width=max(1,self.get_allocated_width());height=max(1,self.get_allocated_height())
-        scale=self.get_scale_factor();g.Viewport(0,0,width*scale,height*scale)
+        self.view_bounds=view_rect(values,width,height)
+        rect=tuple(round(n*scale) for n in self.view_bounds)
+        dest=self.preview.begin(round(width*scale),round(height*scale)) if ids is None else -1
+        try:self.scene_pass(ids,rect)
+        finally:self.preview.finish(dest,rect)
+
+    def scene_pass(self,ids,rect):
+        h=self.host;g=self.gl;k=h.k;values=h.graphics
+        self.material_clock = self.clock_at(time.monotonic())
+        self.next_material_change = None
+        x0,y0,width,height=self.view_bounds
+        g.Viewport(*rect)
         sky=h.p["skies"].get(str(h.region_id),h.region().sky if h.region() else [10,16,25])
-        haze=[.035+.80*v/255 for v in sky] if h.region() else [0,0,0]
-        flight_fog=h.flight_fog.get_active() and bool(h.region())
-        sky_colour=haze if ids is None and not flight_fog else (0,0,0)
-        g.ClearColor(*sky_colour,1);g.Clear(0x4100);g.Enable(0xb71);g.Disable(0xb44);g.UseProgram(self.program)
+        mode=values["Graphics.Haze"]
+        haze=[.035+.80*v/255 for v in sky] if h.region() and mode!="off" else [0,0,0]
+        flight=h.flight_fog.get_active() and bool(h.region())
+        sky_colour=haze if ids is None and not flight else (0,0,0)
+        g.Disable(0xc11);g.ClearColor(0,0,0,1);g.Clear(0x4100)
+        g.Enable(0xc11);g.Scissor(*rect)
+        g.ClearBufferfv(0x1800,0,(C.c_float*4)(*sky_colour,1))
+        g.Disable(0xc11);g.Enable(0xb71);g.Disable(0xb44);g.UseProgram(self.program)
         g.Uniform4f(self.shader["selectionColor"],0,0,0,float(ids is not None))
-        black=(110000 if k.game=="gp2" else 195000)/UNIT
-        fog=((100000 if k.game=="gp2" else 175000)/UNIT,black) if flight_fog else (20,48) if h.region() else (20000000/UNIT,20000001/UNIT)
-        ceiling=max(1,h.region().ceiling)*.4/UNIT if flight_fog and k.game=="gp2" else 0
-        g.Uniform4f(self.shader["atmosphere"],*[min(1,v*2.13/255) for v in sky],ceiling)
+        pc=k.game=="gp1"
+        fade,black,radial=flight_range(values,pc,h.p["version"]==2)
+        fog=(fade/UNIT,black/UNIT) if flight else (20,48) if h.region() else (20000000/UNIT,20000001/UNIT)
+        ceiling=max(1,h.region().ceiling)*.4/UNIT if h.region() and mode=="atmospheric" else 0
+        strength=213 if pc else values["Graphics.HazeStrength"]
+        g.Uniform4f(self.shader["atmosphere"],*[min(1,v*strength/25500) for v in sky],ceiling)
         g.Uniform3f(self.shader["eye"],*self.eye)
-        g.Uniform1i(self.shader["radial"],int(flight_fog and k.game=="gp1"))
+        g.Uniform1i(self.shader["radial"],int(flight and radial))
         g.Uniform2f(self.shader["fogRange"],*fog)
-        g.Uniform3f(self.shader["haze"],*((0,0,0) if flight_fog else haze))
+        g.Uniform3f(self.shader["haze"],*((0,0,0) if flight else haze))
         f=self.forward();right=np.array([math.cos(self.yaw),0,-math.sin(self.yaw)]);up=np.cross(f,right)
         view=np.eye(4);view[:3,:3]=[right,up,-f];view[:3,3]=-view[:3,:3]@self.eye
-        cot=1/math.tan(math.radians(FOV/2))
-        near=.025;far=(black*131072/110000 if flight_fog else 56) if h.region() else 20000000/UNIT;proj=np.array([[cot*height/width,0,0,0],[0,cot,0,0],[0,0,-(far+near)/(far-near),-2*near*far/(far-near)],[0,0,-1,0]])
+        cot=projection(values,bool(h.region()),pc)
+        near=.025;far=(black/UNIT*131072/110000 if flight else 56) if h.region() else 20000000/UNIT
+        proj=np.array([[cot*height/width,0,0,0],[0,cot,0,0],[0,0,-(far+near)/(far-near),-2*near*far/(far-near)],[0,0,-1,0]])
         self.matrix=proj@view;gpu=np.ascontiguousarray(self.matrix.T,dtype='f4')
         g.UniformMatrix4fv(self.shader["camera"],1,0,gpu.ctypes.data)
         r=h.region()
@@ -363,9 +439,10 @@ class Perspective(Gtk.GLArea):
             self.draw_sky(k,proj,view)
         if r and h.visible["Terrain"]:
             for j in range(r.columns*r.rows):
-                pos=np.array([r.x/UNIT+(j%r.columns+.5)*8,0,r.z/UNIT+(r.rows-j//r.columns-.5)*8])
+                cx, cz = block_centre(r, j)
+                pos=np.array([cx/UNIT,0,cz/UNIT])
                 delta=pos-self.eye
-                if np.dot(delta,delta)>46**2 or np.dot(delta,f)<-7:continue
+                if np.dot(delta,delta)>max(46,far+6 if flight else 46)**2 or np.dot(delta,f)<-7:continue
                 tile,turn,level=cell_value(k,h.p,h.region_id,j,h.regions);pos[1]=level/8
                 extras=[]
                 for lamp in h.p.get("lamps",{}).values():
@@ -378,7 +455,7 @@ class Perspective(Gtk.GLArea):
             if not h.shown(o):continue
             pos=np.array([o[a] for a in "xyz"])/UNIT
             distance=np.linalg.norm(pos-self.eye)
-            if distance>(48 if r else far) or (o.get("kind")=="player" and distance<.025):continue
+            if distance>(48 if r and not flight else far) or (o.get("kind")=="player" and distance<.025):continue
             if ids is not None:
                 ids.append(key)
                 number=0 if h.locked[h.layer(o)] else len(ids)
@@ -405,7 +482,8 @@ class Perspective(Gtk.GLArea):
             cp=self.matrix@[*pos,1.]
             if cp[3]>0:
                 screen=((cp[0]/cp[3]+1)*width/2,(1-cp[1]/cp[3])*height/2)
-                self.pick.append((*screen,key,cp[3]))
+                if 0<=screen[0]<width and 0<=screen[1]<height:
+                    self.pick.append((x0+screen[0],self.get_allocated_height()-y0-height+screen[1],key,cp[3]))
         g.BindVertexArray(0)
         if hasattr(h,"overlay"):h.overlay.queue_draw()
     def geometry_at(self,x,y):
@@ -421,7 +499,7 @@ class Perspective(Gtk.GLArea):
         try:
             self.paint(ids)
             scale=self.get_scale_factor()
-            g.ReadPixels(int(x*scale),self.get_allocated_height()*scale-1-int(y*scale),
+            g.ReadPixels(int(x*scale),round(self.get_allocated_height()*scale)-1-int(y*scale),
                          1,1,0x1908,0x1401,C.addressof(pixel))
         finally:
             for cap in enabled:g.Enable(cap)
@@ -432,7 +510,10 @@ class Perspective(Gtk.GLArea):
     def ray_plane(self,x,y,altitude):
         if not hasattr(self,"matrix"):return None
         inverse=np.linalg.inv(self.matrix)
-        ray=inverse@np.array([2*x/self.get_allocated_width()-1,1-2*y/self.get_allocated_height(),1,1])
+        x0,y0,width,height=self.view_bounds
+        x-=x0;y-=self.get_allocated_height()-y0-height
+        if not (0<=x<width and 0<=y<height):return None
+        ray=inverse@np.array([2*x/width-1,1-2*y/height,1,1])
         direction=ray[:3]/ray[3]-self.eye
         if abs(direction[1])<1e-7:return None
         t=(altitude/UNIT-self.eye[1])/direction[1]
@@ -444,8 +525,8 @@ class Perspective(Gtk.GLArea):
         self.movement=None
         h=self.host;o=h.scene.get(h.selected)
         if e.button==1 and h.tool=="Select" and o and not h.locked[h.layer(o)]:
-            if e.state&Gdk.ModifierType.CONTROL_MASK:self.movement=("plane",o,self.ray_plane(e.x,e.y,o["y"]))
-            elif e.state&Gdk.ModifierType.MOD1_MASK:self.movement=("height",o,None)
+            if e.state&ui.CONTROL:self.movement=("plane",o,self.ray_plane(e.x,e.y,o["y"]))
+            elif e.state&ui.ALT:self.movement=("height",o,None)
         return True
     def motion(self,w,e):
         if self.drag and not self.movement:
@@ -474,28 +555,19 @@ class Perspective(Gtk.GLArea):
             closest=min(hits) if hits else None
             key=closest[2] if closest and closest[0]<=ui.size(6) else self.geometry_at(e.x,e.y)
             if key is None and closest:key=closest[2]
-            self.host.pick_object(key,bool(e.state&Gdk.ModifierType.SHIFT_MASK))
+            self.host.pick_object(key,bool(e.state&ui.SHIFT))
         self.drag=None;return True
-    def key(self,w,e):
-        n=(Gdk.keyval_name(e.keyval) or "").lower()
-        if n not in ("w","a","s","d","q","e","shift_l","shift_r","up","down","left","right"):return False
-        if e.type!=Gdk.EventType.KEY_PRESS:
-            # Always honour a release, even with Ctrl held, so movement cannot stick.
-            self.keys.discard(n);return True
-        if e.state&Gdk.ModifierType.CONTROL_MASK:return False
-        self.keys.add(n)
-        return True
     def tick(self):
         now=time.monotonic();dt=min(.08,now-self.last);self.last=now
-        if self.get_mapped() and self.animated:self.queue_render()
+        if self.get_mapped() and self.next_material_change is not None and self.clock_at(now) >= self.next_material_change:
+            self.queue_render()
         if self.get_mapped() and self.keys:
             k=self.keys;speed=dt*(13 if "shift_l" in k or "shift_r" in k else 4)
             self.eye+=self.forward()*(("w" in k or "up" in k)-("s" in k or "down" in k))*speed
             self.eye+=np.array([math.cos(self.yaw),0,-math.sin(self.yaw)])*(("d" in k or "right" in k)-("a" in k or "left" in k))*speed
             self.eye[1]+=(("e" in k)-("q" in k))*speed;self.queue_render()
         return True
-    def scroll(self,w,e):
-        if e.direction==Gdk.ScrollDirection.SMOOTH:step=-e.delta_y
-        else:step={Gdk.ScrollDirection.UP:1,Gdk.ScrollDirection.DOWN:-1}.get(e.direction,0)
+    def zoom_by(self,e,delta):
+        step=-delta
         if step:self.eye+=self.forward()*step;self.queue_render()
         return True

@@ -1061,7 +1061,21 @@ int run(int argc,char** argv) {
     crash_operation("mission audio loading");
     MissionAudio audio(assets/"audio",settings.remastered_sound);
     audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
-    const auto civilians=civilian_range(view_range(settings),settings.extend_civilian_range);
+    // GPed writes these per-run preferences beside the compiled combined map.
+    // Never apply them to a campaign, or read them from portable map JSON.
+    auto range_for_play=view_range(settings);
+    int animation_step=1, flare=0;
+    if(fs::exists(assets/"custom-map.txt") && fs::exists(assets/"custom-graphics.txt")) {
+        std::ifstream profile(assets/"custom-graphics.txt");
+        int distance=0;
+        if(!(profile>>distance>>animation_step>>flare) || (distance && (distance<50000 || distance>8388608)) ||
+           (animation_step!=1 && animation_step!=2 && animation_step!=4 && animation_step!=0) ||
+           (flare!=0 && flare!=1))
+            throw std::runtime_error("Invalid GPed graphics settings");
+        if(distance && !range_for_play.unlocked)range_for_play=view_range(distance);
+        std::cerr<<"[graphics] GPed animation step "<<animation_step<<", lens flare "<<flare<<'\n';
+    }
+    const auto civilians=civilian_range(range_for_play,settings.extend_civilian_range);
     loading.service(11);
     std::function<void()> service;
     if(deferred)service=[&]{loading.service(11);};
@@ -1073,7 +1087,10 @@ int run(int argc,char** argv) {
                                settings.cockpit==display::Cockpit::completed,settings.fov_degrees,settings.full_detail,settings.hd_instruments,settings.phosphor_intensity});
     loading.service(12);
     if(deferred)service=[&]{loading.service(12);};
-    renderer.set_graphics(settings.antialiasing,settings.filtering,view_range(settings),settings.haze,settings.bloom,settings.bloom_strength,service);
+    renderer.set_graphics(settings.antialiasing,settings.filtering,range_for_play,settings.haze,settings.bloom || flare,
+                          settings.bloom?settings.bloom_strength:0,service);
+    renderer.set_map_effects(animation_step,flare!=0);
+    if(flare && !renderer.bloom())std::cerr<<"[graphics] Lens flare unavailable without the emission buffer\n";
     renderer.set_haze_strength(settings.haze_strength);
     for(const auto& note:renderer.graphics_notes())std::cerr<<"[graphics] "<<note<<'\n';
     {
@@ -1133,7 +1150,7 @@ int run(int argc,char** argv) {
     crash_activity("creating mission session assets="+assets.filename().string());
     crash_operation("session construction");
     auto create_session=[&]{return std::make_unique<Session>(world,assets,audio,from_review || loaded_save.has_value() || args[1]=="briefing",
-        civilians,view_range(settings).fade,settings.traffic_density,campaign.difficulty,play_entry);};
+        civilians,range_for_play.fade,settings.traffic_density,campaign.difficulty,play_entry);};
     std::unique_ptr<Session> session;
     if(deferred) {
         auto pending=std::async(std::launch::async,create_session);
@@ -1723,6 +1740,7 @@ int run(int argc,char** argv) {
 }
 }
 int main(int argc,char** argv) {
+    if(argc==2 && std::string_view(argv[1])=="--gped-graphics-version") {std::cout<<"1\n";return 0;}
     if(argc==2 && std::string_view(argv[1])=="--custom-map-version") {
         std::cout<<"2\n";
         return 0;

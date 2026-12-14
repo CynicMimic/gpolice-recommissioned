@@ -1,5 +1,7 @@
 # G-Police: Recommissioned documentation index
 
+For installed campaign changes see the [GPed handbook](../../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher notes](DEVELOPMENT.md#campaign-launcher).
+
 **13 December 2026 · Effects for MIS-HYP, MIS-FIRE and MIS-STAR.** [Guide](WEAPON-EFFECTS.md): at Low and Medium the hypervelocity, Firestreak and Starburst missiles are drawn as meshes (a green bolt, a violet trail with thrown bits, blue bolts and burst domes), armed for every check with the [weapons editor](DEBUG-TOOLS.md). Original is unchanged; no new setting. Built and checked in scripted flights on both architectures and every renderer tier; not yet play-tested. [Record](DEVELOPMENT.md#missile-effects-20261213)
 
 **13 December 2026 · Effects: Original, Low and Medium.** [Guide](WEAPON-EFFECTS.md): the Weapon Effects row became **Effects**. Low draws Mission 1's weapon fire as stronger 3D meshes with sparks, embers, hot spots and a missile ribbon on every renderer; Medium adds glare and cast light on the full renderer and is greyed out on the legacy renderer. Built and checked in scripted flights; not yet play-tested. [Record](DEVELOPMENT.md#effects-levels-20261213)

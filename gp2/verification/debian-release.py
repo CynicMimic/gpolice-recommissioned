@@ -28,7 +28,7 @@ def check_map_install(setup, work):
     require(not setup.editor_enabled(None, False), "PC-only without editor")
     require(setup.editor_enabled(True, None), "Both games default")
     require(setup.editor_enabled(True, True), "Explicit editor with both games")
-    require(not setup.editor_enabled(True, False), "Maps without editor")
+    require(not setup.editor_enabled(True, False), "Both games without map tools")
     try:
         setup.editor_enabled(None, True)
     except ValueError as exc:
@@ -41,22 +41,22 @@ def check_map_install(setup, work):
     source.parent.mkdir(parents=True)
     source.write_bytes((Path(__file__).resolve().parents[1] / "assets/icons/gped.png").read_bytes())
     icon = destination.parent / "icons/hicolor/256x256/apps/gped.png"
-    for maps, editor in ((True, True), (True, False), (False, False)):
-        setup.register_maps(destination, maps, editor)
-        for command, enabled in (("gpolice-editor",editor), ("gpolice-maps",maps)):
-            entry = apps / (command+".desktop")
-            require(entry.is_file()==enabled, f"Incorrect registration for {command}")
-            if enabled:
-                lines = entry.read_text().splitlines()
-                require("Exec="+command+" %f" in lines, "Incorrect map command")
-                if command=="gpolice-editor":
-                    require("Icon="+str(icon) in lines and "StartupWMClass=gped" in lines, "GPed launcher icon")
-                    require(icon.read_bytes()==source.read_bytes(), "GPed desktop and window icons differ")
-                else:
-                    require("Icon=applications-games" in lines, "Unexpected Custom Maps icon")
+    apps.mkdir(parents=True, exist_ok=True)
+    old = apps / "gpolice-maps.desktop"
+    old.write_text("[Desktop Entry]\nX-GPolice-Setup=true\n")
+    for editor in (True, False):
+        setup.register_editor(destination, editor)
+        require(not old.exists(), "Standalone map shortcut survived setup")
+        entry = apps / "gpolice-editor.desktop"
+        require(entry.is_file()==editor, "Incorrect registration for GPed")
+        if editor:
+            lines = entry.read_text().splitlines()
+            require("Exec=gpolice-editor %f" in lines, "Incorrect editor command")
+            require("Icon="+str(icon) in lines and "StartupWMClass=gped" in lines, "GPed launcher icon")
+            require(icon.read_bytes()==source.read_bytes(), "GPed desktop and window icons differ")
     custom = apps / "gpolice-editor.desktop"
     custom.write_text("Existing custom shortcut")
-    setup.register_maps(destination, False, False)
+    setup.register_editor(destination, False)
     require(custom.read_text()=="Existing custom shortcut", "User shortcut changed")
 
 
@@ -159,11 +159,14 @@ def verify(upload, media=None):
         second = source / "gp2"
         expected_icon = Path(__file__).resolve().parents[1] / "assets/icons/gped.png"
         require(checksum(second/"assets/icons/gped.png")==checksum(expected_icon), "Stale GPed icon in package")
-        for name in ("gpolice-editor", "gpolice-maps"):
+        require(not (root/"usr/bin/gpolice-maps").exists(), "Retired map launcher")
+        require(not (root/"usr/share/applications/gpolice-maps.desktop").exists(), "Retired shortcut")
+        for name in ("gpolice-editor",):
             require((root/"usr/bin"/name).is_file(), f"Missing {name}")
             require(not (root/"usr/share/applications"/(name+".desktop")).exists(),
                     "Map shortcuts must follow per-user setup")
-        for name in ("editor/custom_maps.py", "editor/custom_browser.py", "editor/custom_ui.py",
+        for name in ("native/mission/gped_preview.cpp", "native/mission/gped_preview.cmake",
+                     "editor/graphics.py", "editor/graphics_ui.py", "editor/preview_graphics.py", "editor/custom_maps.py", "editor/custom_browser.py", "editor/custom_ui.py",
                      "editor/catalogue.py", "examples/gped/relay-shift.gped", "examples/gped/outer-beacon.gped"):
             require((second/name).is_file(), f"Missing map component {name}")
         entries = [p for p in root.rglob("*") if p.is_file()]

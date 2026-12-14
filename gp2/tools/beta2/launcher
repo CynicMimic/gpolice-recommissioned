@@ -14,12 +14,11 @@ export GPED_GP1_ROOT="$version/gp1" GPED_GP1_DATA="$version/gp1/local/oem-disc"
 export WOJ_CUE="$version/media/Weapons of Justice.cue"
 case "$name" in
 gpolice-play) exec /usr/bin/python3 "$version/gp1/scripts/play_native.py" --config "$root/GPoliceNative.ini" --saves "$root/saves" "$@";;
-gpolice-woj|gpolice-editor|gpolice-maps)
+gpolice-woj|gpolice-editor)
     if [ ! -f "$WOJ_CUE" ]; then
         echo 'Run setup again with the European Weapons of Justice raw disc image beside the installer.' >&2
         exit 1
     fi
-    if [ "$name" = gpolice-maps ]; then exec /usr/bin/python3 "$version/gp2/GPed" --maps "$@"; fi
     if [ "$name" = gpolice-editor ]; then exec /usr/bin/python3 "$version/gp2/GPed" "$@"; fi
     if [ "$#" -eq 0 ]; then set -- --menu; fi
     exec "$version/gp2/play" "$@";;

@@ -68,6 +68,10 @@ class PlayDebug:
                 return
             if self.observer is False:return
             if self.observer is None:
+                if not Path("/proc").is_dir():
+                    self.note="PC observer requires a supported Linux player."
+                    self.observer=False
+                    return
                 binary=(PC_ROOT/"build/gpolice-native").resolve()
                 if Path(f"/proc/{pid}/exe").resolve()!=binary:return
                 path=PC_ROOT/"scripts/observe_native.py"

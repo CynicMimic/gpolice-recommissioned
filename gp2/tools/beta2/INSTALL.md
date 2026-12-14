@@ -12,9 +12,11 @@ bash install-beta-2.sh
 
 Use your normal desktop account. The script requests administrator access for APT to install the package, compilers and system dependencies, then imports and builds under your account. The build uses the bundled Python wheels. APT needs access to your distribution's repositories for missing packages. Allow several GB of free disk space and time for the first build. The package builds native code for amd64 or i386 on an x86 Debian-family system with Python 3.10 or newer and CMake 3.20 or newer. Use a distribution that provides these packages for your installed architecture. To use more compiler jobs pass, for example, `--jobs 4`. If an earlier install stopped in `hud_emblems.cpp` on FreeType 2.14, run this installer again with your discs. Package revision 1 includes the fix. If you installed the .deb in a graphical package manager, run `gpolice-setup .` in the download folder to import the discs.
 
-Launch **G-Police: Recommissioned** with `gpolice-play` or **G-Police: Weapons of Justice** with `gpolice-woj`. Both installed games are required for **G-Police Custom Maps** (`gpolice-maps`) and **GPed** (`gpolice-editor`). With just the PC game the installer omits both map tools. With both discs it enables both by default. Pass `--editor` to require the editor or `--without-editor` to play maps without authoring tools. Rerun setup with both discs to change that selection.
+Launch **G-Police: Recommissioned** with `gpolice-play` or **G-Police: Weapons of Justice** with `gpolice-woj`. Both games enable **GPed** (`gpolice-editor`). Use `--editor` to require both, or `--without-editor` for campaigns only. Rerun setup with both discs to change that choice.
 
-Choose a sample in Custom Maps or open a shared `.gped` file. The library defaults to `~/.local/share/gpolice-recommissioned/Custom Maps`. The browser and editor store preferences under `~/.config/gped`. The installed user guide is in `current/gp2/docs/GPED.md` under the installation folder.
+For the development version, install the [Qt packages](../../docs/GPED.md#starting-the-development-editor) to use the Qt workspace. The editor also supports GTK 3.
+
+In GPed choose **File → Custom maps… → Open and play**, or open a shared `.gped` file with Ctrl+O and press F5. Set **Settings → Graphics…** before launching. The library defaults to `~/.local/share/gpolice-recommissioned/Custom Maps`. The editor stores preferences under `~/.config/gped`. The installed user guide is in `current/gp2/docs/GPED.md` under the installation folder.
 
 Use the games' Options menus for controls, graphics and sound. The twelve sequel artwork files, including the loading portraits and emblem, are in the main package.
 

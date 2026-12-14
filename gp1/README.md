@@ -1,5 +1,7 @@
 # G-Police: Recommissioned
 
+**14 December 2026 · Beta 3.** GPed can open and save the 35 campaign missions. Restart the game to pick up a published slot. See [campaign editing and restore](../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher checks](docs/DEVELOPMENT.md#campaign-launcher).
+
 **Remastered effects for six weapons · 13–14 December 2026.** **Options → Graphics Setup → Effects** chooses how weapon fire is drawn: **Original**, **Low** or **Medium**. When, where, how large and how long each effect appears is still decided by the original game, so sounds, damage and timing are unchanged, and the colours are the original's.
 - **Original:** the game's own effects, exactly as before.
 - **Low:** the fire of the Cannon, the Rockets and the IR, hypervelocity, Firestreak and Starburst missiles is drawn as animated 3D shapes. Cannon hits burst into sparks that fly off and fall, and leave a spot glowing on the surface. Rockets flash with rays and a star flare. Explosions open with a blast, throw embers and leave a faint afterglow. Missiles trail a ribbon of light.

@@ -147,6 +147,8 @@ def editor_enabled(pal, choice):
 def install_editor_icon(root):
     """Give the desktop the same PNG as the active GTK editor."""
     source = root / "current/gp2/assets/icons/gped.png"
+    if not source.is_file():
+        return "applications-games"
     target = root.parent / "icons/hicolor/256x256/apps/gped.png"
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
@@ -156,45 +158,31 @@ def install_editor_icon(root):
     return target
 
 
-def register_maps(root, maps, editor):
-    """Only manage the two menu entries created by this setup."""
+def register_editor(root, editor):
+    """Retire only the old setup-owned map shortcut. Preserve user entries."""
     apps = root.parent / "applications"
     apps.mkdir(parents=True, exist_ok=True)
     marker = "X-GPolice-Setup=true"
-    for command, title, enabled in (("gpolice-editor","GPed",editor), ("gpolice-maps","G-Police Custom Maps",maps)):
+    for command in ("gpolice-maps", "gpolice-editor"):
         path = apps / (command + ".desktop")
         if path.exists() and marker not in path.read_text(errors="replace").splitlines():
-            print(f"Keeping existing {path.name}. Use {command} from a terminal.")
+            print(f"Keeping existing {path.name}.")
             continue
-        if enabled:
-            icon = "applications-games"
-            wm_class = ""
-            if command == "gpolice-editor":
-                icon = str(install_editor_icon(root)).replace("\\", "\\\\")
-                wm_class = "StartupWMClass=gped\n"
-            with tempfile.TemporaryDirectory(dir=apps) as staging:
-                entry = Path(staging) / path.name
-                entry.write_text(f"[Desktop Entry]\nType=Application\nName={title}\nExec={command} %f\n"
-                                 f"Icon={icon}\n{wm_class}Categories=Game;\nTerminal=false\n{marker}\n")
-                entry.replace(path)
-        else:
+        if command == "gpolice-maps" or not editor:
             path.unlink(missing_ok=True)
+            continue
+        icon = str(install_editor_icon(root)).replace("\\", "\\\\")
+        with tempfile.TemporaryDirectory(dir=apps) as staging:
+            entry = Path(staging) / path.name
+            entry.write_text(f"[Desktop Entry]\nType=Application\nName=GPed\nExec=gpolice-editor %f\n"
+                             f"Icon={icon}\nStartupWMClass=gped\nCategories=Game;\nTerminal=false\n{marker}\n")
+            entry.replace(path)
 
 
 def prepare(version, folder, pc, pal, jobs, editor=None):
     editor = editor_enabled(pal, editor)
     gp1, gp2 = version / "gp1", version / "gp2"
     shutil.copytree(SOURCE, version, dirs_exist_ok=True, symlinks=True)
-    # This is the unpublished staging directory, never the active version.
-    if not pal:
-        (gp2 / "GPed").unlink()
-        shutil.rmtree(gp2 / "editor")
-        shutil.rmtree(gp2 / "examples/gped")
-    elif not editor:
-        for module in ("window", "perspective", "play_debug", "playview", "wayland_play", "recovery"):
-            (gp2 / "editor" / (module + ".py")).unlink(missing_ok=True)
-    if editor and not (gp2 / "assets/icons/gped.png").is_file():
-        raise ValueError("The GPed application icon is missing from the installer")
     sounds = sound_packs(folder, version)
     with tempfile.TemporaryDirectory(dir=version) as scratch:
         import_pc(pc, Path(scratch), gp1 / "local/oem-disc")
@@ -224,11 +212,18 @@ def prepare(version, folder, pc, pal, jobs, editor=None):
         run(gp2, "sha256sum", "-c", "tools/release-ui.sha256")
     (version / "installed.json").write_text(json.dumps(dict(version=RELEASE, beta=2, gp1=True,
                                                         gp2=bool(pal), editor=editor, sounds=sounds)))
+    env = dict(os.environ, GPED_NO_SETTINGS="1", GPED_GP1_ROOT=str(gp1),
+               GPED_GP1_DATA=str(gp1/"local/oem-disc"), WOJ_CUE=str(version/"media/Weapons of Justice.cue"),
+               WOJ_NATIVE_BINARY=str(gp2/"build/woj-native-mission"))
     if pal:
-        env = dict(os.environ, GPED_NO_SETTINGS="1", GPED_GP1_ROOT=str(gp1),
-                   GPED_GP1_DATA=str(gp1/"local/oem-disc"), WOJ_CUE=str(cue),
-                   WOJ_NATIVE_BINARY=str(gp2/"build/woj-native-mission"))
         subprocess.run([sys.executable, "GPed", "--check-install"], cwd=gp2, env=env, check=True)
+    # Prepare the persistent campaign slots before publishing this generation.
+    games = ["gp1", "gp2"] if pal else ["gp1"]
+    subprocess.run([sys.executable, "GPed", "--prepare-campaigns", *games], cwd=gp2, env=env, check=True)
+    if not editor:
+        (gp2 / "GPed").unlink()
+        shutil.rmtree(gp2 / "editor")
+        shutil.rmtree(gp2 / "examples/gped")
 
 
 def main():
@@ -238,7 +233,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=2)
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--editor", dest="editor", action="store_true", help="require both games and install GPed")
-    mode.add_argument("--without-editor", dest="editor", action="store_false", help="play custom maps without GPed")
+    mode.add_argument("--without-editor", dest="editor", action="store_false", help="omit GPed and custom map play")
     ap.set_defaults(editor=None)
     args = ap.parse_args()
     if os.geteuid() == 0:
@@ -270,8 +265,8 @@ def main():
             if (root / "current").resolve() != version:
                 shutil.rmtree(version)
             raise
-        register_maps(root, bool(pal), editor)
-    print("Installed G-Police." + (" Weapons of Justice and Custom Maps are ready." if pal else
+        register_editor(root, editor)
+    print("Installed G-Police." + (" Weapons of Justice is ready." if pal else
           " Add the sequel disc and rerun setup to install both games.") + (" GPed is ready." if editor else ""))
 
 

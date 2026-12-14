@@ -234,7 +234,11 @@ class Renderer {
     }
     float hud_line_width_=1, tracer_line_width_=2;
     bool asteroid_extended_visible(const Asteroid&) const;
-    unsigned animation_ms_=0;
+    unsigned animation_ms_=0, animation_step_=1;
+    unsigned material_frame(unsigned period, unsigned count) const {
+        const unsigned frame=(animation_ms_/period)%count;
+        return animation_step_ ? frame-frame%animation_step_ : 0;
+    }
     mutable bool scene_lighting_=false;
     mutable const CityLampClock* lamp_clock_=nullptr;
     mutable ScriptLighting::Colour ambient_{},sun_{};
@@ -415,6 +419,10 @@ public:
     // True when bloom was requested and is available.
     bool bloom() const {return target_ && target_->bloom() && scene_shader_ && scene_shader_->features().bloom;}
     int bloom_strength() const {return bloom_strength_;}
+    void set_map_effects(unsigned step,bool flare) {
+        animation_step_=step;
+        if(bloom())target_->set_lens_flare(flare);
+    }
     // [Graphics] BlurIntensity, 10..100: how long the Remastered trails are.
     void set_blur_intensity(int percent) {blur_intensity_=percent;}
     // Session switch, as the first game's Toggle bloom; the strength is kept.

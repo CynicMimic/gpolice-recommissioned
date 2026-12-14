@@ -282,6 +282,9 @@ def save(path,p,private=False):
     with tempfile.NamedTemporaryFile("w",dir=path.parent,prefix=".gped-",delete=False,encoding="utf-8") as f:
         tmp=Path(f.name)
         try:
-            f.write(data);f.flush();os.fchmod(f.fileno(),mode);os.fsync(f.fileno())
+            f.write(data)
+            f.flush()
+            if hasattr(os,"fchmod"):os.fchmod(f.fileno(),mode)
+            os.fsync(f.fileno())
             f.close();os.replace(tmp,path)
         finally:tmp.unlink(missing_ok=True)

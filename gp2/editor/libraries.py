@@ -8,10 +8,7 @@ FIELDS={"gp1_root":"G-Police native port folder","gp1_data":"G-Police PC data fo
         "gp2_cue":"Weapons of Justice CUE","gp2_binary":"Weapons of Justice native player"}
 
 
-def xdg(variable,fallback):
-    """An XDG base directory. Unset, empty or relative values use the default."""
-    value=os.environ.get(variable,"")
-    return Path(value) if value and Path(value).is_absolute() else Path.home()/fallback
+from desktop_io import user_directory as xdg
 
 
 def config_path():
@@ -45,7 +42,7 @@ def configure(host=None,message=None):
     d.add_button("Cancel",Gtk.ResponseType.CANCEL);d.add_button("Save locations",Gtk.ResponseType.OK)
     body=pad(dialog_body(d),14);body.set_spacing(7)
     if message:pack(body,label(str(message)))
-    pack(body,label("GPed and Custom Maps need both installed games, including their native players and original libraries."))
+    pack(body,label("GPed needs both installed games, including their native players and original libraries."))
     grid=Gtk.Grid(column_spacing=10,row_spacing=7);pack(body,grid)
     paths=read();entries={}
     for i,(k,caption) in enumerate(FIELDS.items()):

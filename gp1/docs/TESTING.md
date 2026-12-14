@@ -1,5 +1,7 @@
 # Native testing and manual handover
 
+For campaign changes use the [private GTK and Qt checks](../../gp2/docs/GPED-IMPLEMENTATION.md#qt-regression). Save two different slots in a temporary library. Restore one, confirm the other still contains the edit, then check the normal launcher against that isolated installation.
+
 **13 December 2026 · MIS-HYP, MIS-FIRE and MIS-STAR effects (installed on 14 December 2026 at 09:08).** No new CTest case: `weapon-fx` grew, and CTest still has 141 tests, 133 passing on both architectures with the usual eight needing optional packs or a display.
 
 - `weapon-fx` now also checks the new catalogue kinds and glow variants; that a missile's flame takes its missile's colour and that the same glow under any other model is left alone; the bolt standing alone (shrinking with its scale, seen from behind and from the side) and carried by a Starburst submunition; the Firestreak's trail (three glows, two ribbon links, never joined to an IR missile's trail); the thrown bits (a tail only while they move, kept through a pause, dropped after a gap); the star's glare at Medium; the burst dome's colour and size; the explosion's cloud without the launch ignition; and the shock ring seen from its own plane.

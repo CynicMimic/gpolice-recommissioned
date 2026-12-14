@@ -1,4 +1,4 @@
-"""Map settings shared by GPed and the standalone custom map browser."""
+"""Map and instrument settings for GPed."""
 from custom_maps import ENVIRONMENTS, hud_layout, loadout_names, new_map, save_layout
 from widgets import Gtk, Gdk, box, combo, dialog, dialog_body, label, pack, pad, scrolled
 

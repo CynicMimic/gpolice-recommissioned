@@ -12,6 +12,7 @@ ENVIRONMENTS = {"City": tuple(VEHICLES)[:-1], "Orbital": ("Corsair",)}
 
 def require_games(editor=False):
     from media import ROOT, installed
+    from desktop_io import executable
     import json
     import subprocess
     if installed:
@@ -29,7 +30,7 @@ def require_games(editor=False):
     if not CUE.is_file() or not data_track(CUE).is_file():
         raise FileNotFoundError("Weapons of Justice needs its PAL disc. Check Game libraries.")
     routes()
-    for title, path in (("G-Police", PC_ROOT / "build/gpolice-native"),
+    for title, path in (("G-Police", executable(PC_ROOT,"gpolice-native")),
                         ("Weapons of Justice", GP2_BINARY)):
         if not path.is_file() or not os.access(path, os.X_OK):
             raise FileNotFoundError(f"{title} player is missing. Repair the installation or choose its location in Game libraries.")
@@ -38,10 +39,13 @@ def require_games(editor=False):
     # ignore the new objective rules, handover and HUD metadata.
     try:
         version = subprocess.run([GP2_BINARY, "--custom-map-version"], capture_output=True, timeout=8)
+        graphics = subprocess.run([GP2_BINARY, "--gped-graphics-version"], capture_output=True, timeout=8)
     except subprocess.TimeoutExpired:
         raise ValueError("The Weapons of Justice player did not respond") from None
     if version.returncode or version.stdout.strip() != b"2":
         raise ValueError("Update the Weapons of Justice player for combined custom maps.")
+    if graphics.returncode or graphics.stdout.strip() != b"1":
+        raise ValueError("Update the Weapons of Justice player for GPed graphics settings.")
 
 
 class CityLibrary(Kit):
@@ -229,3 +233,19 @@ def prepare_custom(project, library, disc, out):
                 width, height, pixels = pc_library.texture(rid)
                 hud.write(struct.pack("<IHH", 100000+rid, width, height))
                 hud.write(pixels)
+
+
+def describe(p):
+    from project import source
+    if p["version"] != 2:
+        raise ValueError("Choose a combined map. Original kit examples can be opened in GPed.")
+    _, objectives = check_objectives(p, source(p))
+    names = loadout_names(p["vehicle"])
+    slots = [f"{names[int(key)]} × {amount}" for key,amount in p["loadout"].items() if amount]
+    equipment = (", ".join(slots) or "Empty") if p["loadout"] else "Vehicle defaults"
+    lines = [project_title(p), p["briefing"] or "Free play", "Starting loadout · "+equipment]
+    for optional, heading in ((False, "Required"), (True, "Optional")):
+        group = [f"• {objectives[n]}" for n in sorted(objectives) if (n>16)==optional]
+        if group:
+            lines.append("\n".join([heading,*group]))
+    return "\n\n".join(lines)

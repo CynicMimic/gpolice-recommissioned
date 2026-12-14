@@ -1,5 +1,5 @@
 """Keep the last committed unsaved edit per open window in the editor's state directory."""
-import fcntl
+from desktop_io import lock_file
 import os
 from pathlib import Path
 import tempfile
@@ -22,14 +22,14 @@ class Recovery:
             base=directory();base.mkdir(parents=True,exist_ok=True)
             self.folder=Path(tempfile.mkdtemp(prefix="window-",dir=base))
             self.lock=(self.folder/"lock").open("a")
-            fcntl.flock(self.lock,fcntl.LOCK_EX)
+            lock_file(self.lock)
         save(self.folder/"unsaved.gped",project,private=True)
 
     def clear(self):
         if self.folder:
             (self.folder/"unsaved.gped").unlink(missing_ok=True)
-            (self.folder/"lock").unlink(missing_ok=True)
             self.lock.close()
+            (self.folder/"lock").unlink(missing_ok=True)
             try:self.folder.rmdir()
             except OSError:pass
             self.folder=None;self.lock=None
@@ -38,7 +38,7 @@ class Recovery:
     def claim(cls,snapshot):
         recovery=cls()
         lock=(snapshot.parent/"lock").open("r")
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:lock_file(lock,blocking=False)
         except OSError:
             lock.close();raise
         recovery.lock=lock;recovery.folder=snapshot.parent

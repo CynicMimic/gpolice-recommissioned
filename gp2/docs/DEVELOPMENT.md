@@ -1,5 +1,18 @@
 # Weapons of Justice public development record
 
+<a id="gped-qt-20261214"></a>
+<a id="gped-graphics-20261214"></a>
+<a id="gped-install-20261214"></a>
+<a id="gped-qt-installed-20261214"></a>
+<a id="installed-campaign-missions"></a>
+## 14 December 2026 · Integrated GPed workspace
+
+The Qt 6 interface keeps the six tools on the left and the 3D, Plan, Side and Front views together. F5 launches the current draft inside 3D by default. The custom map library replaces the separate browser. Qt and GTK share the project format, graphics profiles and campaign readers. The GP1 Effects selector checks the installed template and disables Medium below OpenGL 3.0. See the [handbook](GPED.md) and [implementation](GPED-IMPLEMENTATION.md).
+
+Built the 64-bit Linux sequel and preview from the public source using a contributor font. With game resources supplied separately, verified all nine sample maps and ran the [Qt regression](GPED-IMPLEMENTATION.md#qt-regression) on a private X11 display. Checks covered editing, four views, campaign events, graphics settings, live mission state, embedded play and restart. Separately verified the installed original campaigns reached startup in 64-bit and i686 builds and tested the GTK graphics and play workflow. These checks cover startup and short play sessions. Full campaigns, hardware coverage and installer upgrades remain open.
+
+Earlier records below document the standalone browser before integration.
+
 <a id="gped-combined-20261213"></a>
 
 ## 13 December 2026 · Combined GPed maps and standalone play

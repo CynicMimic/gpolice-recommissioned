@@ -545,7 +545,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             int material=mesh.batches.back().texture;
             const auto anim=world_.animations.find(material);
             if(anim!=world_.animations.end())
-                material=anim->second.frames[(animation_ms_/anim->second.period_ms)%anim->second.frames.size()];
+                material=anim->second.frames[material_frame(anim->second.period_ms,anim->second.frames.size())];
             const auto tex=textures_.find(material);
             if(tex!=textures_.end()) {glEnable(GL_TEXTURE_2D);scene_gl::bind_texture(GL_TEXTURE_2D,tex->second.name);}
             else if(lit) {glEnable(GL_TEXTURE_2D);scene_gl::bind_texture(GL_TEXTURE_2D,textures_.at(-1).name);}
@@ -719,7 +719,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             const auto anim=world_.animations.find(batch.texture);
             if(anim==world_.animations.end())return batch.texture;
             const auto& sequence=anim->second;
-            return sequence.frames[(animation_ms_/sequence.period_ms)%sequence.frames.size()];
+            return sequence.frames[material_frame(sequence.period_ms,sequence.frames.size())];
         };
         auto set_material=[&] {
             if(material_ready)return;
@@ -2066,7 +2066,7 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
     if(offscreen) {
         const int rect[]={scene_rect.x,scene_rect.y,scene_rect.w,scene_rect.h};
         target_->set_blur_intensity(blur_intensity_);
-        target_->finish(using_motion_?rect:nullptr);
+        target_->finish(using_motion_?rect:nullptr,rect);
     }
     if(window_msaa_)glDisable(GL_MULTISAMPLE);
     scene_gl::enable(GL_BLEND);

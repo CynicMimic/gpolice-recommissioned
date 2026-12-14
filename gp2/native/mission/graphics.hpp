@@ -206,6 +206,7 @@ public:
     bool bloom() const {return bloom_;}
     // [Bloom] Strength for the following frames, 0..100; 0 draws no halo and
     // skips the emission target (the debug Toggle bloom uses it).
+    void set_lens_flare(bool enabled) {lens_flare_=enabled;}
     void set_bloom_strength(int strength) {bloom_strength_=strength;}
     int bloom_strength() const {return bloom_strength_;}
     // [Graphics] BlurIntensity for the following motion frames, 10..100 percent
@@ -224,7 +225,7 @@ public:
     // bound and restores the fixed-function state the renderer expects. With
     // recorded motion and the scene rectangle (x, y, w, h) it applies the
     // flight blur (docs/FRONTEND-BLUR.md).
-    void finish(const int* scene_rect=nullptr);
+    void finish(const int* rect=nullptr,const int* scene_rect=nullptr,GLuint output=0);
     // Interface bloom (docs/BLOOM.md#interface-bloom), after finish() and the
     // HUD: begin_interface binds the cleared emission target for a second HUD
     // pass and returns false when bloom is not drawing this frame;
@@ -241,6 +242,7 @@ private:
     bool bloom_=false,motion_capable_=false,motion_reported_=false;
     std::string motion_unavailable_;
     int bloom_strength_=0;
+    bool lens_flare_=false;
     float blur_share_=1.f;
     std::vector<std::string> notes_;
     std::unique_ptr<Impl> impl_;

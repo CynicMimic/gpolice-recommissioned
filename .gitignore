@@ -12,3 +12,6 @@ __pycache__/
 *.bin
 *.SAV
 *.sav
+/gp1/maps
+/gp2/maps
+/Campaign Maps/

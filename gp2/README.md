@@ -50,12 +50,19 @@ If a file fails verification, re-extract the ZIP. The [maintainer packager](tool
 
 ## GPed
 
-Install `python3-gi`, `gir1.2-gtk-3.0` and `python3-cairo` for the desktop editor. Run `./GPed` and select your libraries in the editor, or set `WOJ_CUE` and `GPED_GP1_DATA` (for example, the absolute path to `gp1/local/oem-disc`). Open an example from [examples/gped](examples/gped). To validate the included Gate Watch project from the command line, run `./GPed --check examples/gped/gate-watch.gped`. Use **Play map** to launch the selected game's native player.
+Build the player and matching preview library above, then prepare both game libraries. Install the [Qt 6 dependencies](docs/GPED.md#starting-the-development-editor) for the system Python. Run these commands from `gp2/`.
 
-**Combined custom maps · 13 December 2026.** One map can now use the first game's PC scenery, the sequel's actors and several player vehicles in a single mission. Editing or playing one needs both games' libraries and a native player built from this revision. From `gp2`, run `./GPed --check-install` to verify the libraries and the player; `./GPed --libraries` sets their locations. The two campaigns keep their own launchers and saves.
+```sh
+./GPed --libraries
+./GPed --check-install
+./GPed --check examples/gped/relay-shift.gped
+./GPed --ui qt examples/gped/relay-shift.gped
+```
 
-**Play.** Run `./play --custom-maps` or `./GPed --maps` from this directory. Choose [Relay shift](examples/gped/relay-shift.gped) for a Havoc-to-Rhino mission or [Outer beacon](examples/gped/outer-beacon.gped) for a Corsair flight. Use **Open…** for a shared file, or save maps to `~/.local/share/gpolice-recommissioned/Custom Maps` so the browser lists them. **Custom map HUD** on Auto gives the Havoc and Venom GP1-style instruments; GP2 can be selected in the browser, and specialist vehicles always use their own HUD. The preferences default to `~/.config/gped/custom-hud.txt` and `~/.config/gped/CustomMaps.ini`.
+`./GPed` prefers Qt and falls back to GTK 3 when the Qt imports are missing. Use `--ui gtk` for the earlier workspace. Both open the same maps. See [Setup and configuration](docs/GPED.md#installation-libraries-and-configuration).
 
-**Create.** Run `./GPed`. Choose **New** to size a blank city or an orbital sector. Set your vehicle, starting inventory and briefing in **Mission settings…**. Browse both libraries under **Scenery** and **Actor**. Use **Mission script** for objectives and vehicle transfers. Press **Check**, F5 to play, then Ctrl+Esc to return from an embedded test. Share only the saved `.gped` file. [Step-by-step handbook](docs/GPED.md) · [Technical guide](docs/GPED-IMPLEMENTATION.md) · [Command reference](docs/GPED-COMMANDS.md)
+Keep the four views or enlarge one. Use **Settings → Graphics…** for your local profile. Press F7 to check the draft and F5 to fly in the 3D pane. Ctrl+Esc returns to editing. For another mission choose **File → Custom maps… → Open and play**. Try [Relay shift](examples/gped/relay-shift.gped) for a vehicle handover or [Outer beacon](examples/gped/outer-beacon.gped) for an orbital flight.
 
-**Limits.** Checked with the [custom map check](verification/gped-custom-maps.py) and scripted flights on the 64-bit and 32-bit players; a real desktop session, a controller, long missions and a packaged install were not tested. The GPed window icon is approved artwork that is not in this repository, so a source checkout opens GPed with the desktop's default icon, and `tools/install-app-shortcut.py` needs the icon supplied.
+Ctrl+O opens an existing project or a [campaign slot](docs/GPED.md#opening-an-original-game-map). Saving an installed slot changes what the next game process loads. Use **Save as…** for a separate copy or **Restore retail mission** to revert a slot.
+
+[Handbook](docs/GPED.md) · [Command reference](docs/GPED-COMMANDS.md) · [Architecture and verification](docs/GPED-IMPLEMENTATION.md) · [Test results](docs/DEVELOPMENT.md#gped-qt-20261214)

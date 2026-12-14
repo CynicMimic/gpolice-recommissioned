@@ -246,7 +246,11 @@ struct SceneTarget::Impl {
 
     bool load(bool with_shaders) {
         bool ok=true;
+#ifdef GPED_CORE
+#define LOAD(type,name) name=&gl##name;
+#else
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));ok=ok && name;
+#endif
         WOJ_GL_FUNCTIONS(LOAD)
         if(with_shaders) {WOJ_SMAA_FUNCTIONS(LOAD) WOJ_BLOOM_FUNCTIONS(LOAD)}
 #undef LOAD
@@ -367,7 +371,7 @@ struct SceneTarget::Impl {
             metrics[i]=GetUniformLocation(program[i],"metrics");
         }
         UseProgram(0);
-        GenVertexArrays(1,&vao);
+        if(!vao)GenVertexArrays(1,&vao);
         lookup(area,GL_RG8,AREATEX_WIDTH,AREATEX_HEIGHT,GL_RG,areaTexBytes,true);
         lookup(search,GL_R8,SEARCHTEX_WIDTH,SEARCHTEX_HEIGHT,GL_RED,searchTexBytes,false);
         if(const GLenum e=glGetError();e!=GL_NO_ERROR) {
@@ -404,6 +408,12 @@ struct SceneTarget::Impl {
             "void main(){vec3 c;\n"
             " if(mode==1){c=tap(uv)*0.227027;c+=(tap(uv+step_size*1.384615)+tap(uv-step_size*1.384615))*0.316216;"
             "c+=(tap(uv+step_size*3.230769)+tap(uv-step_size*3.230769))*0.070270;}\n"
+            // Reflections across the optical centre, sourced only from visible
+            // emissive world texels. The separate HUD composite never uses mode 3.
+            " else if(mode==3){vec2 r=uv-0.5;"
+            " vec3 a=tap(0.5-r*0.84)*vec3(0.09,0.14,0.18);"
+            " vec3 b=tap(0.5-r*0.52)*vec3(0.14,0.075,0.04);"
+            " c=min(vec3(0.13),max(vec3(0.0),a+b-0.008)*smoothstep(0.0,0.12,length(r)));}\n"
             " else c=min(tap(uv)*gain,vec3(0.20));\n"
             " colour=vec4(c,1.0);}\n";
         auto compile=[&](GLenum type,const char* source,std::string& error)->GLuint {
@@ -465,7 +475,7 @@ struct SceneTarget::Impl {
     }
     // Resolves the emission, blurs it at half resolution and adds the capped
     // halo to the resolved scene colour (the first game's bloom_composite).
-    void bloom_composite(int strength) {
+    void bloom_composite(int strength,bool flare,const int* rect) {
         const int w=width,h=height;
         if(samples_of_scene()) {
             BindFramebuffer(GL_READ_FRAMEBUFFER,scene.framebuffer);glReadBuffer(GL_COLOR_ATTACHMENT1);
@@ -474,6 +484,13 @@ struct SceneTarget::Impl {
             BindFramebuffer(GL_READ_FRAMEBUFFER,scene.framebuffer);glReadBuffer(GL_COLOR_ATTACHMENT0);
         }
         blur_and_add(resolved.framebuffer,strength);
+        if(flare) {
+            UseProgram(blur);BindVertexArray(vao);
+            if(rect) {glEnable(GL_SCISSOR_TEST);glScissor(rect[0],rect[1],rect[2],rect[3]);}
+            blur_pass(resolved.framebuffer,work[1],3,0,0,w,h);
+            if(rect)glDisable(GL_SCISSOR_TEST);
+            glBindTexture(GL_TEXTURE_2D,0);UseProgram(0);BindVertexArray(0);
+        }
         glDisable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     }
     // Blurs the single-sample emission texture at half resolution and adds
@@ -1164,7 +1181,7 @@ bool SceneTarget::begin(int w,int h,bool motion) {
     m.width=w;m.height=h;
     const GLuint scene=samples_?m.scene.framebuffer:m.resolved.framebuffer;
     m.bloom_on=false;
-    if(bloom_ && bloom_strength_>0) {
+    if(bloom_ && (bloom_strength_>0 || lens_flare_)) {
         if(const auto failed=m.bloom_targets(w,h,samples_,scene);!failed.empty()) {
             notes_.push_back("bloom turned off at "+std::to_string(w)+"x"+std::to_string(h)+": "+failed);
             std::fprintf(stderr,"[graphics] %s\n",notes_.back().c_str());
@@ -1199,7 +1216,7 @@ bool SceneTarget::begin(int w,int h,bool motion) {
     return true;
 }
 
-void SceneTarget::finish(const int* rect) {
+void SceneTarget::finish(const int* rect,const int* scene_rect,GLuint output) {
     auto& m=*impl_;
     const int w=m.width, h=m.height;
     if(!m.resolved.framebuffer)return;
@@ -1214,7 +1231,7 @@ void SceneTarget::finish(const int* rect) {
         const GLenum colour=GL_COLOR_ATTACHMENT0;m.DrawBuffers(1,&colour);glReadBuffer(colour);
         m.recording_motion=false;
     }
-    glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_ALPHA_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);if(!output)glDisable(GL_ALPHA_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
     if(samples_) {
         m.BindFramebuffer(GL_READ_FRAMEBUFFER,m.scene.framebuffer);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -1224,23 +1241,23 @@ void SceneTarget::finish(const int* rect) {
     }
     // Submit the world while the CPU prepares the postprocess and instruments.
     if(expose)glFlush();
-    if(m.bloom_on) {m.bloom_composite(bloom_strength_);glViewport(0,0,w,h);}
+    if(m.bloom_on) {m.bloom_composite(bloom_strength_,lens_flare_,scene_rect);glViewport(0,0,w,h);}
     if(m.smaa) {
         glViewport(0,0,w,h);
         m.BindVertexArray(m.vao);
         m.smaa_pass(0,m.edges.framebuffer,{m.resolved.colour_texture});
         m.smaa_pass(1,m.weights.framebuffer,{m.edges.colour_texture,m.area,m.search});
         // With the flight blur the gather applies the neighbourhood blend.
-        if(!expose)m.smaa_pass(2,0,{m.resolved.colour_texture,m.weights.colour_texture});
+        if(!expose)m.smaa_pass(2,output,{m.resolved.colour_texture,m.weights.colour_texture});
         // Clear units 2, 1 and 0 and leave unit 0 active for the fixed-function HUD.
         for(int unit=2;unit>=0;--unit) {m.ActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,0);}
         m.UseProgram(0);m.BindVertexArray(0);
     } else if(!expose) {
         m.BindFramebuffer(GL_READ_FRAMEBUFFER,m.resolved.framebuffer);
-        m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+        m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,output);
         m.BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     }
-    m.BindFramebuffer(GL_FRAMEBUFFER,0);
+    m.BindFramebuffer(GL_FRAMEBUFFER,output);
     if(expose) {
         // Reduce the motion field to the fastest and second motions of each
         // 8 x 8 block, then of each tile, then of each tile's neighbourhood.

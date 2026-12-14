@@ -112,6 +112,7 @@ add_executable(woj-native-mission native/mission/mission_loading.cpp native/miss
 if(EXISTS "${monitor_master}")
     add_dependencies(woj-native-mission woj-monitor-pack)
 endif()
+include(native/mission/gped_preview.cmake)
 target_compile_options(woj-native-mission PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(woj-native-mission PRIVATE woj-mission)
 add_executable(woj-patrol-pilot EXCLUDE_FROM_ALL verification/native-patrol-pilot.cpp)

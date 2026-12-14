@@ -44,29 +44,54 @@ def overlay_custom_maps(second):
     # The archived Beta 2 tree predates the combined map format. Stage the
     # matched editor, player and native display dependencies before applying
     # the existing Python 3.10 compatibility patch. Never package local caches.
-    for name in ("GPed", "play", "config/GPoliceWOJ.ini", "examples/gped/relay-shift.gped",
+    copy(GP1 / "scripts/play_native.py", second.parent / "gp1/scripts/play_native.py")
+    for name in ("GPed", "play", "editor/style.css", "tools/install-app-shortcut.py",
+                 "verification/gped-qt.py", "verification/gped-map-library.py", "verification/gped-graphics.py", "config/GPoliceWOJ.ini", "examples/gped/relay-shift.gped",
                  "examples/gped/outer-beacon.gped", "verification/gped-custom-maps.py",
                  "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
         copy(GP2 / name, second / name)
     modules = """
-        actors assets build catalogue custom_browser custom_maps custom_ui libraries media
-        mission perspective play_debug project script_tools widgets window
+        actors assets authoring build canvas catalogue condition_operands custom_browser custom_maps custom_ui
+        desktop_io display_style districts elevation graphics graphics_ui gtk_views libraries map_library media
+        mission opcodes operands orbital pal_action_operands perspective play_debug playview preview_graphics
+        preview_lighting private_display project qt_common qt_dialogs qt_panels qt_play qt_studio qt_views
+        qt_workspace recovery script_tools shared_action_operands stock_events terrain tool_icons view_units
+        wayland_play widgets window workspace
     """
     for module in modules.split():
         name = f"editor/{module}.py"
         copy(GP2 / name, second / name)
+    with (second / "CMakeLists.txt").open("a") as cmake:
+        cmake.write("\ninclude(native/mission/gped_preview.cmake)\n")
     sources = """
         mission_files.cpp mission_files.hpp scenario.cpp scenario.hpp session.cpp session.hpp
-        steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
+        campaign_storage.py mission_loading.py steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
         bloom_catalog.cpp bloom_catalog.hpp bloom_catalog.inc bloom_catalog.py
         display_config.cpp display_config.hpp flight_motion.hpp frame_interpolation.cpp
         frame_interpolation.hpp frame_pacing.cpp frame_pacing.hpp frontend_blur.cpp
-        frontend_blur.hpp graphics.cpp graphics.hpp graphics_menu.cpp graphics_menu.hpp
+        frontend_blur.hpp graphics.cpp graphics.hpp gamma_assets.py gped_preview.cpp gped_preview.cmake graphics_menu.cpp graphics_menu.hpp
         graphics_page.cpp projected_shadow.hpp shadows.cpp shadows.hpp shutter_shader.hpp
         tests/display_config.cpp
     """
     for name in sources.split():
         copy(GP2 / "native/mission" / name, second / "native/mission" / name)
+
+
+def copy_pc_profile(first):
+    # The pinned source installer can have an older GP1 configuration reader.
+    # Keep its template consistent with that reader and GPed's feature check.
+    target = first / "config/GPoliceNative.ini"
+    copy(GP1 / "config/GPoliceNative.ini", target)
+    if '"Graphics","Effects"' not in (first / "src/config_schema.inc").read_text():
+        lines = target.read_text().splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.partition("=")[0].strip() == "Effects":
+                start = i
+                while start and lines[start-1].startswith(";"):
+                    start -= 1
+                del lines[start:i+1]
+                target.write_text("".join(lines))
+                break
 
 
 def build(args):
@@ -94,8 +119,9 @@ def build(args):
         copy(history / "disc_source.py", lib / "disc_source.py")
         for name in ("assets/controllers", "assets/fonts/GPoliceMenuFonts.bin", "assets/fonts/ui", "assets/hud/GPoliceHUD.bin",
                      "assets/menus/GPoliceMenus.bin", "assets/monitor/GPoliceMonitor.bin", "assets/monitor/GPoliceMonitor.motion",
-                     "assets/icons/gpolice-recomp.png", "assets/icons/gpolice-recomp.bmp", "config/GPoliceNative.ini"):
+                     "assets/icons/gpolice-recomp.png", "assets/icons/gpolice-recomp.bmp"):
             copy(GP1 / name, first / name)
+        copy_pc_profile(first)
         for name in ("native/common/SettingsFont.bin", "native/common/SettingsTitles.bin", "native/mission/remaster_assets.py",
                      "native/mission/hud_emblems.cpp", "native/mission/main.cpp",
                      "assets/fonts", "assets/icons", "tools/release-ui.sha256"):
@@ -143,7 +169,7 @@ def build(args):
                 sounds[game] = dict(file=filename, sha256=pins[filename], members=z.namelist())
         (lib / "sounds.json").write_text(json.dumps(sounds, indent=2))
         copy(HERE / "setup.py", lib / "setup.py")
-        for name in ("gpolice-setup", "gpolice-play", "gpolice-woj", "gpolice-editor", "gpolice-maps"):
+        for name in ("gpolice-setup", "gpolice-play", "gpolice-woj", "gpolice-editor"):
             copy(HERE / "launcher", deb / "usr/bin" / name)
         for command,title,icon in (("gpolice-play","G-Police: Recommissioned","gp1/assets/icons/gpolice-recomp.png"),
                               ("gpolice-woj","G-Police: Weapons of Justice",None)):
