@@ -117,17 +117,17 @@ def exercise(play, output):
     w.delete()
     assert not w.selection
     assert not available()
-    w.browse("Block")
-    assert w.asset_use.isEnabled()
-    w.use_asset()
+    blocks = w.browse("Block")
+    assert blocks.use.isEnabled()
+    blocks.apply()
     for kind in ("SHP", "actor"):
-        w.browse(kind)
-        for i in range(min(len(w.page), 50)):
-            w.asset_list.setCurrentRow(i)
-            if w.asset_use.isEnabled():
+        browser = w.browse(kind)
+        for i in range(min(len(browser.index.visible), 50)):
+            browser.tree.setCurrentItem(browser.tree.topLevelItem(i))
+            if browser.use.isEnabled():
                 break
-        assert w.asset_use.isEnabled(), w.asset_info.text()
-        w.use_asset()
+        assert browser.use.isEnabled(), browser.info.text()
+        browser.apply()
         w.place(x + 8192, z)
         assert w.selected and w.selected.startswith("prop" if kind == "SHP" else "actor"), (
             w.statusBar().currentMessage()
@@ -143,6 +143,7 @@ def exercise(play, output):
     w.path = dest
     assert w.save_map() and load(dest) == w.p
     w.tabs.setCurrentIndex(0)
+    assert not w.browsers
     assert w.p == initial and w.selected == "approach"
     w.close_document(1)
     assert w.p == initial

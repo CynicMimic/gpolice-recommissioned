@@ -1,5 +1,5 @@
 #include "config.h"
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>

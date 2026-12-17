@@ -1,7 +1,7 @@
 // Original PAL front-end artwork, native PC campaign UI (docs/SAVES.md).
 #include "render.hpp"
-#include "../common/settings_layout.h"
-#include "../common/settings_type.h"
+#include "../../../shared/settings_layout.h"
+#include "../../../shared/settings_type.h"
 #include "crt/monitor.hpp"
 #include "ui_art_pack.hpp"
 #include "fonts.hpp"

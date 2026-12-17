@@ -340,12 +340,14 @@ def summary(base, after_load=False):
 
 def ini_settings(items):
     """--ini SECTION.KEY=VALUE overrides for the flight's private INI, applied
-    after the shadow mode (for example Graphics.TrafficDensity=low)."""
+    after the shadow mode (for example Graphics.TrafficDensity=low). An option
+    name may hold underscores, as the [Keyboard] section's do
+    (Keyboard.Hover_Down=KEY_X)."""
     settings = {}
     for item in items:
         key, sep, value = item.partition('=')
         section, dot, option = key.partition('.')
-        if not sep or not dot or not section.isalnum() or not option.isalnum():
+        if not sep or not dot or not section.isalnum() or not option.replace('_', '').isalnum():
             raise SystemExit(f'expected SECTION.KEY=VALUE, got {item!r}')
         settings[key] = value
     return settings

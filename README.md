@@ -10,6 +10,8 @@ Beta 3 development source for the native Linux ports of **G-Police** and **G-Pol
 | Weapons of Justice | European PAL SCES-01625 BIN/CUE and PC data for the completed Havoc cockpit | [Sequel setup](gp2/README.md). From `gp2/`, run `./play --menu`. |
 | GPed | Both game libraries | [Editor setup](gp2/README.md#gped). From `gp2/`, run `./GPed`. |
 
+Code and data both games use, such as the SMAA shader, the settings layout and the surface-mark rules, live in the top-level [`shared/`](shared/README.md) folder. G-Police builds from `gp1` and `shared` alone; Weapons of Justice also uses `gp1`.
+
 The `beta-3` and `gped` branches include the four-view Qt 6 editor, campaign editing and custom play inside GPed. [Try a map](gp2/docs/GPED.md#play-a-map) or [build and test the editor](gp2/docs/GPED-IMPLEMENTATION.md#qt-regression). The game libraries and remastered artwork are prepared separately. Contributors can supply a local font for the sequel build.
 
 Both original games retain their x86-64 and i686 targets. Editor and custom map work prioritises 64-bit Linux. Windows and macOS editor releases depend on native ports of both games. Vulkan experiments are planned separately for G-Police, Weapons of Justice and the GPed preview. The current preview uses OpenGL.

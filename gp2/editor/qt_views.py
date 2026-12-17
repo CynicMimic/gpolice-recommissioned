@@ -13,6 +13,7 @@ import view_units as units
 from canvas import PlanView, PALETTE
 from elevation import ElevationView
 from perspective import PerspectiveView
+from model_view import ModelView
 
 
 def pointer(event):
@@ -192,21 +193,15 @@ class Markers(QWidget):
                 painter.drawText(rect, Qt.AlignCenter, name)
 
 
-class Perspective(PerspectiveView, Input, QOpenGLWidget):
-    def __init__(self, host):
+class GLSurface(QOpenGLWidget):
+    def __init__(self):
         super().__init__()
-        self.init_camera(host)
-        self.bind("3d")
         fmt = QSurfaceFormat()
         fmt.setRenderableType(QSurfaceFormat.OpenGL)
         fmt.setVersion(3, 2)
         fmt.setProfile(QSurfaceFormat.CoreProfile)
         fmt.setDepthBufferSize(24)
         self.setFormat(fmt)
-        self.markers = Markers(self)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.tick)
-        self.timer.start(24)
 
     def lookup(self, name):
         return self.context().getProcAddress(name)
@@ -227,6 +222,60 @@ class Perspective(PerspectiveView, Input, QOpenGLWidget):
     def initializeGL(self):
         self.setup()
         self.context().aboutToBeDestroyed.connect(self.cleanup)
+
+class ModelPreview(ModelView, GLSurface):
+    def __init__(self, host, report):
+        super().__init__()
+        self.setMinimumSize(140, 150)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.setAccessibleName("3D model preview")
+        self.init_model(host, report)
+
+    def get_allocated_width(self):
+        return self.width()
+
+    def get_allocated_height(self):
+        return self.height()
+
+    def queue_render(self):
+        self.update()
+
+    def paintGL(self):
+        self.render()
+
+    def mousePressEvent(self, event):
+        point = pointer(event)
+        if point.button in (1, 3):
+            self.drag = point.button, point.x, point.y
+
+    def mouseMoveEvent(self, event):
+        self.move_pointer(event.position().x(), event.position().y())
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+
+    def mouseDoubleClickEvent(self, event):
+        self.reset_view()
+
+    def wheelEvent(self, event):
+        self.magnify(event.angleDelta().y() / 120 or event.pixelDelta().y() / 60)
+        event.accept()
+
+    def keyPressEvent(self, event):
+        arrows = {Qt.Key_Left: "left", Qt.Key_Right: "right", Qt.Key_Up: "up", Qt.Key_Down: "down"}
+        if not self.control(arrows.get(event.key(), event.text().lower())):
+            super().keyPressEvent(event)
+
+
+class Perspective(PerspectiveView, Input, GLSurface):
+    def __init__(self, host):
+        super().__init__()
+        self.init_camera(host)
+        self.bind("3d")
+        self.markers = Markers(self)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(24)
 
     def resizeGL(self, width, height):
         self.markers.setGeometry(self.rect())

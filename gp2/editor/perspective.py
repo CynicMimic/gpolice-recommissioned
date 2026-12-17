@@ -124,9 +124,9 @@ class GL:
             setattr(self, name, fn)
     def name(self,kind):
         v=C.c_uint();getattr(self,"Gen"+kind)(1,C.byref(v));return v.value
-    def program(self):
+    def program(self, fragment=FRAG):
         p=self.CreateProgram()
-        for kind,source in ((0x8b31,VERT),(0x8b30,FRAG)):
+        for kind,source in ((0x8b31,VERT),(0x8b30,fragment)):
             s=self.CreateShader(kind);string=C.c_char_p(source.encode());self.ShaderSource(s,1,C.byref(string),None)
             self.CompileShader(s);ok=C.c_int();self.GetShaderiv(s,0x8b81,C.byref(ok))
             if not ok.value:
@@ -241,6 +241,8 @@ def block_mesh(k,variant):
 
 
 class PerspectiveView:
+    fragment = FRAG
+
     def init_camera(self, host):
         self.host=host
         self.keys=set();self.drag=None;self.gl=None;self.failure=None;self.preview=None
@@ -256,10 +258,13 @@ class PerspectiveView:
         self.queue_render()
     def setup(self,*_):
         self.make_current()
-        if self.get_error():self.host.notice(str(self.get_error()));return
+        if self.get_error():
+            self.failure = str(self.get_error())
+            self.host.notice(self.failure)
+            return
         try:
             self.failure=None
-            g=self.gl=GL(getattr(self,"lookup",None));self.preview=Preview(g);self.program=g.program();self.shader={k:g.GetAttribLocation(self.program,k.encode()) for k in ("position","uv","tint")}
+            g=self.gl=GL(getattr(self,"lookup",None));self.preview=Preview(g);self.program=g.program(self.fragment);self.shader={k:g.GetAttribLocation(self.program,k.encode()) for k in ("position","uv","tint")}
             self.shader.update({k:g.GetUniformLocation(self.program,k.encode()) for k in ("camera","turn","pose","haze","background","fogRange","atmosphere","eye","radial","selectionColor")})
             g.UseProgram(self.program)
             g.Uniform1i(g.GetUniformLocation(self.program,b"emissionMask"),1)
@@ -270,15 +275,26 @@ class PerspectiveView:
         self.queue_render()
     def texture_names(self):
         return [name for pair in self.tex.values() for name in pair]
+    def release_meshes(self):
+        # Drop the Python handles even if the context was already lost.
+        if not self.get_error():
+            for kind, ids in (("Buffers", self.buffers), ("Textures", self.texture_names()),
+                              ("VertexArrays", self.vertexarrays)):
+                if ids:
+                    getattr(self.gl, "Delete"+kind)(len(ids), (C.c_uint*len(ids))(*ids))
+        self.gpu.clear()
+        self.tex.clear()
+        self.buffers.clear()
+        self.vertexarrays.clear()
+
     def cleanup(self,*_):
         if not self.gl:return
         self.make_current()
         if not self.get_error():
             if self.preview:self.preview.close()
-            for kind,ids in (("Buffers",self.buffers),("Textures",self.texture_names()),("VertexArrays",self.vertexarrays)):
-                getattr(self.gl,"Delete"+kind)(len(ids),(C.c_uint*len(ids))(*ids))
             if hasattr(self,"program"):self.gl.DeleteProgram(self.program)
-        self.gpu.clear();self.tex.clear();self.buffers.clear();self.vertexarrays.clear();self.gl=None
+        self.release_meshes()
+        self.gl = None
     def texture(self,k,mat):
         # Mapping the destination material here keeps editor and package in sync.
         # A damaged ATX table falls back to its stored slot for this frame.

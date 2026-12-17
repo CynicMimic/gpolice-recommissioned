@@ -2,7 +2,8 @@
 import gi
 gi.require_version("Gtk","3.0")
 from gi.repository import Gtk,Gdk,GLib
-from canvas import render_model
+from gtk_views import ModelPreview
+from model_view import HELP
 from media import kit,asset_ref
 from mission import command_menu,parse,operand_labels,statement
 from operands import special_entities
@@ -68,121 +69,104 @@ def selected(v):
     m,it=v.get_selection().get_selected()
     return m[it][0] if it is not None else None
 
-class AssetChooser:
-    def __init__(self,host,kind,source=None):
-        self.host=host;self.kind=kind;self.destination_slot=source is not None and kind=="TEX"
-        k=source or host.k
-        self.combined=host.p["version"]==2 and not self.destination_slot
-        self.d=dialog({"actor":"Actor library","SHP":"Scenery library","TEX":"Material library"}[kind],host,800,540)
-        self.use=self.d.add_button("Use selection",Gtk.ResponseType.OK)
-        content=pad(dialog_body(self.d),14);content.set_spacing(10)
-        top=pack(content,box());self.game=pack(top,combo(["G-Police","Weapons of Justice"],int(k.game=="gp2")))
-        self.route=pack(top,combo(["Story","Bonus"],int(k.category=="bonus")))
-        self.num=pack(top,Gtk.SpinButton.new_with_range(1,35,1));self.num.set_value(k.number)
-        self.filter=pack(top,Gtk.SearchEntry(),True);self.filter.set_placeholder_text("Filter by name or resource ID")
-        mid=pack(content,box(),True);self.view,self.store=listview();pack(mid,scrolled(self.view,270),True)
-        right=pack(mid,box(True),True)
-        self.preview=pack(right,Gtk.DrawingArea(),True);ui.request(self.preview,230,180)
-        self.desc=pack(right,label(""));self.desc.set_selectable(True)
-        self.preview.connect("draw",self.draw)
-        self.view.get_selection().connect("changed",self.inspect_selection)
-        self.view.connect("row-activated",lambda *_:self.use.clicked() if self.use.get_sensitive() else None)
-        self.catalog=[];self.k=k;self.library_error=""
-        for w,signal in ((self.game,"changed"),(self.route,"changed"),(self.num,"value-changed")):w.connect(signal,self.refresh)
-        self.filter.connect("search-changed",lambda *_:self.list())
-        if self.combined:
-            from catalogue import entries
-            self.rows=entries(kind,k)
-            for w in (self.route,self.num,self.game):
-                w.set_no_show_all(True)
-                w.hide()
-            self.source=pack(top,combo(["Both games","GP1","GP2"]))
-            self.source.connect("changed",lambda *_:self.list())
-            navigation=pack(content,box())
-            self.back=pack(navigation,button("Previous",lambda:self.list(self.offset-300)))
-            self.total=pack(navigation,label(),True)
-            self.forward=pack(navigation,button("Next",lambda:self.list(self.offset+300)))
-            self.list()
-        else:
-            self.refresh()
-    def refresh(self,*_):
-        game="gp2" if self.game.get_active() else "gp1"
-        self.route.set_sensitive(game=="gp2")
-        self.catalog=[];self.library_error=""
-        try:
-            cat="bonus" if game=="gp2" and self.route.get_active() else "story"
-            self.num.set_range(1,35 if game=="gp1" else 15 if cat=="bonus" else 30)
-            k=kit(game,self.num.get_value_as_int(),cat);self.k=k
-            self.catalog=[(str(i),f"{k.label(i)}  ·  {i}" if game=="gp1" else f"Shape {i}" if self.kind=="SHP" else f"Texture {i}") for i in k.binding if k.kind(i)==self.kind]
-        except (OSError,ValueError,KeyError) as exc:self.library_error=str(exc)
+def view_model(host, ref):
+    from media import resolve
+    lib, rid = resolve(ref, "SHP")
+    d = Gtk.Dialog(title=f"{lib.label(rid)}  ·  {ref}", transient_for=host, modal=True)
+    ui.fit(d, 760, 580, host)
+    body = pad(d.get_content_area(), 10)
+    hint = label()
+    hint.set_tooltip_text(HELP)
+    view = pack(body, ModelPreview(host, hint.set_text), True)
+    view.set_model(lib, rid)
+    controls = pack(body, box())
+    pack(controls, hint, True)
+    pack(controls, button("Reset", view.reset_view))
+    d.add_button("Close", Gtk.ResponseType.CLOSE)
+    d.show_all()
+    d.run()
+    d.destroy()
+
+
+class MaterialChooser:
+    """The existing map slot picker. Other sources use the grouped browser."""
+
+    def __init__(self, host):
+        self.k = host.k
+        self.d = dialog("Choose the map material to replace", host, 800, 540)
+        self.use = self.d.add_button("Use selection", Gtk.ResponseType.OK)
+        content = pad(dialog_body(self.d), 14)
+        self.filter = pack(content, Gtk.SearchEntry())
+        self.filter.set_placeholder_text("Filter by name or resource ID")
+        mid = pack(content, box(), True)
+        self.view, self.store = listview()
+        pack(mid, scrolled(self.view, 270), True)
+        right = pack(mid, box(True), True)
+        self.preview = pack(right, Gtk.DrawingArea(), True)
+        ui.request(self.preview, 230, 180)
+        self.preview.connect("draw", self.draw)
+        self.desc = pack(right, label())
+        self.desc.set_selectable(True)
+        self.catalog = [(str(i), f"{self.k.label(i)}  ·  {i}") for i in self.k.binding
+                        if self.k.kind(i) == "TEX"]
+        self.view.get_selection().connect("changed", self.inspect_selection)
+        self.view.connect("row-activated", lambda *_: self.use.clicked() if self.use.get_sensitive() else None)
+        self.filter.connect("search-changed", self.list)
         self.list()
-    def list(self,offset=0):
-        q=self.filter.get_text().strip().lower();self.store.clear()
-        if self.combined:
-            source=self.source.get_active_text().lower()
-            rows=[row for row in self.rows if (not self.source.get_active() or row[2].game==source)
-                  and q in row[1].lower()]
-            self.offset=offset
-            self.back.set_sensitive(offset>0)
-            self.forward.set_sensitive(offset+300<len(rows))
-            self.total.set_text(f"{offset+1}–{min(offset+300,len(rows))} of {len(rows)}" if rows else "No results")
-            self.page={ref:(lib,rid) for ref,_,lib,rid in rows[offset:offset+300]}
-            for ref,title,lib,rid in rows[offset:offset+300]:self.store.append((ref,title))
+
+    def list(self, *_):
+        query = self.filter.get_text().strip().casefold()
+        self.store.clear()
+        for pair in self.catalog:
+            if query in pair[1].casefold():
+                self.store.append(pair)
+        if len(self.store):
+            self.view.set_cursor(0)
         else:
-            for pair in self.catalog:
-                if q in pair[1].lower():self.store.append(pair)
-        if len(self.store):self.view.set_cursor(0)
-        else:self.inspect_selection()
-    def inspect_selection(self,*_):
+            self.inspect_selection()
+
+    def inspect_selection(self, *_):
         from assets import placement_summary
-        self.preview.queue_draw()
-        key=selected(self.view)
         self.use.set_sensitive(False)
+        self.preview.queue_draw()
+        key = selected(self.view)
         if key is None:
-            self.desc.set_text(self.library_error or "No matching assets.")
+            self.desc.set_text("No matching materials.")
             return
-        self.k,rid=self.page[key] if self.combined else (self.k,int(key))
         try:
-            if self.kind=="actor":
-                from actors import mapping,link_actor
-                from assets import AssetBank
-                if key.isdigit():
-                    self.actor=(int(key),None)
-                else:
-                    target=mapping(self.host.k,key)
-                    link_actor(AssetBank(self.host.k),key,target)
-                    self.actor=(target,key)
-                self.desc.set_text(f"Movement, AI and sounds use native controller {self.actor[0]}.")
-            else:
-                self.desc.set_text(placement_summary(self.k,rid,self.host.k,self.kind,self.destination_slot))
+            self.desc.set_text(placement_summary(self.k, int(key), self.k, "TEX", True))
             self.use.set_sensitive(True)
-        except (OSError,ValueError,IndexError,KeyError,OverflowError,RuntimeError,struct.error) as exc:
-            self.desc.set_text(f"{asset_ref(self.k,rid)}\n{exc}")
-    def draw(self,w,cr):
+        except (OSError, ValueError, KeyError, IndexError, OverflowError, RuntimeError, struct.error) as exc:
+            self.desc.set_text(str(exc))
+
+    def draw(self, widget, cr):
         from canvas import colour
-        colour(cr,"#15232a");cr.paint()
-        key=selected(self.view)
-        if key is None:return
-        rid=self.page[key][1] if self.combined else int(key);width=w.get_allocated_width();height=w.get_allocated_height()
-        try:
-            if self.kind in ("SHP","actor"):
-                render_model(cr,self.k,rid,width,height)
-            else:
-                from gi.repository import GdkPixbuf
-                tw,th,rgba=self.k.texture(rid)
-                pix=GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(rgba),GdkPixbuf.Colorspace.RGB,True,8,tw,th,tw*4)
-                s=min((width-16)/tw,(height-16)/th)
-                cr.translate((width-tw*s)/2,(height-th*s)/2);cr.scale(s,s)
-                Gdk.cairo_set_source_pixbuf(cr,pix,0,0);cr.get_source().set_filter(3);cr.paint()
-        except (OSError,ValueError,IndexError,KeyError,OverflowError,RuntimeError,struct.error):
+        from gi.repository import GdkPixbuf
+        colour(cr, "#15232a")
+        cr.paint()
+        key = selected(self.view)
+        if key is None:
             return
+        try:
+            tw, th, rgba = self.k.texture(int(key))
+            pix = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(rgba), GdkPixbuf.Colorspace.RGB,
+                                                  True, 8, tw, th, tw * 4)
+            width, height = widget.get_allocated_width(), widget.get_allocated_height()
+            scale = min((width - 16) / tw, (height - 16) / th)
+            cr.translate((width - tw * scale) / 2, (height - th * scale) / 2)
+            cr.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(cr, pix, 0, 0)
+            cr.get_source().set_filter(3)
+            cr.paint()
+        except (OSError, ValueError, KeyError, IndexError, OverflowError, RuntimeError, struct.error):
+            return
+
     def run(self):
-        self.d.show_all();answer=self.d.run();rid=selected(self.view)
-        accepted=answer==Gtk.ResponseType.OK and rid and self.use.get_sensitive()
+        self.d.show_all()
+        answer = self.d.run()
+        key = selected(self.view) if answer == Gtk.ResponseType.OK and self.use.get_sensitive() else None
         self.d.destroy()
-        if not accepted:return None
-        if self.kind=="actor":return self.actor
-        return rid if self.combined else asset_ref(self.k,int(rid))
+        return key
 
 import struct
 

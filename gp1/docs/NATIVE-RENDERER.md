@@ -1,5 +1,17 @@
 # Direct native renderer
 
+<a id="texture-tags"></a>
+## Texture tags and the tagged-draw hook · 15 December 2026
+
+*Built and checked with the [missiles' flight effects](WEAPON-EFFECTS.md#flare).*
+
+[native_render.h](../src/render/native_render.h) gained two calls, used so far only for the lens flare of the remastered effects:
+
+- `gp_render_texture_tag(texture, tag)` stores a small number (1 to 255; 0 clears it) with a texture's image. It flushes pending draws first, fails with `Invalid texture tag` for a number above 255 or a texture that does not exist, and the tag lasts until the texture's pixels are replaced or the texture is released.
+- `gp_render_tagged_draws(hook)` installs one hook; `NULL` removes it. In `draw_packet()` in [native_render.c](../src/render/native_render.c), after a packet's vertices and indices have been validated and after scoped draw suppression, a packet whose texture carries a tag is offered to the hook with the tag, the material, the vertices, the visibility and the fog colour. A hook that returns nonzero has drawn the packet's replacement itself and the packet is dropped; a hook that returns 0 leaves the packet to be drawn as it is. The hook's own draws must be untextured or use untagged textures, so that they are not offered to it again. Stored frontend commands that are replayed are not offered.
+
+The call sits in the packet path that the full and the legacy renderer share, so a hook works on both. With no hook installed, or no tagged texture, the path is as before: one test of a pointer for each textured packet. [engine_texture.c](../src/render/engine_texture.c) sets the tag when it uploads one of the four lens flare images, which it knows by fingerprint (`gp_weapon_fx_flare()` in the generated [weapon_fx_catalog.h (reference)](HISTORICAL-REFERENCES.md#ref-2656f52f7b4d)); HUD and font images are never asked. If setting the tag fails, the upload fails with the renderer's error like any other upload error.
+
 <a id="texture-name-checks"></a>
 ## Texture registration and diagnostics · 14 December 2026
 

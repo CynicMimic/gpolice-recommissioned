@@ -120,6 +120,7 @@ std::vector<std::string> parse_options(int argc,char** argv,LaunchOptions& o) {
         else if(a=="--traffic-density")check(display::parse_traffic_density(value(a),o.overrides));
         else if(a=="--gamma")check(display::parse_gamma(value(a),o.overrides));
         else if(a=="--haze")check(display::parse_haze(value(a),o.overrides));
+        else if(a=="--effects")check(display::parse_effects(value(a),o.overrides));
         else if(a=="--haze-strength")check(display::parse_haze_strength(value(a),o.overrides));
         else if(a=="--shadows")check(display::parse_shadows(value(a),o.overrides));
         else if(a=="--shadow-distance")check(display::parse_shadow_distance(value(a),o.overrides));
@@ -325,7 +326,7 @@ int list_modes(const LaunchOptions& o) {
 
 int set_display(const LaunchOptions& o) {
     if(o.no_config)throw std::runtime_error("--set-display needs a configuration file");
-    if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --blur-mode, --blur-intensity, --bloom, --bloom-strength, --shadows, --shadow-distance or --shadow-opacity");
+    if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --effects, --blur-mode, --blur-intensity, --bloom, --bloom-strength, --shadows, --shadow-distance or --shadow-opacity");
     const auto loaded=display::load(o.config,true);
     report_problems(loaded);
     if(!loaded.parsed.supported)throw std::runtime_error(loaded.path.string()+" uses a newer schema; it was not changed");
@@ -370,7 +371,7 @@ void forward_launch_options(const LaunchOptions& options,const fs::path& config,
         {"ExtendCivilianRange","--extend-civilian-range"},{"LineWidth","--hud-lines"},{"PhosphorIntensity","--phosphor-intensity"},
         {"BlurMode","--blur-mode"},{"BlurIntensity","--blur-intensity"},{"VSyncMode","--vsync"},{"AntiAliasing","--anti-aliasing"},{"TextureFilteringMode","--texture-filtering"},
         {"FrameRate","--frame-rate"},{"FrameQueue","--frame-queue"},{"FullDetail","--full-detail"},
-        {"TrafficDensity","--traffic-density"},{"GammaCorrection","--gamma"},{"Haze","--haze"},
+        {"TrafficDensity","--traffic-density"},{"GammaCorrection","--gamma"},{"Haze","--haze"},{"Effects","--effects"},
         {"HazeStrength","--haze-strength"},{"ShowFPS","--show-fps"},{"Setting","--shadows"},
         {"DrawDistancePercent","--shadow-distance"},{"OpacityPercent","--shadow-opacity"},
         {"SoftnessPixels","--shadow-softness"},{"Enabled","--bloom"},{"Strength","--bloom-strength"}
@@ -1092,6 +1093,12 @@ int run(int argc,char** argv) {
     renderer.set_map_effects(animation_step,flare!=0);
     if(flare && !renderer.bloom())std::cerr<<"[graphics] Lens flare unavailable without the emission buffer\n";
     renderer.set_haze_strength(settings.haze_strength);
+    // [Graphics] Effects (docs/WEAPON-EFFECTS.md): fixed-function client
+    // arrays, available at every OpenGL level the game runs on.
+    renderer.set_effects(settings.effects,settings.gamma);
+    std::cerr<<"[graphics] Effects: "<<display::to_string(renderer.effects())
+             <<(renderer.effects()==display::Effects::medium?" (the first game's remastered weapon effects, glare and cast light; bullet holes and burn marks)":
+                renderer.effects()==display::Effects::low?" (the first game's remastered weapon effects; bullet holes and burn marks)":" (the PlayStation's weapon shapes)")<<'\n';
     for(const auto& note:renderer.graphics_notes())std::cerr<<"[graphics] "<<note<<'\n';
     {
         // Soft shadows were retired on 10 December 2026. SoftnessPixels reaches

@@ -4,6 +4,8 @@
 
 **14 December 2026 · Qt controls.** In [Relay shift](../examples/gped/relay-shift.gped), open **Mission → Mission script**, locate the `land` event and inspect `Transfer Rhino yard`. **Insert** adds a command and **Insert ID** adds a reference. **Apply script** validates the draft. F7 also checks linked assets. Click an error in Problems to visit its line. F5 runs the draft in 3D. Open **Mission → Mission debugger** to inspect event state and use Ctrl+Esc to return. Original campaign logic opens a record editor. The command vocabulary and map formats are unchanged. [Worked example and controls](GPED.md#edit-check-and-fly) · [Regression](GPED-IMPLEMENTATION.md#qt-regression).
 
+**Model inspection.** [Scenery and Actor browsers](GPED.md#browse-scenery-and-actors) open separately. Click Dock or Pop out to attach or detach a browser. Use [View in 3D…](GPED.md#inspect-a-model-in-3d) to examine the Relay shift tower. Drag to orbit, scroll to zoom and press R to reset with the preview focused. These are editor controls. They add no script commands or saved camera fields.
+
 ## Combined maps from 13 December 2026
 
 Version 2 uses the PAL vocabulary with the following changes. See the [worked handover](GPED.md#build-a-vehicle-handover) and [compiler notes](GPED-IMPLEMENTATION.md). [Graphics settings](GPED.md#graphics) belong to the local editor profile. Sharing a script or project leaves the recipient’s settings intact.

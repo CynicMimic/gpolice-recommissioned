@@ -20,6 +20,13 @@ the start of an explosion, secondary pops, longer rays, tongues and plume, and
 a bright edge on the shock ring. Those parts are separate layers, marked
 extra=True, in the original palettes; the layers fitted to the original
 frames are unchanged.
+
+Since 15 December 2026 the missiles are stronger in flight as well
+(docs/WEAPON-EFFECTS.md#stronger-flight): a wide soft halo and a hot corona on
+the engine flame, a halo on each glow left along the path, and on the bolt a
+soft aura with a pulse that runs along it and a hot head. All are extra layers
+in the palette of the glow they belong to, so the added light is the missile's
+own colour.
 """
 import numpy as np
 
@@ -106,6 +113,9 @@ PALETTE_STOPS.update({
     # Starburst impact haze (hazbgy): blue-grey, never bright.
     'haze_blue': [(0, (0, 0, 0)), (0.06, (2, 2, 23)), (0.19, (18, 18, 58)), (0.31, (32, 32, 72)), (0.44, (47, 47, 87)), (0.56, (61, 61, 101)),
                   (0.69, (76, 76, 116)), (0.81, (91, 91, 131)), (0.94, (104, 104, 144)), (1, (112, 112, 152))],
+    # Appended 15 December 2026. Rockets' engine glow (glo03): pale pink centre through magenta to nothing.
+    'glow_pink': [(0, (0, 0, 0)), (0.06, (8, 0, 16)), (0.19, (24, 0, 32)), (0.31, (40, 0, 48)), (0.44, (95, 18, 93)), (0.56, (143, 55, 115)),
+                  (0.69, (173, 92, 143)), (0.81, (193, 127, 161)), (0.94, (229, 175, 192)), (1, (240, 192, 208))],
 })
 PALETTES = list(PALETTE_STOPS)
 
@@ -587,6 +597,19 @@ def launch_puff():
 
 
 # ----------------------------------------------------------- missile flame --
+# The halo of a missile's glow (15 December 2026): how far it reaches, in
+# half-widths of the glow, how far up the glow's palette its middle is, and its
+# strength. At these values a halo adds about 0.45 of the light of the glow it
+# surrounds (the palettes' radial sums), all of it in the palette's lower half.
+HALO_REACH, HALO_HEAT, HALO_GAIN = 1.9, 0.5, 0.4
+
+
+def halo_layer(frames, palette):
+    wide, wide_tris = orb(16, ORB_COARSE)
+    return Layer('halo', wide_tris, np.repeat((wide * HALO_REACH * SPRITE)[None], frames, 0), np.full((frames, len(wide)), HALO_HEAT),
+                 'orb', palette, HALO_GAIN, 1.0, radial=True, bloom=0.25, extra=True)
+
+
 # Original GpGlowmaa: a sprite (half-width SPRITE), yellow centre to red rim.
 def missile_flame():
     frames = 8
@@ -608,13 +631,24 @@ def missile_flame():
         v, t_plume, ring = lathe(profile, 8, twist=0.25)
         plume.append(v)
         plume_heat.append(np.array([0.9, 0.97, 0.95, 0.9, 0.8, 0.68, 0.55, 0.42, 0.28, 0.08])[ring])
+    # Since 15 December 2026: a halo of nearly twice the glow's width, in the
+    # lower half of the glow's own palette (its deep colour, never its white),
+    # and a hot corona in the same palette that carries the glare at medium.
+    # Both breathe with the loop; the game adds an uneven flicker on top.
+    wide, wide_tris = orb(16, ORB_COARSE)
+    breath = [1 + 0.09 * np.sin(TAU * f / frames) + 0.06 * np.sin(2 * TAU * f / frames + 1.3) for f in range(frames)]
+    halo = np.array([wide * HALO_REACH * SPRITE * (0.96 + 0.04 * b) for b in breath])
+    halo_heat = np.array([np.full(len(wide), HALO_HEAT * b) for b in breath])
+    corona = np.array([small * 0.5 * SPRITE * b for b in breath])
     return Asset('missile_flame', frames, True, [
         Layer('orb', tris, np.array(glow), np.array(glow_heat), 'orb', 'glow', 1.0, 1.0, radial=True, bloom=0.25),
         Layer('plume', t_plume, np.array(plume), np.array(plume_heat), 'axis', 'glow', 0.9, 0.7, radial=True),
         # Extra: the white-hot nozzle.
         Layer('nozzle', small_tris, np.array([small * SPRITE * 0.3 * (1 + 0.12 * np.sin(TAU * f / frames)) for f in range(frames)]),
               np.full((frames, len(small)), 0.97), 'orb', 'fire', 0.62, 1.0, radial=True, extra=True, glare=True),
-    ], 'IR missile engine: a red-gold orb with a white-hot nozzle and a long plume of travelling knots. Loops on the game clock.')
+        Layer('halo', wide_tris, halo, halo_heat, 'orb', 'glow', HALO_GAIN, 1.0, radial=True, bloom=0.25, extra=True),
+        Layer('corona', small_tris, corona, np.full((frames, len(small)), 0.9), 'orb', 'glow', 0.55, 1.0, radial=True, extra=True, glare=True),
+    ], 'Missile engine: an orb in the glow\'s colours with a white-hot nozzle, a long plume of travelling knots, a wide soft halo and a hot corona. Loops on the game clock.')
 
 
 def trail_glow():
@@ -629,7 +663,8 @@ def trail_glow():
         pos.append(sphere * (SPRITE * (1 + 0.1 * p * noise(sphere, p * 0.6)))[:, None])
     return Asset('trail_glow', frames, False, [
         Layer('orb', tris, np.array(pos), np.full((frames, len(sphere)), 1.0), 'orb', 'glow', 1.0, 1.0, radial=True, bloom=0.25),
-    ], 'IR missile trail: the engine glow left along the flight path, cooling into a lumpy ember.')
+        halo_layer(frames, 'glow'),
+    ], 'IR missile trail: the engine glow left along the flight path, cooling into a lumpy ember, inside a soft halo.')
 
 
 # ------------------------------------------------------------------- flash --
@@ -885,6 +920,8 @@ def shock():
 # from scale 220 to nothing; progress = 1 - scale / first scale.
 BOLT_HALF = 465 * 450 / 256.0
 BOLT_KNOTS = [z * 450 / 256.0 for z in (-3722, -2792, -1861, -930, 0, 930, 1861, 2792, 3722, 4653)]
+# The bolt's aura (15 December 2026): its reach in half-widths of a disc, how far up the palette it is and its strength.
+AURA_REACH, AURA_HEAT, AURA_GAIN = 1.9, 0.56, 0.7
 
 
 def bolt():
@@ -967,12 +1004,37 @@ def bolt():
         v, t_sheath, ring = lathe([(z, r) for z, r, _ in outline], sheath_sides)
         sheath_pos.append(v)
         sheath_heat.append(np.array([heat for _, _, heat in outline])[ring] * (1 - 0.1 * p))
+    # Extra (15 December 2026). An aura: a soft tube around the whole bolt, of
+    # nearly twice the discs' width, lit like the sheath by how squarely its
+    # side faces the viewer and dimmed, not moved along the palette, so it
+    # stays the glow's own colour. A pulse runs along it from head to tail
+    # while the bolt lives: the tube swells and brightens there. It is wide
+    # (a third of the bolt) because the game blends neighbouring frames.
+    # And a head: a small hot orb at the bolt's front, which carries the glare
+    # at medium.
+    aura_sides = (8, 6, 5)[DETAIL]
+    spine = np.linspace(0, 1, (13, 13, 9)[DETAIL])
+    aura_pos, aura_heat = [], []
+    for p in progress:
+        at = 1.0 - p
+        pulse = np.exp(-((spine - at) / 0.17) ** 2)
+        radius = AURA_REACH * BOLT_HALF * np.sin(np.pi * np.clip(spine, 0.02, 0.98)) ** 0.35 * (1 + 0.3 * pulse)
+        v, t_aura, ring = lathe([(tail - 300.0, 0.0)] + [(tail + u * (head - tail), r) for u, r in zip(spine, radius)] + [(head + 300.0, 0.0)], aura_sides)
+        aura_pos.append(v)
+        aura_heat.append(np.concatenate([[0.0], AURA_HEAT * (1 + 0.55 * pulse) * (1 - 0.25 * p), [0.0]])[ring])
+    small, small_tris = orb(12, ORB_COARSE)
+    head_pos = np.array([small * BOLT_HALF * 0.55 * (1 - 0.3 * p) + (0.0, 0.0, BOLT_KNOTS[-1]) for p in progress])
+    head_heat = np.array([np.full(len(small), 0.92 * (1 - p) ** 1.4) for p in progress])
     return Asset('bolt', frames, False, [
         Layer('discs', discs[1], discs[0], discs[2], 'flat', 'glow_green', 1.0, bloom=0.25),
         Layer('core', t_core, np.array(core_pos), np.array(core_heat), 'flat', 'glow_green', 0.8, extra=True, glare=True),
         Layer('sheath', t_sheath, np.array(sheath_pos), np.array(sheath_heat), 'axis', 'glow_green', 1.0, 1.0, radial=True, fade=True,
               bloom=0.25, extra=True, inside=False),
-    ], 'Hypervelocity missile bolt (GpNewLaser): the ten glow discs on a thin hot filament, inside a soft sheath that swells at each disc.')
+        Layer('aura', t_aura, np.array(aura_pos), np.array(aura_heat), 'axis', 'glow_green', AURA_GAIN, 1.0, radial=True, fade=True,
+              bloom=0.25, extra=True, inside=False),
+        Layer('head', small_tris, head_pos, head_heat, 'orb', 'glow_green', 0.6, 1.0, radial=True, centre=(0.0, 0.0, BOLT_KNOTS[-1]),
+              extra=True, glare=True),
+    ], 'Hypervelocity missile bolt (GpNewLaser): the ten glow discs on a thin hot filament, inside a soft sheath that swells at each disc, a wider aura with a pulse running along it, and a hot head.')
 
 
 # -------------------------------------------------------------------- mote --
@@ -1007,7 +1069,9 @@ def mote():
         Layer('orb', tris, np.array(pos), np.full((frames, len(sphere)), 1.0), 'orb', 'glow_violet', 1.0, 1.0, radial=True),
         Layer('star', star_tris, np.repeat(verts[None], frames, 0), np.repeat(heat[None], frames, 0), 'flat', 'mote', 1.0, billboard=True,
               glare=True),
-    ], 'Firestreak trail glow and thrown bits (GpGlowwp, GpGlowwyo, GpPart2): a round glow, or a four-pointed star. The game draws one layer or the other.')
+        # Extra (15 December 2026): the halo of a glow left along a Firestreak's path. Not drawn for a thrown bit.
+        halo_layer(frames, 'glow_violet'),
+    ], 'Firestreak trail glow and thrown bits (GpGlowwp, GpGlowwyo, GpPart2): a round glow, or a four-pointed star, and a halo for a trail glow. The game draws the layers that suit.')
 
 
 def build(detail=0):

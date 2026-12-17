@@ -99,6 +99,7 @@ The full CMake project and test sources are included. Use `ctest --test-dir buil
 | `config/` | Portable settings and recipes for the local disc-derived files |
 | `docs/`, `assets/` | Feature manuals, studies, developer history, art specifications and research |
 | `packaging/` | Linux installer source and maintainer instructions |
-| `notices/`, `third_party/smaa/` | Included license texts and attributions |
+| `notices/`, `../shared/smaa/` | Included license texts and attributions |
+| `../shared/` | Code and data both games use: the settings layout and body face, crash diagnostics, CRT geometry, OpenGL version tiers, the surface-mark rules and the pinned SMAA shader ([contents](../shared/README.md)) |
 
 [Historical project README](PORT-HISTORY.md) · [Current feature guides](docs/README.md) · [Contribution workflow](../CONTRIBUTING.md)

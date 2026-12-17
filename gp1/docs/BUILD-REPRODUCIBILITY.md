@@ -128,8 +128,11 @@ game is never launched. No online download or package installation is performed.
 Interrupts and timeouts terminate only the current owned subprocess group.
 
 Build inputs copied automatically are `src/`, `scripts/`, `tests/`, `config/`,
-`patches/`, `assets/`, `third_party/smaa/`, `CMakeLists.txt`, `requirements.txt`, the framework pin, and the renderer
-operand manifest. A newly introduced build-time manifest outside these locations
+`patches/`, `assets/`, `CMakeLists.txt`, `requirements.txt`, the framework pin, and the renderer
+operand manifest. The top-level `shared/` folder, which holds SMAA and the other
+code both games use, is frozen and copied beside the fixture's `project/`, where
+the build looks for `../shared` *(17 December 2026; before then the list named
+`third_party/smaa/`)*. A newly introduced build-time manifest outside these locations
 must be supplied with `--extra-input relative/path`. All included scripts are
 copied, including callback recovery and crash-reporting integration when present.
 

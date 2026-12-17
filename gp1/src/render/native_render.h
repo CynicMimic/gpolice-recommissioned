@@ -2,7 +2,7 @@
 #define GP_NATIVE_RENDER_H
 #include <stddef.h>
 #include <stdint.h>
-#include "crt_presentation.h"
+#include "../../../shared/crt_presentation.h"
 #include "haze_model.h"
 
 typedef enum { GP_RENDER_GAME, GP_RENDER_FRONTEND } gp_render_phase;
@@ -10,8 +10,11 @@ typedef enum { GP_RENDER_OPAQUE, GP_RENDER_CUTOUT, GP_RENDER_BLEND,
                GP_RENDER_ADDITIVE, GP_RENDER_UI } gp_render_class;
 /* Native blend and depth state is explicit. The engine adapter must resolve
  * inherited original state before draw; texture flags alone are insufficient. */
+/* GP_BLEND_MODULATE2X (GL_DST_COLOR, GL_SRC_COLOR) doubles the product of the
+ * source and the scene colour: a source of 128 leaves the scene as it is. Only
+ * the surface marks' soot draws with it (docs/WEAPON-EFFECTS.md#marks). */
 typedef enum { GP_BLEND_OFF, GP_BLEND_ALPHA, GP_BLEND_ONE_ONE,
-               GP_BLEND_ALPHA_ONE } gp_render_blend_mode;
+               GP_BLEND_ALPHA_ONE, GP_BLEND_MODULATE2X } gp_render_blend_mode;
 typedef struct {
     gp_render_blend_mode blend;
     int depth_test,depth_write,cutout;
@@ -254,9 +257,29 @@ uint32_t gp_render_texture_rgba(int width, int height, const uint8_t *pixels,
 /* Update the same source image allocation without changing its handle. */
 int gp_render_texture_update_rgba(uint32_t texture,int width,int height,const uint8_t *pixels,size_t bytes);
 int gp_render_texture_release(uint32_t texture);
+/* The size in texels a texture was registered with; 0 for an unknown handle. */
+int gp_render_texture_size(uint32_t texture,int *width,int *height);
+/* An atlas with explicit mip levels (the surface marks, docs/WEAPON-EFFECTS.md#marks):
+ * size x size RGBA8 (a power of two), `levels` levels each cleared to `fill`,
+ * sampled with the world textures' filter. Its levels are never generated, so
+ * each update gives every level it changes. */
+uint32_t gp_render_atlas_rgba(int size,int levels,const uint8_t fill[4]);
+/* Replaces a width x height block of one level of an atlas at (x, y). */
+int gp_render_atlas_update(uint32_t texture,int level,int x,int y,int width,int height,const uint8_t *pixels);
 /* Source-owner classification, not a blend-state guess. Updates flush queued
  * draws first; replacement pixels revoke the classification. */
 int gp_render_texture_diffuse_smoke(uint32_t texture,int enabled);
+/* A small number the owner of a texture's source gives it (0: none), kept with
+ * the image until its pixels are replaced or it is released. A hook may then
+ * take over every validated packet drawn with a tagged texture: it returns
+ * nonzero when it has drawn the packet's replacement itself (with untagged
+ * draws), and 0 to let the packet be drawn as it is. The remastered effects
+ * use this for the lens flare images (docs/WEAPON-EFFECTS.md#flare). NULL
+ * removes the hook. */
+int gp_render_texture_tag(uint32_t texture,unsigned tag);
+typedef int (*gp_render_tagged_hook)(unsigned tag,const gp_render_material *material,const gp_render_vertex *vertices,
+                                     size_t vertex_count,float visibility,const uint8_t fog_rgb[3]);
+void gp_render_tagged_draws(gp_render_tagged_hook hook);
 /* Reviewed HUD: original logical canvas plus explicit transparent margins. */
 /* Source cell, isolated padded export tile, and core-ink bounds relative to
  * the source cell. Metadata is copied into the GPU image's lifetime. */

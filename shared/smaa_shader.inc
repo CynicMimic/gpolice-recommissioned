@@ -1,5 +1,5 @@
-// Embedded from third_party/smaa/SMAA.hlsl (MIT) by tools/embed-smaa.py; do not edit.
-static const char smaa_shader_source[] =
+/* Embedded from shared/smaa/SMAA.hlsl (MIT) by shared/embed-smaa.py; do not edit.
+ * Only the string literal: each game includes it as its shader's initialiser. */
     "/**\n"
     " * Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)\n"
     " * Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)\n"
@@ -1361,4 +1361,3 @@ static const char smaa_shader_source[] =
     "\n"
     "//-----------------------------------------------------------------------------\n"
     "#endif // SMAA_INCLUDE_PS\n"
-    ;

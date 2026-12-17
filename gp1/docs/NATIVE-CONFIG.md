@@ -15,6 +15,9 @@ Setup. Two environment variables exist for diagnosis only and write no setting:
 `GP_WEAPON_FX_TRACE=1|2|3` and `GP_WEAPON_FX_DETAIL=0|1|2`. Since the work on MIS-HYP, MIS-FIRE and
 MIS-STAR of 13 December 2026 (installed on 14 December 2026) the trace also takes `4`, which names the shapes
 the effect catalogue does not hold. That work adds no setting and no key.
+The work on missiles in flight of 15 December 2026 (trail, travelling light, lens flare)
+adds none either; the trace's total gained `missiles=` and
+`flares=` and is printed every 250 effects at level 2 and above.
 [Effects](WEAPON-EFFECTS.md#setting) · [Diagnostics](WEAPON-EFFECTS.md#diagnostics)
 
 **13 December 2026 · Weapon Effects** *(the key's first name, written by the players installed at

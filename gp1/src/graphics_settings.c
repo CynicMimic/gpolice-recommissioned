@@ -2,7 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "graphics_settings.h"
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>

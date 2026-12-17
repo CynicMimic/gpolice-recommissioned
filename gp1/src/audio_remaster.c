@@ -1,5 +1,5 @@
 #include "audio_remaster.h"
-#include "common/readonly_file.h"
+#include "../../shared/readonly_file.h"
 #include "win32hle.h"
 #include "host.h"
 #include <limits.h>

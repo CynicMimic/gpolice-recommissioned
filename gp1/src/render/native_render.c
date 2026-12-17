@@ -3,7 +3,7 @@
 /* Direct OpenGL engine renderer. No DirectDraw/D3D calls, execute-buffer
  * decoder, software-world frame upload, or graphics wrapper is used here. */
 #include "native_render.h"
-#include "../common/window_msaa.h"
+#include "../../../shared/window_msaa.h"
 #include "frontend_cache.h"
 #include "native_smaa.h"
 #include <SDL2/SDL.h>
@@ -55,7 +55,7 @@ GL32_FUNCTIONS(DECLARE)
 #undef DECLARE
 
 typedef struct { uint64_t generation; GLuint framebuffer,colour,depth; int width,height,samples,colour_texture,depth_texture; } target;
-typedef struct { GLuint emission_mask,lit_mask; float emission_gain,ui_emission_gain; GLuint object; uint16_t generation; float legacy_us,legacy_vs; int width,height,mipmaps,diffuse_smoke,fixed_sampling; unsigned hud_w,hud_h,hud_pad; int hud_atlas,hud_seen; gp_hud_glyph *hud_glyphs; unsigned hud_glyph_count; } image;
+typedef struct { GLuint emission_mask,lit_mask; float emission_gain,ui_emission_gain; GLuint object; uint16_t generation; float legacy_us,legacy_vs; int width,height,mipmaps,diffuse_smoke,fx_tag,fixed_sampling,atlas; unsigned hud_w,hud_h,hud_pad; int hud_atlas,hud_seen; gp_hud_glyph *hud_glyphs; unsigned hud_glyph_count; } image;
 /* 2047 OEM TEX registrations plus 100 frontend images, four master images,
  * one movie image and a reserved zero handle fit below this native bound. */
 enum { GP_RENDER_TEXTURE_CAPACITY = 2304 };
@@ -780,6 +780,7 @@ static int apply_draw_state(const gp_render_material *material,uint32_t texture,
             gl_Enable(GL_BLEND);
             GLenum source=material->blend==GP_BLEND_ONE_ONE?GL_ONE:GL_SRC_ALPHA;
             GLenum destination=material->blend==GP_BLEND_ALPHA?GL_ONE_MINUS_SRC_ALPHA:GL_ONE;
+            if(material->blend==GP_BLEND_MODULATE2X){source=GL_DST_COLOR;destination=GL_SRC_COLOR;}
             gl_BlendFunc(source,destination);
         }
     }
@@ -953,6 +954,8 @@ void gp_render_suppress_draws(int enabled){
 unsigned gp_render_suppressed_draws(void){return scoped_suppressed_packets;}
 static gp_render_suppressed_observer suppressed_observer;
 void gp_render_observe_suppressed(gp_render_suppressed_observer observer){suppressed_observer=observer;}
+static gp_render_tagged_hook tagged_hook;
+void gp_render_tagged_draws(gp_render_tagged_hook hook){tagged_hook=hook;}
 #include "ground_textures.inc"
 static int draw_packet_substituted(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]);
 static int draw_packet(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]){
@@ -963,7 +966,7 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
     if(!owner())return 0;
     if(batch.error)return fail("Previous native batch submission failed");
     if(!isfinite(visibility) || visibility<0 || visibility>1 || !fog_rgb)return fail("Invalid native fog material");
-    if(!r.frame_open || !material || material->blend<GP_BLEND_OFF || material->blend>GP_BLEND_ALPHA_ONE ||
+    if(!r.frame_open || !material || material->blend<GP_BLEND_OFF || material->blend>GP_BLEND_MODULATE2X ||
        (material->depth_test!=0 && material->depth_test!=1) ||
        (material->depth_write!=0 && material->depth_write!=1) ||
        (material->cutout!=0 && material->cutout!=1) ||
@@ -980,6 +983,10 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
         if(suppressed_observer)suppressed_observer(material,vertices,vertex_count,visibility,fog_rgb);
         return 1;
     }
+    /* A tagged texture's packet may be drawn by its hook instead (the hook's
+     * own draws are untextured, so they pass here untouched). */
+    if(texture&&tagged_hook&&!r.replaying&&r.textures[texture&65535].fx_tag&&
+       tagged_hook((unsigned)r.textures[texture&65535].fx_tag,material,vertices,vertex_count,visibility,fog_rgb))return 1;
     if(hud_layout.group && !hud_layout.replaying)
         return hud_layout_capture(primitive,material,texture,vertices,vertex_count,indices,index_count,visibility,fog_rgb);
     gp_render_vertex hud_vertices[4];gp_render_material hud_material;
@@ -1122,7 +1129,7 @@ int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,cons
         !(haze.active&&haze.legacy&&!original_haze)&&!scoped_draw_suppression&&!(hud_layout.group&&!hud_layout.replaying)&&
         scoped_draw_opacity>=1&&!(world_effects.active&&material->depth_test&&!material->depth_write&&
         material->blend!=GP_BLEND_OFF&&!material->surface_decal)&&
-        isfinite(visibility)&&visibility>=0&&visibility<=1&&material->blend>=GP_BLEND_OFF&&material->blend<=GP_BLEND_ALPHA_ONE&&
+        isfinite(visibility)&&visibility>=0&&visibility<=1&&material->blend>=GP_BLEND_OFF&&material->blend<=GP_BLEND_MODULATE2X&&
         (material->depth_test==0||material->depth_test==1)&&(material->depth_write==0||material->depth_write==1)&&
         (material->cutout==0||material->cutout==1)&&(material->surface_decal==0||material->surface_decal==1)&&
         isfinite(material->ui_emission_gain)&&material->ui_emission_gain>=0&&material->ui_emission_gain<=1&&
@@ -1230,7 +1237,7 @@ uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *pixels,size_
         image->legacy_us=(float)width/pw;image->legacy_vs=(float)height/ph;
     }
     if(sampling==GP_SAMPLE_WORLD)ground_note_texture(slot,width,height,pixels);else ground_forget_texture(slot);
-    image->mipmaps=mip;image->fixed_sampling=sampling!=GP_SAMPLE_WORLD;free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
+    image->mipmaps=mip;image->fixed_sampling=sampling!=GP_SAMPLE_WORLD;image->atlas=0;free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->fx_tag=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
     return (uint32_t)image->generation<<16 | slot;
 }
 int gp_render_texture_update_rgba(uint32_t handle,int width,int height,const uint8_t *pixels,size_t bytes){
@@ -1241,7 +1248,7 @@ int gp_render_texture_update_rgba(uint32_t handle,int width,int height,const uin
     image *image=&r.textures[handle&65535];
     if(!pixels||width!=image->width||height!=image->height||bytes!=(size_t)width*(size_t)height*4)return fail("Invalid native texture update dimensions/span");
     if(!frontend_invalidate())return 0;
-    free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
+    free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->fx_tag=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
     if(image->emission_mask)gl_DeleteTextures(1,&image->emission_mask);image->emission_mask=0;image->emission_gain=image->ui_emission_gain=0;
     if(image->lit_mask)gl_DeleteTextures(1,&image->lit_mask);image->lit_mask=0;
     gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
@@ -1250,6 +1257,64 @@ int gp_render_texture_update_rgba(uint32_t handle,int width,int height,const uin
     if(!image->fixed_sampling)ground_note_texture(handle&65535,width,height,pixels);
     ground_epoch++;
     return check_gl("texture update");
+}
+int gp_render_texture_size(uint32_t handle,int *width,int *height){
+    if(width)*width=0;
+    if(height)*height=0;
+    const unsigned slot=handle&65535;
+    if(!handle||slot>=GP_RENDER_TEXTURE_CAPACITY||!r.textures[slot].object||r.textures[slot].generation!=(uint16_t)(handle>>16))return 0;
+    if(width)*width=r.textures[slot].width;
+    if(height)*height=r.textures[slot].height;
+    return 1;
+}
+/* The surface marks' atlases (docs/WEAPON-EFFECTS.md#marks): every level is
+ * given explicitly, so a mark's cell is filtered down without reaching its
+ * neighbours, and the world textures' filter applies (not fixed sampling). */
+static int atlas_level(int level,int size,const uint8_t fill[4]){
+    uint8_t *p=malloc((size_t)size*size*4);if(!p)return fail("Cannot allocate a marks atlas level");
+    for(size_t i=0;i<(size_t)size*size;i++)memcpy(p+i*4,fill,4);
+    gl_TexImage2D(GL_TEXTURE_2D,level,GL_RGBA8,size,size,0,GL_RGBA,GL_UNSIGNED_BYTE,p);free(p);return 1;
+}
+uint32_t gp_render_atlas_rgba(int size,int levels,const uint8_t fill[4]){
+    if(!owner())return 0;
+    if(!flush_draws())return 0;
+    GLint limit=0;gl_GetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
+    if(size<=0||size>limit||(size&(size-1))||levels<1||levels>8||(size>>(levels-1))<1||!fill){fail("Invalid marks atlas");return 0;}
+    unsigned slot;for(slot=1;slot<GP_RENDER_TEXTURE_CAPACITY && (r.textures[slot].object || r.textures[slot].generation==UINT16_MAX);slot++);
+    if(slot==GP_RENDER_TEXTURE_CAPACITY){fail("Native texture registry exhausted");return 0;}
+    if(!frontend_invalidate())return 0;
+    GLuint object;
+    if(!new_texture_name(&object,"marks atlas"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
+    if(legacy_mode)gl_TexParameteri(GL_TEXTURE_2D,GL_GENERATE_MIPMAP,GL_FALSE);
+    gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,levels-1);
+    for(int level=0;level<levels;level++)if(!atlas_level(level,size>>level,fill)){gl_DeleteTextures(1,&object);return 0;}
+    const int mip=r.options.mipmaps;
+    GLint min_filter=GL_NEAREST,mag_filter=GL_NEAREST;
+    if(r.options.filter==GP_RENDER_BILINEAR)min_filter=mip?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR,mag_filter=GL_LINEAR;
+    if(r.options.filter==GP_RENDER_CRISP)min_filter=GL_LINEAR_MIPMAP_LINEAR;
+    if(r.options.filter==GP_RENDER_SHARP_BILINEAR)min_filter=GL_LINEAR;
+    gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,min_filter);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,mag_filter);
+    gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    if(r.has_anisotropy)gl_TexParameterf(GL_TEXTURE_2D,0x84fe,(float)r.options.anisotropy);
+    if(!check_gl_now("marks atlas")){gl_DeleteTextures(1,&object);return 0;}
+    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->lit_mask=0;image->emission_gain=image->ui_emission_gain=0;
+    image->width=image->height=size;image->legacy_us=image->legacy_vs=1;
+    ground_forget_texture(slot);
+    image->mipmaps=1;image->fixed_sampling=0;image->atlas=1;free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->fx_tag=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
+    return (uint32_t)image->generation<<16 | slot;
+}
+int gp_render_atlas_update(uint32_t handle,int level,int x,int y,int width,int height,const uint8_t *pixels){
+    if(!owner())return 0;
+    if(world_effects_uses_texture(handle))return fail("Cannot update an atlas before queued world effects replay");
+    if(!flush_draws())return 0;
+    GLuint object=texture_object(handle);if(!object)return fail("Unknown or stale marks atlas");
+    const image *im=&r.textures[handle&65535];
+    const int size=level>=0&&level<8?im->width>>level:0;
+    if(!im->atlas||!pixels||size<=0||x<0||y<0||width<=0||height<=0||x>size-width||y>size-height)return fail("Invalid marks atlas update");
+    gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
+    gl_TexSubImage2D(GL_TEXTURE_2D,level,x,y,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    return check_gl("marks atlas update");
 }
 int gp_render_texture_hud(uint32_t handle,unsigned w,unsigned h,unsigned pad,int atlas){
     if(!owner()||!flush_draws())return 0;
@@ -1269,6 +1334,12 @@ int gp_render_texture_hud_glyphs(uint32_t handle,const gp_hud_glyph *glyphs,unsi
     for(unsigned i=0;i<count;i++)if(!gp_hud_glyph_valid(&glyphs[i],im->hud_w,im->hud_h,im->width,im->height))return fail("Invalid HUD glyph bounds");
     gp_hud_glyph *copy=malloc(count*sizeof *copy);if(!copy)return fail("HUD glyph allocation failed");
     memcpy(copy,glyphs,count*sizeof *copy);free(im->hud_glyphs);im->hud_glyphs=copy;im->hud_glyph_count=count;return 1;
+}
+int gp_render_texture_tag(uint32_t handle,unsigned tag){
+    if(!owner())return 0;
+    if(tag>255||!texture_object(handle))return fail("Invalid texture tag");
+    if(!flush_draws())return 0;
+    r.textures[handle&65535].fx_tag=(int)tag;return 1;
 }
 int gp_render_texture_diffuse_smoke(uint32_t handle,int enabled){
     if(!owner()||!flush_draws())return 0;
@@ -1433,7 +1504,7 @@ static int update_now(const gp_render_options *options){
     for(unsigned i=1;i<GP_RENDER_TEXTURE_CAPACITY;i++){
         image *im=&r.textures[i];if(!im->object||im->fixed_sampling)continue;
         gl_BindTexture(GL_TEXTURE_2D,im->object);
-        if(options->mipmaps&&!im->mipmaps)gl_GenerateMipmap(GL_TEXTURE_2D);
+        if(options->mipmaps&&!im->mipmaps&&!im->atlas)gl_GenerateMipmap(GL_TEXTURE_2D);
         GLint min=GL_NEAREST,mag=GL_NEAREST;
         if(options->filter==GP_RENDER_BILINEAR){min=options->mipmaps?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR;mag=GL_LINEAR;}
         else if(options->filter==GP_RENDER_CRISP)min=GL_LINEAR_MIPMAP_LINEAR;

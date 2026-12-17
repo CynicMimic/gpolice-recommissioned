@@ -1,11 +1,24 @@
-"""Prepare the existing GP1 interface and metallic menu faces for both native players."""
+"""Prepare the existing GP1 interface and metallic menu faces for both native players.
+
+Writes the settings body face both games embed, shared/SettingsFont.bin, and
+G-Police's metallic titles, gp1/src/SettingsTitles.bin. Both builds read them
+at configure time (shared/settings_font.cmake). With --check, compare instead
+and write nothing. The results depend on the installed Pillow's resampling.
+"""
+import sys
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 from PIL import Image, ImageDraw
 
-output = Path(__file__).resolve().parent
-fonts = output.parents[2] / "gp1" / "assets" / "fonts"
+gp1 = Path(__file__).resolve().parents[1]
+fonts = gp1 / "assets" / "fonts"
+targets = {"SettingsFont.bin": gp1.parent / "shared" / "SettingsFont.bin",
+           "SettingsTitles.bin": gp1 / "src" / "SettingsTitles.bin"}
+check = sys.argv[1:] == ["--check"]
+if sys.argv[1:] and not check:
+    raise SystemExit("usage: prepare_settings_fonts.py [--check]")
+results = {}
 
 body = (fonts / "ui" / "GraphicsInterface.bin").read_bytes()
 assert body[:8] == b"GPUIF001" and len(body) == 104 + 4096 * 1728
@@ -19,7 +32,7 @@ for mark, points in [("<", [(35, 12), (11, 34), (35, 55)]), (">", [(11, 12), (35
     ImageDraw.Draw(cell).line(points, fill=255, width=7)
     alpha.paste(cell, (i % 16 * 64, i // 16 * 72))
     advances[i] = 12
-(output / "SettingsFont.bin").write_bytes(b"GPUIF002" + advances + alpha.tobytes())
+results["SettingsFont.bin"] = b"GPUIF002" + advances + alpha.tobytes()
 
 cell_w, cell_h = 128, 96
 atlas = Image.new("LA", (8 * cell_w, 4 * cell_h))
@@ -33,4 +46,14 @@ with ZipFile(fonts / "g-police-menu-font-v3.zip") as archive:
         glyph = glyph.resize((width, 88), Image.Resampling.LANCZOS).convert("LA")
         atlas.paste(glyph, (i % 8 * cell_w + 2, i // 8 * cell_h + 2))
         widths.append(width)
-(output / "SettingsTitles.bin").write_bytes(b"GPTITLE1" + widths + atlas.tobytes())
+results["SettingsTitles.bin"] = b"GPTITLE1" + widths + atlas.tobytes()
+for name, data in results.items():
+    target = targets[name]
+    if check:
+        same = target.is_file() and target.read_bytes() == data
+        print(f"{target.relative_to(gp1.parent)}: {'matches' if same else 'DIFFERS'}")
+        if not same:
+            sys.exit(1)
+    else:
+        target.write_bytes(data)
+        print(f"wrote {target.relative_to(gp1.parent)}")

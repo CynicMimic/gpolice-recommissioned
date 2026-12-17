@@ -46,6 +46,7 @@ class Studio(Authoring, Gtk.Window):
         outer=box(True,0);self.root_stack.add_named(outer,"editor")
         self.playview=PlayView(self);self.root_stack.add_named(self.playview,"test")
         self.root_stack.set_visible_child_name("editor");self.restart_requested=False
+        self.browsers = {}
         self.workspace=Workspace(self,outer)
         self.recover_button.set_sensitive(bool(recovery.available()))
         self.connect("key-press-event",self.key);self.connect("delete-event",self.closing)
@@ -97,6 +98,7 @@ class Studio(Authoring, Gtk.Window):
         d=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.ERROR,buttons=Gtk.ButtonsType.CLOSE,text="GPed")
         d.format_secondary_text(str(e));d.run();d.destroy()
     def reset_view(self):
+        self.close_browsers()
         self.donors.set_no_show_all(True)
         self.donors.set_visible(self.p["version"]==1)
         self.k=source(self.p);self.regions=districts(self.k,self.p);self.selected="player";self.selection=("player",);self.asset=None;self.actor=None;self.actor_ref=None
@@ -169,6 +171,9 @@ class Studio(Authoring, Gtk.Window):
         self.map_title.set_tooltip_text(map_title)
         self.set_title(f'{self.p["title"]} — GPed')
         self.refresh_list();self.inspector();self.workspace.update()
+        for browser in self.browsers.values():
+            if browser.scope.get_active_text() == "Used in map":
+                browser.refresh()
     def refresh_list(self):
         self.refreshing=True;self.list_store.clear();query=self.search.get_text().strip().lower()
         for key,o in self.scene.items():
@@ -231,14 +236,34 @@ class Studio(Authoring, Gtk.Window):
                 b.set_active(n==name)
         self.switching_tool=False
         if hasattr(self,"scene"):self.inspector();self.map.queue_draw()
+    def close_browsers(self):
+        for browser in self.browsers.values():
+            browser.dispose()
+        self.browsers.clear()
+
+    def browse(self, mode, target=None):
+        from gtk_assets import Browser
+
+        key = "SHP" if mode == "Replace" else mode
+        browser = self.browsers.get(key)
+        if browser and (browser.mode, browser.target) != (mode, target):
+            browser.dispose()
+            browser = None
+        if not browser:
+            browser = self.browsers[key] = Browser(self, mode, target)
+        else:
+            browser.refresh()
+        browser.present()
+        return browser
+
     def choose_asset(self):
-        a=AssetChooser(self,"SHP").run()
-        if a:self.asset=a;self.inspector()
+        return self.browse("SHP")
+
     def choose_actor(self):
-        if self.p["version"]==2:
-            actor=AssetChooser(self,"actor").run()
-            if actor:self.actor,self.actor_ref=actor;self.inspector()
-            return
+        return self.browse("actor")
+
+    def campaign_actor(self):
+        # The original kit picker also exposes non-transferable campaign roles.
         from actors import mapping, link_actor
         from assets import AssetBank
         from media import media_key
@@ -347,6 +372,8 @@ class Studio(Authoring, Gtk.Window):
             if self.tool=="Scenery":
                 pack(i,label(self.asset or "Choose a model from either game."))
                 pack(i,button("Browse scenery…",self.choose_asset))
+                if self.asset:
+                    pack(i,button("View in 3D…",lambda:view_model(self,self.asset)))
             elif self.tool=="Actor":
                 pack(i,label(self.actor_ref or "Template "+str(self.actor) if self.actor is not None else "Choose a vehicle or mission actor."))
                 pack(i,button("Browse actors…",self.choose_actor))
@@ -387,6 +414,7 @@ class Studio(Authoring, Gtk.Window):
             apply=pack(i,button("Apply properties",commit));apply.set_sensitive(not self.locked[self.layer(o)])
             if self.selected in self.p["props"]:
                 pack(i,label(o["asset"],"coords"))
+                pack(i,button("View in 3D…",lambda:view_model(self,o["asset"])))
                 pack(i,button("Replace model…",self.replace_prop))
             pack(i,button("Frame selection",self.focus))
             if o.get("kind") not in ("gate","player","compound"):
@@ -432,21 +460,12 @@ class Studio(Authoring, Gtk.Window):
         d.destroy()
     def replace_prop(self):
         if self.locked["Scenery"]:return
-        a=AssetChooser(self,"SHP").run()
-        if a:self.change(lambda p:p["props"][self.selected].update(asset=a))
+        return self.browse("Replace", self.selected)
     def material(self):
-        target=AssetChooser(self,"TEX",self.k)
-        for w in (target.game,target.route,target.num):
-            w.set_sensitive(False)
-            if self.p["version"]==2:
-                w.set_no_show_all(True)
-                w.hide()
-        target.d.set_title("Choose the map material to replace")
-        old=target.run()
-        if not old:return
-        other=AssetChooser(self,"TEX");other.d.set_title("Choose the replacement from either game")
-        new=other.run()
-        if new:self.change(lambda p:p["textures"].update({old.split("/")[-1]:new}))
+        slot = MaterialChooser(self).run()
+        if slot is not None:
+            return self.browse("TEX", slot)
+
     def blocks(self):
         from canvas import tile_image
         d=dialog("Terrain blocks",self,700,490);flow=Gtk.FlowBox();flow.set_max_children_per_line(8)
@@ -704,6 +723,7 @@ class Studio(Authoring, Gtk.Window):
             from custom_maps import hud_layout
             profile = dict(self.graphics)
             profile["Editor.Layout"] = hud_layout()
+            self.close_browsers()
             self.playview.start(profile["Editor.Window"]=="embedded")
             base=ROOT/".local/gped/sessions";base.mkdir(parents=True,exist_ok=True)
             self.session=tempfile.TemporaryDirectory(prefix="play-",dir=base)

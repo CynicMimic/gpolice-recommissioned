@@ -1,13 +1,17 @@
 /* Three-pass SMAA 1x. Shader and lookup tables are the official MIT-licensed
- * iryoku/smaa files in third_party/smaa (commit 71c806a838bdd7d517df19192a20f0c61b3ca29d). */
+ * iryoku/smaa files in the top-level shared/smaa, which both games use
+ * (commit 71c806a838bdd7d517df19192a20f0c61b3ca29d). */
 #include "native_smaa.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../third_party/smaa/AreaTex.h"
-#include "../../third_party/smaa/SearchTex.h"
-#include "native_smaa_shader.inc"
+#include "../../../shared/smaa/AreaTex.h"
+#include "../../../shared/smaa/SearchTex.h"
+/* The string literal shared/embed-smaa.py generates from SMAA.hlsl. */
+static const char gp_smaa_shader_source[] =
+#include "../../../shared/smaa_shader.inc"
+    ;
 
 #ifndef GL_RG8
 #define GL_RG8 0x822B

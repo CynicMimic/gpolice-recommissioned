@@ -1,9 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
-project(gpolice_native DESCRIPTION "G-Police: Recommissioned native port" LANGUAGES C)
-include("${CMAKE_CURRENT_SOURCE_DIR}/../gp2/native/common/settings_font.cmake")
-embed_settings_face(SettingsTitles.bin settings_title_data.h)
+project(gpolice_native DESCRIPTION "G-Police: Recommissioned native port" LANGUAGES C CXX)
+# G-Police builds from gp1/ and the top-level shared/ folder alone; it needs
+# nothing from Weapons of Justice's gp2/ (test standalone-gp1-tree).
+include("${CMAKE_CURRENT_SOURCE_DIR}/../shared/shared.cmake")
+embed_settings_face("${CMAKE_CURRENT_SOURCE_DIR}/src/SettingsTitles.bin"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/settings_title_data.h.in" settings_title_data.h)
 set_property(SOURCE src/graphics_menu.c tests/graphics_menu_input.c APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 set(CMAKE_C_STANDARD 11)
+# The surface marks (src/render/surface_marks.cpp) are C++. Their rules are
+# shared with Weapons of Justice: src/render/surface_marks.hpp includes
+# shared/mark_patterns.hpp. No exceptions are thrown across the C interface.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(PCRECOMP "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pcrecomp" CACHE PATH "Pinned pcrecomp checkout")
 file(GLOB HLE CONFIGURE_DEPENDS "${PCRECOMP}/runtime/win32hle/*.c")
 list(FILTER HLE EXCLUDE REGEX "_selftest\\.c$")
@@ -39,6 +47,7 @@ add_library(native-render STATIC src/crash_context.c src/render/native_render.c 
   src/render/shadows/project.c src/render/shadows/mask.c src/render/shadows/receiver-mesh.c
   src/render/shadows/native_shadow_mesh.c src/render/shadows/native_shadow_project.c
   src/render/shadows/native_shadow_collision.c src/render/shadows/native_shadow_live.c src/render/shadows/native_shadow_casters.c src/render/weapon_fx.c
+  src/render/surface_marks.cpp
   src/render/shadows/vehicle_shadows.c src/render/shadows/vehicle_sources.c src/render/shadows/cockpit_shadows.c
   src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c
   src/render/engine_material_state.c src/render/engine_material_resolve.c
@@ -162,6 +171,15 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME bench-pace-runner COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_pace_runner.py")
 set_tests_properties(bench-pace-runner PROPERTIES TIMEOUT 10)
 add_test(NAME crash-reporting COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_reporting.py" --harness $<TARGET_FILE:crash-report-harness> --temporary-output)
+# G-Police must build without Weapons of Justice (ROADMAP.md#shared-code-20261216):
+# configure a copy of gp1/ and shared/ with no gp2/, and fail if the build
+# names gp2/ (docs/TESTING.md#standalone-tree).
+add_test(NAME standalone-gp1-tree COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/standalone_tree.py"
+  --cmake "${CMAKE_COMMAND}" --generator "${CMAKE_GENERATOR}" --pcrecomp "${PCRECOMP}"
+  --c-compiler "${CMAKE_C_COMPILER}" --cxx-compiler "${CMAKE_CXX_COMPILER}" --toolchain-file "${CMAKE_TOOLCHAIN_FILE}")
+set_tests_properties(standalone-gp1-tree PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+# Both games embed SMAA.hlsl from shared/ (docs/NATIVE-SMAA.md).
+add_test(NAME smaa-shader-embed COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/../shared/embed-smaa.py" --check)
 
 add_executable(config-test tests/config.c src/config.c)
 target_include_directories(config-test PRIVATE src)
@@ -551,11 +569,19 @@ target_link_libraries(native-shadow-live-test PRIVATE hle)
 target_compile_options(native-shadow-live-test PRIVATE -UNDEBUG)
 add_test(NAME native-shadow-live COMMAND native-shadow-live-test)
 # Remastered weapon fire (docs/WEAPON-EFFECTS.md): generated tables and replacement rules.
-add_executable(weapon-fx-test tests/weapon_fx.c src/render/weapon_fx.c)
+add_executable(weapon-fx-test tests/weapon_fx.c tests/surface_marks_stub.c src/render/weapon_fx.c)
 target_include_directories(weapon-fx-test PRIVATE src/render)
 target_link_libraries(weapon-fx-test PRIVATE hle m)
 target_compile_options(weapon-fx-test PRIVATE -UNDEBUG)
 add_test(NAME weapon-fx COMMAND weapon-fx-test)
+# Bullet holes and burn marks (docs/WEAPON-EFFECTS.md#marks): laying and
+# grouping on synthetic faces, the draws through a stand-in renderer, and the
+# shared rules against the sequel's reference masks when they are present.
+add_executable(surface-marks-test tests/surface_marks.cpp src/render/surface_marks.cpp)
+target_include_directories(surface-marks-test PRIVATE src/render)
+target_compile_options(surface-marks-test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME surface-marks COMMAND surface-marks-test
+  --golden "${CMAKE_CURRENT_SOURCE_DIR}/../shared/marks-golden.txt")
 add_test(NAME native-shadow-source-integration COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_shadow_integration.py")
 add_test(NAME lifted-native-register-handoffs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/integrate_register_handoffs.py" --check)
@@ -710,13 +736,15 @@ add_test(NAME billboard-texture COMMAND billboard-texture-test)
 add_executable(menu-fonts-test tests/menu_fonts.c)
 target_include_directories(menu-fonts-test PRIVATE src/render)
 target_compile_options(menu-fonts-test PRIVATE -UNDEBUG)
-add_test(NAME menu-fonts-pack COMMAND menu-fonts-test ../assets/fonts/GPoliceMenuFonts.bin)
+# The packs are optional here (the tests are disabled below when a pack is absent); name them
+# from the source folder so any build folder works (17 December 2026).
+add_test(NAME menu-fonts-pack COMMAND menu-fonts-test "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/GPoliceMenuFonts.bin")
 
 add_executable(hud-art-test tests/hud_art.c)
 target_include_directories(hud-art-test PRIVATE src/render)
 target_compile_options(hud-art-test PRIVATE -UNDEBUG)
 target_link_libraries(hud-art-test PRIVATE m)
-add_test(NAME hud-phosphor-art COMMAND hud-art-test ../assets/hud/GPoliceHUD.bin)
+add_test(NAME hud-phosphor-art COMMAND hud-art-test "${CMAKE_CURRENT_SOURCE_DIR}/assets/hud/GPoliceHUD.bin")
 add_executable(hud-pixels-test tests/hud_pixels.c)
 target_link_libraries(hud-pixels-test PRIVATE native-render)
 target_include_directories(hud-pixels-test PRIVATE src/render)

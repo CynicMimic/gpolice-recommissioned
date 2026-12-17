@@ -390,6 +390,7 @@ class Workspace:
                     self.default_layout()
 
     def default_layout(self):
+        self.close_browsers()
         for name, dock in self.docks.items():
             dock.setFloating(False)
             self.addDockWidget(
@@ -452,6 +453,8 @@ class Workspace:
             QWidget:disabled { color:#a1abb4; }
             QToolBar,QMenuBar,QStatusBar,QDockWidget::title,QTabBar::tab { background:#383d42; }
             QLineEdit,QPlainTextEdit,QListView,QTreeView,QSpinBox,QDoubleSpinBox,QComboBox { background:#2f353b; }
+            QTreeView#asset-list { alternate-background-color:#383f46; }
+            QTreeView#asset-list::item { padding:2px; }
             QPushButton,QToolButton,QTabBar::tab { border:1px solid #626b74; border-radius:3px; padding:4px; }
             QPushButton:hover,QToolButton:hover,QMenu::item:selected,QMenuBar::item:selected { background:#535e68; }
             QTabBar::tab:selected { background:#245887; }

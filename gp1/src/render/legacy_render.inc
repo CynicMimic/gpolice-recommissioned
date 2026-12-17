@@ -1,4 +1,4 @@
-#include "../opengl_version.h"
+#include "../../../shared/opengl_version.h"
 /* OpenGL 1.4 baseline with optional GLSL 1.10 haze/HUD on GL 2.0+.
  * No FBO, VAO or VBO dependency.
  * Reuses the validated engine packets, texture registry and adjacent batching.
@@ -283,7 +283,9 @@ static int legacy_draw(GLenum primitive,const gp_render_material *m,uint32_t tex
     gl_DepthMask(m->depth_write?GL_TRUE:GL_FALSE);
     if(m->surface_decal){gl_Enable(GL_POLYGON_OFFSET_FILL);gl_PolygonOffset(0,-1);}else gl_Disable(GL_POLYGON_OFFSET_FILL);
     if(m->blend==GP_BLEND_OFF)gl_Disable(GL_BLEND);else{
-        gl_Enable(GL_BLEND);gl_BlendFunc(m->blend==GP_BLEND_ONE_ONE?GL_ONE:GL_SRC_ALPHA,m->blend==GP_BLEND_ALPHA?GL_ONE_MINUS_SRC_ALPHA:GL_ONE);
+        gl_Enable(GL_BLEND);
+        if(m->blend==GP_BLEND_MODULATE2X)gl_BlendFunc(GL_DST_COLOR,GL_SRC_COLOR);
+        else gl_BlendFunc(m->blend==GP_BLEND_ONE_ONE?GL_ONE:GL_SRC_ALPHA,m->blend==GP_BLEND_ALPHA?GL_ONE_MINUS_SRC_ALPHA:GL_ONE);
     }
     if(m->cutout)gl_Enable(GL_ALPHA_TEST);else gl_Disable(GL_ALPHA_TEST);
     gl_Enable(GL_TEXTURE_2D);gl_BindTexture(GL_TEXTURE_2D,texture?texture_object(texture):r.white);

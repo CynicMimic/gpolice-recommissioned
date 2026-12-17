@@ -7,13 +7,16 @@ import shutil
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
-common = root / "gp2/native/common"
+# Since 17 December 2026 both games read the settings body face from the
+# top-level shared/ folder and G-Police keeps its titles in gp1/src.
+shared = root / "shared"
+titles_dir = root / "gp1/src"
 fonts = root / "gp2/assets/fonts"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("font", type=Path, help="TrueType font to use for missing faces")
 args = parser.parse_args()
 face = ImageFont.truetype(str(args.font), 48)
-body = common / "SettingsFont.bin"
+body = shared / "SettingsFont.bin"
 if not body.exists():
     atlas = Image.new("L", (1024, 432))
     draw = ImageDraw.Draw(atlas)
@@ -25,7 +28,7 @@ if not body.exists():
         widths.append(min(16, max(1, round(face.getlength(char) / 4))))
     body.write_bytes(b"GPUIF002" + widths + atlas.tobytes())
 
-titles = common / "SettingsTitles.bin"
+titles = titles_dir / "SettingsTitles.bin"
 if not titles.exists():
     face = ImageFont.truetype(str(args.font), 88)
     atlas = Image.new("LA", (1024, 384))

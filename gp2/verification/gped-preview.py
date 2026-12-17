@@ -190,7 +190,7 @@ def choose(dialog,widgets):
         assert any(expected in w.get_text() for w in widgets if isinstance(w,Gtk.Label))
         subprocess.run(["import","-window","root",str(out/("actor-compatible.png" if enabled else "actor-refused.png"))],check=True)
     return Gtk.ResponseType.OK
-operate_dialog(host.choose_actor,choose)
+operate_dialog(host.campaign_actor,choose)
 assert host.actor_ref=="gp1/story/1/obj30"
 results["actor_chooser"]={"accepted":host.actor_ref,"refused":"gp1/story/1/obj5"}
 host.hide();host.destroy()

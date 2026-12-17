@@ -2,10 +2,12 @@
 
 import re
 from PySide6.QtCore import Qt, QSignalBlocker
-from PySide6.QtGui import QFontDatabase, QImage, QPixmap, QTextCursor
+from PySide6.QtGui import QFontDatabase, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QDialog,
+    QVBoxLayout,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -23,7 +25,9 @@ from orbital import compounds
 from mission import command_menu, statement
 from script_tools import index
 from qt_common import button, combo, column, row, scroll, spin, label
-from qt_views import raster
+from qt_views import ModelPreview, raster
+from model_view import HELP
+from media import asset_ref, resolve
 
 
 class Panels:
@@ -66,7 +70,7 @@ class Panels:
         self.props = scroll(QWidget())
         self.props.setMinimumWidth(206)
         self.dock("Properties", self.props)
-        self.asset_panel()
+        self.browsers = {}
         self.script_panel()
         self.problems = QListWidget()
         self.problems.setWordWrap(True)
@@ -202,6 +206,8 @@ class Panels:
             if self.tool == "Scenery":
                 form.addRow(label(self.asset or "Choose a model from either game."))
                 command("Browse scenery…", self.choose_asset)
+                if self.asset:
+                    command("View in 3D…", lambda: self.view_model(*resolve(self.asset, "SHP")))
             if self.tool == "Actor":
                 form.addRow(
                     label(
@@ -266,6 +272,7 @@ class Panels:
             command("Apply properties", apply).setEnabled(not self.locked[self.layer(o)])
             if key in self.p["props"]:
                 box.addWidget(label(o["asset"]))
+                command("View in 3D…", lambda: self.view_model(*resolve(o["asset"], "SHP")))
                 command("Replace model…", lambda: self.browse("Replace")).setEnabled(
                     not self.locked["Scenery"]
                 )
@@ -310,59 +317,30 @@ class Panels:
 
         self.change(update)
 
-    def asset_panel(self):
-        panel, box = column()
-        self.asset_filter = QLineEdit()
-        self.asset_filter.setPlaceholderText("Filter by name, game or ID")
-        self.asset_filter.textChanged.connect(lambda *_: self.asset_page(0))
-        self.asset_rows = []
-        self.asset_source = combo(["Both games", "GP1", "GP2"])
-        self.asset_source.setAccessibleName("Asset source")
-        self.asset_source.currentIndexChanged.connect(lambda *_: self.asset_page(0))
-        self.asset_count = label("Choose a category to browse both games.")
-        self.asset_list = QListWidget()
-        self.asset_list.currentRowChanged.connect(self.inspect_asset)
-        self.asset_preview = QLabel()
-        self.asset_preview.setAlignment(Qt.AlignCenter)
-        self.asset_info = label("")
-        self.asset_use = button("Use selection", lambda: self.invoke(self.use_asset))
-        self.asset_use.setEnabled(False)
-        self.back = button("Previous", lambda: self.asset_page(self.offset - 300))
-        self.next_page = button("Next", lambda: self.asset_page(self.offset + 300))
-        self.back.setEnabled(False)
-        self.next_page.setEnabled(False)
-        pick = combo(["Scenery", "Actors", "Terrain blocks", "Materials"])
-        pick.activated.connect(
-            lambda i: self.invoke(lambda: self.browse(("SHP", "actor", "Block", "Target")[i]))
-        )
-        self.asset_pick = pick
-        for w in (
-            pick,
-            self.asset_source,
-            self.asset_filter,
-            self.asset_count,
-            self.asset_list,
-            row(self.back, self.next_page),
-            self.asset_preview,
-            self.asset_info,
-            self.asset_use,
-        ):
-            box.addWidget(w)
-        dock = self.dock("Assets", scroll(panel))
-        dock.visibilityChanged.connect(self.open_assets)
-
-    def open_assets(self, visible):
-        if visible and hasattr(self, "k") and not self.asset_rows:
-            self.invoke(lambda: self.browse("SHP"))
+    def view_model(self, lib, rid):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{lib.label(rid)}  ·  {asset_ref(lib, rid)}")
+        layout = QVBoxLayout(dialog)
+        hint = label("")
+        hint.setToolTip(HELP)
+        view = ModelPreview(self, hint.setText)
+        view.set_model(lib, rid)
+        layout.addWidget(view, 1)
+        layout.addWidget(row(hint, button("Reset", view.reset_view), button("Close", dialog.accept)))
+        screen = self.screen().availableGeometry()
+        dialog.resize(min(760, screen.width() - 48), min(580, screen.height() - 72))
+        dialog.exec()
+        view.cleanup()
+        dialog.deleteLater()
 
     def choose_actor(self):
-        self.browse("actor")
+        return self.browse("actor")
 
     def choose_asset(self):
-        self.browse("SHP")
+        return self.browse("SHP")
 
     def material(self):
-        self.browse("Target")
+        return self.browse("Target")
 
     def rotation(self):
         from PySide6.QtGui import QTransform
@@ -380,127 +358,23 @@ class Panels:
         return QPixmap.fromImage(raster(size, size, 1, draw))
 
     def browse(self, mode):
-        from catalogue import entries
-        from media import asset_ref
+        from qt_assets import AssetBrowser
 
         if mode == "Block" and not self.k.grid:
             raise ValueError("Terrain blocks require a city.")
-        self.asset_use.setEnabled(False)
-        self.asset_rows = []
-        self.asset_list.clear()
-        self.asset_mode = mode
-        self.asset_target = self.selected
-        self.asset_pick.setCurrentIndex(
-            {"SHP": 0, "Replace": 0, "actor": 1, "Block": 2, "Target": 3, "TEX": 3}[mode]
-        )
-        if mode == "Target":
-            rows = [
-                (asset_ref(self.k, i), f"Replace · {i}", self.k, i)
-                for i in self.k.binding
-                if self.k.kind(i) == "TEX"
-            ]
-        elif mode == "Block":
-            rows = [(str(i), f"Block {i}", self.k, i) for i in range(self.k.block_count)]
+        family = "SHP" if mode == "Replace" else mode
+        browser = self.browsers.get(family)
+        if browser is None:
+            browser = self.browsers[family] = AssetBrowser(self, mode)
         else:
-            rows = entries("SHP" if mode == "Replace" else mode, self.k)
-        self.asset_source.setEnabled(mode not in ("Target", "Block"))
-        self.asset_source.setCurrentIndex(0)
-        self.asset_rows = rows
-        self.asset_filter.clear()
-        self.asset_page(0)
-        self.panel("Assets")
+            browser.start(mode)
+        browser.present()
+        return browser
 
-    def asset_page(self, offset):
-        query = self.asset_filter.text().casefold()
-        game = self.asset_source.currentText().lower() if self.asset_source.currentIndex() > 0 else None
-        rows = [
-            r
-            for r in self.asset_rows
-            if (not game or r[2].game == game) and query in (r[1] + " " + r[0]).casefold()
-        ]
-        self.asset_count.setText(
-            f"{offset + 1}–{min(offset + 300, len(rows))} of {len(rows)}" if rows else "No results"
-        )
-        self.offset = max(0, offset)
-        self.page = rows[self.offset : self.offset + 300]
-        self.back.setEnabled(self.offset > 0)
-        self.next_page.setEnabled(self.offset + 300 < len(rows))
-        self.asset_list.clear()
-        self.asset_list.addItems([r[1] for r in self.page])
-        if self.page:
-            self.asset_list.setCurrentRow(0)
-        else:
-            self.inspect_asset(-1)
-
-    def inspect_asset(self, i):
-        from assets import placement_summary, AssetBank
-        from canvas import render_model, colour
-        from actors import mapping, link_actor
-
-        self.asset_use.setEnabled(False)
-        self.asset_preview.clear()
-        self.asset_info.clear()
-        if i < 0:
-            return
-        key, title, lib, rid = self.page[i]
-        try:
-            mode = self.asset_mode
-            if mode == "Block":
-                pix = self.tile(rid, 128)
-                info = title
-            elif mode in ("TEX", "Target"):
-                info = placement_summary(lib, rid, self.k, "TEX", mode == "Target")
-                w, h, rgba = lib.texture(rid)
-                pix = QPixmap.fromImage(
-                    QImage(bytes(rgba), w, h, w * 4, QImage.Format_RGBA8888).copy()
-                ).scaled(180, 120, Qt.KeepAspectRatio)
-            else:
-                if mode == "actor":
-                    target = int(key) if key.isdigit() else mapping(self.k, key)
-                    if not key.isdigit():
-                        link_actor(AssetBank(self.k), key, target)
-                    self.pending_actor = (target, None if key.isdigit() else key)
-                    info = f"Controller {target}"
-                else:
-                    info = placement_summary(lib, rid, self.k, "SHP", False)
-
-                def draw(cr):
-                    colour(cr, "#16212b")
-                    cr.paint()
-                    render_model(cr, lib, rid, 180, 120)
-
-                pix = QPixmap.fromImage(raster(180, 120, 1, draw))
-            self.asset_preview.setPixmap(pix)
-            self.asset_info.setText(info)
-            self.asset_use.setEnabled(True)
-        except Exception as exc:
-            self.asset_info.setText(str(exc))
-
-    def use_asset(self):
-        if not self.asset_use.isEnabled():
-            return
-        key, _, _, rid = self.page[self.asset_list.currentRow()]
-        mode = self.asset_mode
-        if mode == "Target":
-            self.old_material = str(rid)
-            self.browse("TEX")
-            return
-        if mode == "TEX":
-            self.change(lambda p: p["textures"].update({self.old_material: key}))
-        elif mode == "Replace":
-            if not self.locked["Scenery"]:
-                self.change(lambda p: p["props"][self.asset_target].update(asset=key))
-        elif mode == "Block":
-            self.brush = rid
-            self.paint_scale = 0
-            self.set_tool("Paint")
-        elif mode == "actor":
-            self.actor, self.actor_ref = self.pending_actor
-            self.set_tool("Actor")
-        else:
-            self.asset = key
-            self.set_tool("Scenery")
-        self.notice("Selected " + key)
+    def close_browsers(self):
+        for browser in self.browsers.values():
+            browser.dispose()
+        self.browsers.clear()
 
     def script_panel(self):
         panel, box = column()

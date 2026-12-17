@@ -175,7 +175,9 @@ environment; bright content can naturally reduce their visible contrast.
 
 The preserved source image is 2773×1191. The measured 4:3 opening starts at
 (844,92), with width 1088 and height 816. `crt_presentation.h` owns the pure
-geometry and monotonic-time state machine. The resting environment scale is
+geometry and monotonic-time state machine. *(Since 17 December 2026 it is
+[`shared/crt_presentation.h`](../../shared/crt_presentation.h), one copy for both games; before then each
+game kept a byte-identical copy.)* The resting environment scale is
 output height/1191. Full-screen scale fits the opening to the output while
 preserving its aspect ratio. Camera motion interpolates the environment
 origin and scale with a one-second smoothstep; interruptions continue from

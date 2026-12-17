@@ -2,13 +2,9 @@
 /build*/
 generated/
 local/
+# The pinned framework and kit are local inputs. SMAA moved to the top-level
+# shared/smaa on 17 December 2026.
 third_party/*
-!third_party/smaa/
-third_party/smaa/*
-!third_party/smaa/SMAA.hlsl
-!third_party/smaa/AreaTex.h
-!third_party/smaa/SearchTex.h
-!third_party/smaa/LICENSE.txt
 *.core
 core
 __pycache__/

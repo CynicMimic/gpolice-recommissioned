@@ -3,7 +3,7 @@
 #endif
 #include "crash.h"
 #include "crash_context.h"
-#include "crash_host.h"
+#include "../../shared/crash_host.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>

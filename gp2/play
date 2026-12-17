@@ -18,7 +18,7 @@ REPLAY_PRESENTATION = ["--no-config", "--windowed", "--resolution", "960x720", "
                        "--gameplay-view", "4:3", "--cockpit", "original", "--fov", "original",
                        "--vsync", "off", "--anti-aliasing", "off", "--texture-filtering", "nearest",
                        "--frame-rate", "original", "--view-depth", "original", "--extend-civilian-range", "false",
-                       "--full-detail", "false", "--traffic-density", "high", "--haze", "original",
+                       "--full-detail", "false", "--traffic-density", "high", "--haze", "original", "--effects", "original",
                        "--hd-instruments", "off", "--bloom", "false", "--shadows", "0", "--blur-mode", "false", "--crt", "false"]
 
 # A launch-only preset. Explicit options below override it; controls still
@@ -88,6 +88,8 @@ def display_arguments(args):
         out += ["--haze", args.haze]
     if args.haze_strength is not None:
         out += ["--haze-strength", str(args.haze_strength)]
+    if args.effects:
+        out += ["--effects", args.effects]
     if args.shadows is not None:
         out += ["--shadows", str(args.shadows)]
     if args.shadow_distance is not None:
@@ -218,6 +220,10 @@ def main():
     graphics.add_argument("--haze-strength", type=int, choices=range(50, 401), metavar="50..400",
                           help="atmospheric haze colour, percent of the dome's stored colour (213, the default, "
                                "matches the first game; 100 is the colour as stored)")
+    graphics.add_argument("--effects", choices=("original", "low", "medium"),
+                          help="weapon effects: medium (default) is low with the first game's glare and light cast "
+                               "on the world (OpenGL 3.0; low without it); low draws the first game's remastered "
+                               "fire, sparks and embers; original the PlayStation's shapes (see docs/WEAPON-EFFECTS.md)")
     graphics.add_argument("--shadows", type=int, choices=range(0, 6), metavar="0..5",
                           help="[Shadows] Setting; see docs/SHADOWS.md")
     graphics.add_argument("--shadow-distance", type=int, choices=range(0, 101), metavar="0..100",

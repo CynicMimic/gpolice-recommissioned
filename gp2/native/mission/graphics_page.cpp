@@ -1,6 +1,6 @@
 // Graphics Setup uses the same 512 x 256 canvas and CRT pointer transform as Options.
 #include "main_menu.hpp"
-#include "../common/settings_layout.h"
+#include "../../../shared/settings_layout.h"
 #include <algorithm>
 #include <cmath>
 
@@ -9,7 +9,7 @@ namespace {
 using G=GraphicsMenu;
 constexpr int display_heading=-10,advanced_heading=-11,more_heading=-12;
 constexpr int rows[]={display_heading,G::window_mode,G::resolution,G::blur,G::blur_intensity,G::fov,G::vsync,G::aa,G::filtering,G::gamma,
-    advanced_heading,G::depth,G::bloom,G::intensity,G::shadows,G::opacity,G::haze,G::traffic,
+    advanced_heading,G::depth,G::bloom,G::intensity,G::shadows,G::opacity,G::haze,G::effects,G::traffic,
     more_heading,G::hud,G::menus,G::detail,G::unlocked,G::fps};
 constexpr int scroll_max=int(std::size(rows))-G::visible_rows;
 constexpr int row_y=GP_LIST_Y,pitch=GP_LIST_PITCH,track_length=pitch*G::visible_rows;

@@ -71,6 +71,10 @@ class Workspace:
         self.navigation(surface)
         self.dock=Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.dock.set_no_show_all(True);pack(self.body,self.dock)
+        self.asset_tabs = pack(self.body, Gtk.Notebook())
+        self.asset_tabs.set_no_show_all(True)
+        self.asset_tabs.set_scrollable(True)
+        ui.request(self.asset_tabs, 438, -1)
         self.make_panels()
         host.status=pack(outer,pad(label("","status"),4))
         host.status.set_ellipsize(Pango.EllipsizeMode.END)
@@ -95,7 +99,7 @@ class Workspace:
             ("_Map",[("Domes and gates…",h.domes),("Orbital sectors…",h.orbital_sectors),("Transfer material…",h.material),("Import placement group…",h.import_group)]),
             ("_Mission",[("Mission settings…",h.settings),("Mission script…",lambda:script_dialog(h)),("Check",h.check),("Play / stop test",h.play),("Mission debugger…",h.debugger)]),
             ("_Tools",[(n,lambda n=n:self.choose_tool(n)) for n in TOOLS]),
-            ("_Window",[(n,lambda n=n:self.panel(n)) for n in PANELS]+[("Hide or restore panels",self.toggle_panels)]),
+            ("_Window",[(n,lambda n=n:self.panel(n)) for n in PANELS]+[("Scenery browser",h.choose_asset),("Actor browser",h.choose_actor),("Hide or restore panels",self.toggle_panels)]),
             ("_Help",[("Viewport controls",self.help)])]
         for title_text,items in specs:
             parent=Gtk.MenuItem.new_with_mnemonic(title_text);menu=Gtk.Menu();parent.set_submenu(menu);menus.append(parent)

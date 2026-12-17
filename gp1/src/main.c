@@ -15,7 +15,7 @@
 #include "app_icon.h"
 #include "crash.h"
 #include "config.h"
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include "camera_tools.h"
 #include "keyboard_config.h"
 #include "mouse_menu.h"

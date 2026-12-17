@@ -3,6 +3,7 @@
 from gi.repository import Gdk, Gtk, GLib
 from canvas import PlanView
 from perspective import PerspectiveView
+from model_view import ModelView
 from elevation import ElevationView
 
 
@@ -113,3 +114,55 @@ class Perspective(PerspectiveView, Gtk.GLArea):
 
     def scroll(self, widget, event):
         return self.zoom_by(event, wheel(event))
+
+
+class ModelPreview(ModelView, Gtk.GLArea):
+    def __init__(self, host, report):
+        super().__init__()
+        self.set_required_version(3, 2)
+        self.set_has_depth_buffer(True)
+        self.set_auto_render(False)
+        self.set_can_focus(True)
+        self.init_model(host, report)
+        self.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.SCROLL_MASK
+            | Gdk.EventMask.SMOOTH_SCROLL_MASK
+        )
+        for signal, fn in (
+            ("realize", self.setup),
+            ("unrealize", self.cleanup),
+            ("render", self.render),
+            ("button-press-event", self.button_down),
+            ("button-release-event", self.button_up),
+            ("motion-notify-event", self.mouse_move),
+            ("scroll-event", self.scroll),
+            ("key-press-event", self.key_press),
+        ):
+            self.connect(signal, fn)
+
+    def button_down(self, widget, event):
+        self.grab_focus()
+        if event.type == Gdk.EventType.DOUBLE_BUTTON_PRESS:
+            self.reset_view()
+        elif event.button in (1, 3):
+            self.drag = event.button, event.x, event.y
+        return True
+
+    def button_up(self, widget, event):
+        self.drag = None
+        return True
+
+    def mouse_move(self, widget, event):
+        self.move_pointer(event.x, event.y)
+        return True
+
+    def scroll(self, widget, event):
+        self.magnify(-wheel(event))
+        return True
+
+    def key_press(self, widget, event):
+        name = (Gdk.keyval_name(event.keyval) or "").lower()
+        return self.control({"plus": "+", "minus": "-", "equal": "="}.get(name, name))

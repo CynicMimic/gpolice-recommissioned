@@ -1,13 +1,13 @@
 #pragma once
 #include "display.hpp"
-#include "../common/settings_layout.h"
+#include "../../../shared/settings_layout.h"
 
 namespace woj::mission {
 
 class GraphicsMenu {
 public:
     enum Row { preset, window_mode, resolution, blur, blur_intensity, fov, vsync, aa, filtering, gamma, depth,
-               bloom, intensity, shadows, opacity, haze, traffic, hud, menus,
+               bloom, intensity, shadows, opacity, haze, effects, traffic, hud, menus,
                detail, unlocked, fps, cancel, ok };
     static constexpr int visible_rows=GP_LIST_VISIBLE;
     struct Support {

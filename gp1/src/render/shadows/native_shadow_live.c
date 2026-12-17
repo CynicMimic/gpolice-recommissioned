@@ -12,6 +12,7 @@
 #include "engine_live_material.h"
 #include "native_render.h"
 #include "weapon_fx.h"
+#include "surface_marks.h"
 #include "win32hle.h"
 
 #include <stdio.h>
@@ -179,8 +180,9 @@ void gp_native_shadow_live_frame_begin(int game_phase){
     live.frame_open=live.enabled&&game_phase;
     gp_weapon_fx_frame_begin(game_phase);
     /* Cast light (docs/WEAPON-EFFECTS.md#cast-light) falls on the opaque world
-     * alone, so the blended effects wait for it as they do for the shadows. */
-    if(((live.frame_open&&live.gpu&&enhanced())||gp_render_bloom_active()||(game_phase&&gp_weapon_fx_lights()))&&
+     * alone, so the blended effects wait for it as they do for the shadows,
+     * and for the soot of the surface marks (docs/WEAPON-EFFECTS.md#marks). */
+    if(((live.frame_open&&live.gpu&&enhanced())||gp_render_bloom_active()||(game_phase&&(gp_weapon_fx_lights()||gp_weapon_fx_marks())))&&
        !gp_render_world_effects_begin()){
         fprintf(stderr,"[native-shadow] Cannot defer world effects: %s\n",gp_render_error());abort();
     }
@@ -582,6 +584,15 @@ void gp_native_shadow_live_draw_begin(uint32_t record){
        bloom_padding>bloom_capacity||!word(bloom_payload-12,&bloom_location))bloom_location=0;
     gp_native_material_shape_begin(bloom_location,bloom_location?bloom_capacity-bloom_padding:0,bloom_payload);
     gp_weapon_fx_shape_begin(record); /* docs/WEAPON-EFFECTS.md */
+    /* The surface marks (docs/WEAPON-EFFECTS.md#marks) take the city's cells
+     * and buildings, not what moves: a model owned by an actor of its own
+     * class (a craft, a vehicle, the player). The city's buildings are owned
+     * by the plain world object class 4FF554, or by nothing. */
+    if(record&&gp_surface_marks_collecting()){
+        uint32_t model,owner,type;
+        if(word(record+0x1c,&model)&&model&&(owner=gp_native_shadow_caster_owner(read_bytes,model))&&owner!=model&&
+           word(owner,&type)&&type!=0x4ff554)gp_native_material_shape_moving();
+    }
     if(live.draw_depth==UINT32_MAX)abort();
     if(live.draw_depth++)return;
     live.draw_suppressed=live.draw_faded=0;

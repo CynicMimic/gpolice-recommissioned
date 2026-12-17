@@ -119,6 +119,10 @@ class Studio(Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
             menus["Window"].addAction(a)
             if n in ("Scene", "Layers", "Properties"):
                 self.toolbar.addAction(a)
+        menus["Assets"] = menus["Window"].addMenu("Assets")
+        for name, mode in (("Scenery browser", "SHP"), ("Actor browser", "actor"),
+                           ("Terrain blocks", "Block"), ("Materials", "Target")):
+            action("Assets", name, lambda m=mode: self.browse(m))
         action("Window", "Hide or restore panels", self.toggle_panels, "F6")
         action("Window", "Save workspace…", lambda: self.preset(True))
         action("Window", "Restore workspace…", lambda: self.preset(False))
@@ -172,6 +176,8 @@ class Studio(Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
                 name in permitted if running else name not in ("Restart test", "Stop and edit")
             )
         self.play_action.setText("Stop test" if running else "Play map")
+        if running:
+            self.close_browsers()
         self.tabs.setEnabled(not running)
         for widget in self.full_buttons:
             widget.setEnabled(not running)
@@ -303,15 +309,7 @@ class Studio(Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
             self.over_height
         ) = self.paint_scale = 0
         self.problems.clear()
-        self.asset_rows = []
-        self.page = []
-        self.next_page.setEnabled(False)
-        self.back.setEnabled(False)
-        self.asset_list.clear()
-        self.asset_preview.clear()
-        self.asset_info.clear()
-        self.asset_count.setText("Choose a category to browse both games.")
-        self.asset_use.setEnabled(False)
+        self.close_browsers()
         self.donors.setVisible(self.p["version"] == 1)
         self.sync_regions(self.region_id)
         self.set_script(doc.get("draft"))
@@ -321,8 +319,6 @@ class Studio(Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
         self.perspective.unfocus()
         self.perspective.pick = []
         self.perspective.markers.update()
-        if self.docks["Assets"].isVisible():
-            self.open_assets(True)
         self.map.drag = self.map.hover = None
         if "camera" in doc:
             (
@@ -385,6 +381,7 @@ class Studio(Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
         for doc in self.documents:
             doc["recovery"].clear()
         self.save_layout("last")
+        self.close_browsers()
         self.perspective.cleanup()
         event.accept()
 
@@ -574,6 +571,9 @@ class Studio(Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
             if view.drag:
                 view.cancel()
         self.rebuild_scene()
+        for browser in self.browsers.values():
+            if browser.scope.currentText() == "Used in map":
+                browser.refresh()
         self.selection = tuple(
             k for k in self.selection if k in self.scene and self.shown(self.scene[k])
         )

@@ -14,7 +14,12 @@
  * all drawn as ordinary additive triangles, so every renderer shows them),
  * 2 medium (low, plus hot layers that drive the bloom into a wide glare and
  * light cast on the surroundings; both need the full renderer). The caller
- * maps medium to low on the legacy renderer. */
+ * maps medium to low on the legacy renderer.
+ *
+ * Since 15 December 2026, at low and medium: a missile in flight leaves a
+ * thread that cools for a few seconds, sheds sparks and throws a back-blast
+ * when its engine lights, and at medium lights what it passes; the engine's
+ * lens flare discs are redrawn smooth (gp_render_tagged_draws). */
 /* The largest layer the runtime shades in one go. The bake refuses a larger
  * one and tests/weapon_fx.c checks every baked layer against it. */
 enum { GP_WEAPON_FX_MAX_VERTICES=2048, GP_WEAPON_FX_MAX_INDICES=6144 };
@@ -24,9 +29,13 @@ int gp_weapon_fx_level(void);
 /* Medium, and the renderer can cast the light: the world's blended effects
  * must then wait until the light is applied (native_shadow_live.c). */
 int gp_weapon_fx_lights(void);
+/* Low or medium with a surface mark to draw or a hit waiting to lay one
+ * (surface_marks.h): the world's blended effects wait for the soot as well. */
+int gp_weapon_fx_marks(void);
 /* Running totals since the start: effects replaced, triangles submitted,
- * aftermath pieces started, ribbon lengths drawn and lights cast. */
-typedef struct { uint64_t effects,triangles,kinds[16],particles,ribbons,lights; } gp_weapon_fx_stats;
+ * aftermath pieces started, ribbon lengths drawn, lights cast, missiles
+ * followed in flight and lens flare discs redrawn. */
+typedef struct { uint64_t effects,triangles,kinds[16],particles,ribbons,lights,missiles,flares; } gp_weapon_fx_stats;
 void gp_weapon_fx_stats_read(gp_weapon_fx_stats *out);
 /* The engine frame owner and the world boundary (458A44): replacements are
  * drawn only in the world pass of a game frame. */

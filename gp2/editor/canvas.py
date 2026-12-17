@@ -5,7 +5,7 @@ from functools import lru_cache
 import cairo
 from media import CELL,u16,resolve
 from terrain import block_preview,cell_value,location,detail_key
-from assets import model,bounds
+from assets import bounds
 from world_assets import COMPACT_GROUND,COMPACT_LOD
 import view_units as ui
 
@@ -50,25 +50,6 @@ def tile_image(k,tile,detail=()):
         cr.set_source_rgb(.19+h,.25+h,.26+h);cr.fill_preserve()
         cr.set_source_rgb(.32+h,.39+h,.38+h);cr.set_line_width(.7);cr.stroke();cr.restore()
     return surf
-
-
-def render_model(cr,k,rid,w,h,orbit=.64):
-    verts,scale,faces=model(k,rid)
-    c,s=math.cos(orbit),math.sin(orbit)
-    pts=[(x*c+z*s, -y*.88+(z*c-x*s)*.48,(z*c-x*s)*.88+y*.48) for x,y,z in verts]
-    b=bounds(pts);factor=min((w-24)/max(1,b[3]-b[0]),(h-25)/max(1,b[4]-b[1]))
-    def point(i):return (w/2+(pts[i][0]-(b[0]+b[3])/2)*factor,h/2+(pts[i][1]-(b[1]+b[4])/2)*factor)
-    for ids,mat,uv,col in sorted(faces,key=lambda f:-sum(pts[i][2] for i in f[0])/len(f[0])):
-        xy=[point(i) for i in ids]
-        cr.move_to(*xy[0])
-        for v in xy[1:]:cr.line_to(*v)
-        cr.close_path()
-        if mat is not None:
-            from assets import first_frame
-            tw,th,rgb=k.texture(first_frame(k,mat));u=sum(uv[::2])/len(ids);v=sum(uv[1::2])/len(ids)
-            at=4*((int(v*th)%th)*tw+(int(u*tw)%tw));base=[c/255 for c in rgb[at:at+3]]
-        else:base=[min(1,c/63) for c in col]
-        cr.set_source_rgb(*[.10+c*.86 for c in base]);cr.fill_preserve();colour(cr,"#07121a",.3);cr.set_line_width(.45);cr.stroke()
 
 
 class PlanView:

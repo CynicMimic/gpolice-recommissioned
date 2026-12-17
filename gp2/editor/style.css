@@ -27,10 +27,10 @@ button.primary:hover { background: #8ac9ff; }
 button.primary label { color: #102438; }
 button.tiny { padding: 0 5px; font-size: 10px; min-height: 18px; }
 entry, spinbutton entry { padding: 3px 5px; }
-treeview, textview text { background: @inset; color: @ink; }
+treeview, #asset-grid, textview text { background: @inset; color: @ink; }
 viewport { background: @panel; color: @ink; }
 textview.monospace, textview.monospace text { font-family: monospace; }
-treeview:selected, entry selection, textview text selection { background: @selected; color: white; }
+treeview:selected, #asset-grid:selected, entry selection, textview text selection { background: @selected; color: white; }
 treeview { -GtkTreeView-vertical-separator: 7; }
 checkbutton, label { color: @ink; }
 checkbutton check:checked, radio:checked { background: @selected; border-color: @signal; color: white; }

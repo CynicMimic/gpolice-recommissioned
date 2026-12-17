@@ -24,6 +24,8 @@
 #include "view_depth.hpp"
 #include "shadows.hpp"
 #include "palette_gamma.hpp"
+#include "remaster_effects.hpp"
+#include "surface_marks.hpp"
 #include <functional>
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -122,6 +124,13 @@ struct Panel {
     std::vector<Fragment> fragments;
     std::map<int,std::array<int,4>> craft_glow_scales;
     unsigned effect_random=0;
+    // Serials for weapon effects' remastered forms (MeshEffect::fx_serial).
+    // Presentation only: separate from effect_random, so the original sequence is untouched.
+    std::uint32_t fx_serial=0;
+    // World contacts that leave a bullet hole or a burn mark (surface_marks.hpp),
+    // newest last and at most 256; mark_serial counts them. Presentation only.
+    std::vector<MarkHit> marks;
+    std::uint32_t mark_serial=0;
     CameraShake camera_shake;
     DestructionFlash destruction_flash;
     int dock_flash_start=-1;
@@ -166,6 +175,25 @@ class Renderer {
     struct Sprite { GLuint name; int width, height; };
     const WorldData& world_;
     PaletteGamma gamma_;
+    // [Graphics] Effects = low (docs/WEAPON-EFFECTS.md).
+    mutable RemasterEffects remaster_;
+    // Bullet holes and burn marks: part of Effects = low and medium
+    // (docs/MARKS-DESIGN.md). The frame's region, clock and faces for both passes.
+    mutable SurfaceMarks marks_;
+    mutable SurfaceMarks::Frame marks_frame_;
+    // Effects = low and medium: where each cannon or laser world hit stands on
+    // the surface (MeshEffect::on_surface), found once per hit while its
+    // layers last, and the frame's city surface to find it on
+    // (docs/MARKS-DESIGN.md#spike-on-surface).
+    struct SurfaceAnchor {Vec3 from{},at{};std::uint64_t frame=0;};
+    mutable std::unordered_map<std::uint32_t,SurfaceAnchor> surface_anchors_;
+    mutable marks::Surface effects_surface_;
+    mutable std::uint64_t anchor_frame_=0;
+    bool anchor_trace_=false;
+    Vec3 surface_anchor(const MeshEffect&) const;
+    // How far the presented moment is behind the current field, in fields
+    // (frame interpolation); the remastered effects move on that clock.
+    double present_lag_=0;
     SDL_Window* window_;
     std::map<int, Sprite> textures_;          // nearest, as uploaded; the HUD always uses these
     // [Graphics] TextureFilteringMode copies of the world textures, swapped in
@@ -189,6 +217,7 @@ class Renderer {
     std::vector<std::string> graphics_notes_;
     std::unique_ptr<StencilShadows> shadows_;
     mutable bool shadow_collect_=false, shadow_only_=false, transparent_replay_=false;
+    mutable bool defer_blended_=false;   // Effects = medium: blended world draws wait for the light pass
     // View culling of models and of the city during shadow collection
     // (docs/VIEW-CULLING.md). capture_only_ hands a mesh's opaque ranges to
     // the shadow collector without lighting or drawing it.
@@ -444,6 +473,16 @@ public:
     display::Haze haze() const {return haze_;}
     // [Graphics] HazeStrength: atmospheric colour, percent of the stored dome colour.
     void set_haze_strength(int percent) {haze_strength_=percent;}
+    // [Graphics] Effects. gamma: [Graphics] GammaCorrection, which the
+    // remastered palettes follow. Takes effect from the next frame.
+    // Medium falls back to low, with a line on stderr, where it cannot run.
+    // Call after set_graphics.
+    void set_effects(display::Effects effects,int gamma);
+    display::Effects effects() const {
+        return remaster_.medium()?display::Effects::medium:remaster_.enabled()?display::Effects::low:display::Effects::original;}
+    const RemasterEffects::Stats& effect_stats() const {return remaster_.stats();}
+    // Frame interpolation: the presented moment is this many fields before the current one.
+    void set_present_lag(double fields) {present_lag_=fields;}
     display::AntiAliasing antialiasing() const {return target_?target_->effective():display::AntiAliasing::off;}
     int antialiasing_samples() const {return target_?target_->samples():0;}
     display::TextureFiltering filtering() const {return filtering_;}

@@ -1,4 +1,4 @@
-/* Identical in both native games. Immutable local audio uses reclaimable file
+/* Shared by both native games (shared/README.md). Immutable local audio uses reclaimable file
  * pages instead of a second anonymous copy. Linux/POSIX; Windows is deferred. */
 #ifndef GP_READONLY_FILE_H
 #define GP_READONLY_FILE_H

@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(WeaponsOfJustice LANGUAGES CXX)
-include("${CMAKE_CURRENT_SOURCE_DIR}/native/common/settings_font.cmake")
+# Code and data both games share (../shared/README.md).
+include("${CMAKE_CURRENT_SOURCE_DIR}/../shared/shared.cmake")
 set_property(SOURCE native/mission/frontend.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 find_package(SDL2 REQUIRED CONFIG)
 add_executable(woj-recommissioned host/main.cpp host/session.cpp)
@@ -34,13 +35,17 @@ add_library(woj-mission STATIC
     native/mission/collision.cpp native/mission/collision_debris.cpp native/mission/asteroid.cpp native/mission/sky.cpp
     native/mission/vehicle.cpp native/mission/vehicle_road.cpp native/mission/vehicle_raptor.cpp
     native/mission/armament.cpp
-    native/mission/flight.cpp native/mission/flight_combat.cpp
+    native/mission/flight.cpp native/mission/flight_combat.cpp native/mission/remaster_effects.cpp native/mission/surface_marks.cpp
     native/mission/crash_log.cpp native/mission/display_config.cpp native/mission/display.cpp native/mission/graphics.cpp native/mission/palette_gamma.cpp native/mission/shadows.cpp native/mission/bloom_catalog.cpp
     native/mission/frame_interpolation.cpp native/mission/frame_pacing.cpp native/mission/fps_counter.cpp
     native/mission/frame_queue.cpp native/mission/controls_config.cpp native/mission/controls.cpp native/mission/debug_tools.cpp native/mission/save_game.cpp)
 target_compile_features(woj-mission PUBLIC cxx_std_17)
 target_compile_options(woj-mission PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(woj-mission PUBLIC native/mission)
+# [Graphics] Effects = low draws the first game's baked weapon-effect meshes
+# (docs/WEAPON-EFFECTS.md). The generated header is shared, not copied.
+set_property(SOURCE native/mission/remaster_effects.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../gp1/src/render")
 # GPoliceWOJ.ini: the tracked template is also the executable's built-in first-run file.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/GPoliceWOJ.ini)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/config/GPoliceWOJ.ini WOJ_CONFIG_TEMPLATE)
@@ -69,6 +74,14 @@ add_executable(woj-save-check EXCLUDE_FROM_ALL native/mission/tests/saves.cpp)
 target_link_libraries(woj-save-check PRIVATE woj-mission)
 add_executable(woj-campaign-profile-check EXCLUDE_FROM_ALL native/mission/tests/campaign_profile.cpp)
 target_link_libraries(woj-campaign-profile-check PRIVATE woj-mission)
+add_executable(woj-bolt-render-check EXCLUDE_FROM_ALL verification/native-bolt-render.cpp)
+target_link_libraries(woj-bolt-render-check PRIVATE woj-mission)
+add_executable(woj-blast-render-check EXCLUDE_FROM_ALL verification/native-blast-render.cpp)
+target_link_libraries(woj-blast-render-check PRIVATE woj-mission)
+add_executable(woj-marks-render-check EXCLUDE_FROM_ALL verification/native-marks-render.cpp)
+target_link_libraries(woj-marks-render-check PRIVATE woj-mission)
+add_executable(woj-fall-render-check EXCLUDE_FROM_ALL verification/native-fall-render.cpp)
+target_link_libraries(woj-fall-render-check PRIVATE woj-mission)
 add_executable(woj-hud-phosphor-check EXCLUDE_FROM_ALL verification/native-hud-phosphor.cpp)
 target_link_libraries(woj-hud-phosphor-check PRIVATE woj-mission)
 
@@ -95,6 +108,10 @@ add_executable(woj-hover-down-check EXCLUDE_FROM_ALL native/mission/tests/hover_
 target_link_libraries(woj-hover-down-check PRIVATE woj-mission)
 add_executable(woj-frame-interpolation-check EXCLUDE_FROM_ALL native/mission/tests/frame_interpolation.cpp)
 target_link_libraries(woj-frame-interpolation-check PRIVATE woj-mission)
+add_executable(woj-remaster-effects-check EXCLUDE_FROM_ALL native/mission/tests/remaster_effects.cpp)
+target_link_libraries(woj-remaster-effects-check PRIVATE woj-mission)
+add_executable(woj-surface-marks-check EXCLUDE_FROM_ALL native/mission/tests/surface_marks.cpp)
+target_link_libraries(woj-surface-marks-check PRIVATE woj-mission)
 add_executable(woj-frame-pacing-check EXCLUDE_FROM_ALL native/mission/tests/frame_pacing.cpp)
 target_link_libraries(woj-frame-pacing-check PRIVATE woj-mission)
 add_executable(woj-depth-precision-check EXCLUDE_FROM_ALL verification/native-depth-precision.cpp)

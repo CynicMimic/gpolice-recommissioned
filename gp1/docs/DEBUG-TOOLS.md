@@ -1,5 +1,13 @@
 # Native weapons editor and level selection
 
+**Arming the bombs, and FOAM, 16 December 2026.** The effects of BOMBLETS, BMB-1000 and BMB-500 were built and checked by arming them in Mission 1 ([remastered effects](WEAPON-EFFECTS.md#bombs)). The editor itself is unchanged.
+
+- **Do not fire FOAM.** The editor arms the FOAM row like any other, but the game has no projectile for it: in each of the 34 campaign missions it was tried in, the game stopped with a segmentation fault the moment FOAM was fired ([what was found](WEAPON-EFFECTS.md#foam)). No mission issues FOAM, so this can only happen through the editor. The fault is the original game's and is not repaired.
+- From MIS-IR, Down five times is BOMBLETS, six FOAM, seven BMB-1000 and eight BMB-500.
+- Weapon Select Up steps backwards from the last armed row of the list, so with one of these rows armed in Mission 1 one press from the Cannon selects it.
+- The 1000 kg bomb releases one bomb for a press of Fire and no second one within 2.25 s. Released from 20 m it destroyed the craft that dropped it; from 40 m the craft was unharmed.
+- In a key route, Hover Down needs a key whose name has no space; the bomb flights use `Keyboard.Hover_Down=KEY_X` in their private settings. A campaign mission other than the first is chosen with the mission chooser on a key of the flight's own (`[DebugKey] Levels = 38`, the scan code of L).
+
 **The weapons editor in scripted flights, 13 December 2026.** The effects of MIS-HYP, MIS-FIRE and MIS-STAR were built and checked by arming them in Mission 1, which does not carry them ([remastered effects](WEAPON-EFFECTS.md#validation-missiles)). The editor itself is unchanged. What a key route needs:
 
 - Give the editor a key in the flight's private settings file, for example `[DebugKey] Weapons = 48` (the scan code of B). Debug inputs start unassigned.
