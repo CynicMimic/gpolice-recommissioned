@@ -160,7 +160,7 @@ introduced by the screen's input callback.
 `src/debug_tools_draw.c` draws through the existing native frame overlay in
 `src/main.c`. It uses centered 640×480 logical coordinates, scaled to the active
 viewport, and the established vector glyph data. Glyph strokes are triangles so
-they retain readable weight at high resolution. Native panels are opaque and
+they retain readable weight at high resolution. Since 17 December 2026 a stroke is also never thinner than one pixel, which keeps letters whole in windows smaller than about 915 × 686. Native panels are opaque and
 cover the original menu beneath them. Rendering reads the state owned by the
 machine/frame path; it does not modify ammunition or mission selection.
 

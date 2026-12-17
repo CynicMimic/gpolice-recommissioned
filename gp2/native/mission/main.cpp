@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "gped_connections.hpp"
 #include "crash_log.hpp"
 #include "video.hpp"
 #include "display.hpp"
@@ -1748,11 +1749,17 @@ int run(int argc,char** argv) {
 }
 int main(int argc,char** argv) {
     if(argc==2 && std::string_view(argv[1])=="--gped-graphics-version") {std::cout<<"1\n";return 0;}
+    // Construction projects are lowered into the existing world, road and sector
+    // streams by the matched importer. Older toolchains must reject v3 at load.
+    if(argc==2 && std::string_view(argv[1])=="--gped-terrain-version") {std::cout<<"3\n";return 0;}
     if(argc==2 && std::string_view(argv[1])=="--custom-map-version") {
         std::cout<<"2\n";
         return 0;
     }
-    try {return run(argc,argv);}
+    try {
+        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(argv[2]);
+        return run(argc,argv);
+    }
     catch (const WindowClosed&) {return 0;}
     catch (const std::exception& error) {log_fatal_error(error.what());std::cerr<<"Weapons of Justice: "<<error.what()<<"\n";return 1;}
 }

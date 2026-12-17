@@ -1,8 +1,8 @@
 // The rules of the surface marks (docs/MARKS-DESIGN.md): what each mask texel
-// of a bullet mark, a laser burn or a bomb's scorch holds. Pure functions with
-// no OpenGL, mirrored texel for texel by gp2/tools/marks-design-figures.py, which
-// draws the design's figures and writes the reference masks that
-// woj-surface-marks-check compares against.
+// of a bullet mark, a laser burn, a bomb's scorch or a missile's scorch holds.
+// Pure functions with no OpenGL, mirrored texel for texel by
+// gp2/tools/marks-design-figures.py, which draws the design's figures and
+// writes the reference masks that both games' mark checks compare against.
 //
 // A rule is evaluated at a mask texel's centre: (x, y) is that centre's offset
 // from the hit in world units, in the hit's plane; (i, j) is the texel's index
@@ -16,7 +16,9 @@
 #include <vector>
 
 namespace woj::mission::marks {
-enum Kind : std::uint8_t {BULLET=0,LASER=1,SCORCH=2};
+// MISSILE: a missile's or rocket's scorch, the scorch's rules at its blast's
+// size (missile_scorch), with a ring and a cooling time of its own.
+enum Kind : std::uint8_t {BULLET=0,LASER=1,SCORCH=2,MISSILE=3};
 // Soot levels: the factor the surface is multiplied by. CHIP and GLAZE
 // brighten (the stored byte is factor / 2, so 128 leaves the surface as it is).
 constexpr double L1=.82,L2=.62,L3=.42,L4=.24,HOLE=.10,CHIP=1.30,GLAZE=1.10;
@@ -74,7 +76,7 @@ struct Pattern {
     // Derived by the makers below.
     double r_hole=0,r_chip=0,r_soot=0,r_out=0;          // bullet
     double scar=0,r_core=0,r_scorch=0,r_halo=0,core=0;  // laser
-    double outer() const {return kind==BULLET?r_out:kind==LASER?r_halo:1.05*reach;}
+    double outer() const {return kind==BULLET?r_out:kind==LASER?r_halo:1.05*reach;}   // a scorch's or a missile's: its longest ray
 };
 
 // Fills the cached outline phases; call after changing seed, patches or fires.
@@ -118,6 +120,15 @@ inline Pattern scorch(std::uint32_t seed,double reach,std::vector<Spot> patches,
         p.rays.push_back({angle,reach*(.65+.4*hashf(seed,r,0,13)),std::cos(angle),std::sin(angle)});
     }
     prepare(p);
+    return p;
+}
+// A missile's or rocket's scorch on a wall or street (docs/MARKS-DESIGN.md#missile-scorch):
+// a bomb's scorch without hot patches or fires (its explosion leaves none), at
+// a reach of cooling::MISSILE_SCORCH times the explosion's size. It is
+// evaluated by the scorch's rules; only its kind (ring, keep and cooling) differs.
+inline Pattern missile_scorch(std::uint32_t seed,double reach) {
+    Pattern p=scorch(seed,reach,{},{});
+    p.kind=MISSILE;
     return p;
 }
 // The patches and middle fires the remastered effects lay for a blast with
@@ -212,12 +223,16 @@ inline std::uint8_t factor_byte(double f) {return std::uint8_t(std::clamp(std::f
 inline std::uint8_t rank_byte(double f,double r) {return f==1.?0:std::uint8_t(std::clamp(std::floor(r*255+.5),1.,255.));}
 inline std::uint8_t ember_byte(double e) {return std::uint8_t(std::clamp(std::floor(e*255+.5),0.,255.));}
 
-// Lifetimes (ms) and ring sizes. A mark is kept, then dissolves over
-// DISSOLVE_MS; one pushed out of its ring dissolves over PUSHED_MS.
-constexpr double KEEP_MS[3]={45000.,60000.,120000.};
-constexpr unsigned RING[3]={96,24,6};
+// Lifetimes (ms) and ring sizes, by Kind. A mark is kept, then dissolves over
+// DISSOLVE_MS; one pushed out of its ring dissolves over PUSHED_MS. A missile's
+// scorch is kept as a bomb's is, in a ring of its own large enough for a
+// Starburst's eight submunitions, so missiles never push a bomb's scorch out.
+constexpr double KEEP_MS[4]={45000.,60000.,120000.,120000.};
+constexpr unsigned RING[4]={96,24,6,8};
 constexpr double DISSOLVE_MS=3000.,PUSHED_MS=600.;
 // The light each kind's ember texels go out with: 0.8 of the remastered
-// light's own life.
-constexpr double EMBER_MS[3]={.8*double(cooling::HOT_SPOT_MS),.8*double(cooling::LASER_SCAR_MS),.8*3000.};
+// light's own life (a bomb's scorch: its scorch disc's, by bomb; a missile's
+// scorch: its explosion's glow).
+constexpr double EMBER_MS[4]={.8*double(cooling::HOT_SPOT_MS),.8*double(cooling::LASER_SCAR_MS),.8*3000.,
+                              .8*double(cooling::EXPLOSION_GLOW_MS)};
 } // namespace woj::mission::marks

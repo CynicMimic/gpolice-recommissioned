@@ -6,6 +6,9 @@
 // full the newest is dropped.
 #include "surface_marks.h"
 #include "surface_marks.hpp"
+static_assert(GP_MARK_MISSILE_SCORCH==gp1::marks::cooling::MISSILE_SCORCH && GP_MARK_EXPLOSION_LIFT==gp1::marks::cooling::EXPLOSION_LIFT &&
+              float(GP_MARK_EXPLOSION_GLOW_MS)==gp1::marks::cooling::EXPLOSION_GLOW_MS,
+              "weapon_fx.c's missile scorch figures are the shared weapon_cooling.hpp's");
 extern "C" {
 #include "engine_live_material.h"
 }
@@ -78,21 +81,24 @@ bool candidate(const Face& f,Candidate& c) {
     for(double& k:c.ng)k/=length;
     return true;
 }
-// The nearest candidate the line from the hit along `into` meets, from
-// SURFACE_FRONT back to `along` in.
-const Candidate* meet(const std::vector<Candidate>& candidates,const double contact[3],const double into[3],double along,double& best) {
-    best=1e300;const Candidate* found=nullptr;
+// The candidate the line from the hit along `into` meets, from `front` in
+// front of the hit back to `along` in: the first along the line, or with
+// `nearest` the one nearest the hit either way. `best` is how far in along the
+// line it lies (negative in front of the hit).
+const Candidate* meet(const std::vector<Candidate>& candidates,const double contact[3],const double into[3],double front,double along,
+                      bool nearest,double& best) {
+    best=0;double score=1e300;const Candidate* found=nullptr;
     for(const auto& c:candidates) {
         const double facing=dot(into,c.ng);
         if(std::fabs(facing)<1e-6)continue;
         const double q[3]={c.p0[0]-contact[0],c.p0[1]-contact[1],c.p0[2]-contact[2]};
-        const double t=dot(q,c.ng)/facing;
-        if(t<-SURFACE_FRONT || t>along || t>=best)continue;
+        const double t=dot(q,c.ng)/facing,s=nearest?std::fabs(t):t;
+        if(t<-front || t>along || s>=score)continue;
         const double at[3]={contact[0]+into[0]*t-c.p0[0],contact[1]+into[1]*t-c.p0[1],contact[2]+into[2]*t-c.p0[2]};
         const double g11=dot(c.E1,c.E1),g12=dot(c.E1,c.E2),g22=dot(c.E2,c.E2),det=g11*g22-g12*g12;
         if(std::fabs(det)<1e-9)continue;
         const double x=dot(c.E1,at),y=dot(c.E2,at),a=(g22*x-g12*y)/det,b=(g11*y-g12*x)/det;
-        if(a>=-1e-6 && b>=-1e-6 && a+b<=1+1e-6){best=t;found=&c;}
+        if(a>=-1e-6 && b>=-1e-6 && a+b<=1+1e-6){score=s;best=t;found=&c;}
     }
     return found;
 }
@@ -168,7 +174,8 @@ Laid lay(const std::vector<Face>& faces,const Pattern& p,const double contact[3]
     double n[3]={normal[0],normal[1],normal[2]};
     {const double l=std::sqrt(dot(n,n));for(double& k:n)k/=l;}
     const double reach=p.outer(),slab=slab_of(reach);
-    const double into[3]={-n[0],-n[1],-n[2]},along=SURFACE_DEPTH;
+    const double into[3]={-n[0],-n[1],-n[2]},along=SURFACE_DEPTH,front=front_for(p.kind);
+    const bool nearest=blast(p.kind);
     std::vector<Candidate> candidates;
     unsigned untextured=0,steep=0,degenerate=0;
     for(const auto& f:faces) {
@@ -187,18 +194,29 @@ Laid lay(const std::vector<Face>& faces,const Pattern& p,const double contact[3]
                       "%u outside the square, %u without a texel map)",what,faces.size(),untextured,steep,degenerate,apart,outside,unmapped);
         return std::string(text);
     };
-    // The nearest static surface behind the hit takes the mark, unless
-    // something that moves lies more than MOVING_CLEAR in front of it: then
-    // the round struck that (a craft, a car). A moving face within that of
+    // The nearest static surface behind the hit (a blast's: on either side of
+    // it) takes the mark, unless something that moves lies more than
+    // MOVING_CLEAR nearer the hit: then the round struck that (a craft, a car). A moving face within that of
     // the surface is something lying on it, such as an effect of the
     // original's that weapon_fx.c does not know.
     std::vector<Candidate> still,moving;
     for(const auto& c:candidates)(c.f->moving?moving:still).push_back(c);
     double best=0,best_moving=0;
-    const Candidate* met=meet(still,contact,into,along,best);
-    const Candidate* met_moving=meet(moving,contact,into,along,best_moving);
-    if(!met && !met_moving){out.why=report("no surface behind the hit");return out;}
-    if(!met || (met_moving && best_moving<best-MOVING_CLEAR)) {
+    const Candidate* met=meet(still,contact,into,front,along,nearest,best);
+    const Candidate* met_moving=meet(moving,contact,into,front,along,nearest,best_moving);
+    if(!met && !met_moving) {
+        // For the trace: where the nearest surface on the line is, out of reach.
+        out.why=report("no surface behind the hit");
+        double far=0;
+        if(meet(still,contact,into,1e7,1e7,true,far)) {
+            char tail[96];
+            std::snprintf(tail,sizeof tail,"; the nearest on its line lies %.0f %s",std::fabs(far),far<0?"in front":"behind");
+            out.why+=tail;
+        }
+        return out;
+    }
+    const bool nearer=met_moving && (nearest?std::fabs(best_moving)<std::fabs(best)-MOVING_CLEAR:best_moving<best-MOVING_CLEAR);
+    if(!met || nearer) {
         out.depth=met_moving?best_moving:best;out.why=report("the hit lies on a moving model");return out;
     }
     out.depth=best;
@@ -427,7 +445,7 @@ double ember_life(const Mark& m) {
     if(m.kind!=SCORCH)return EMBER_MS[m.kind];
     return .8*double(cooling::BOMBS[m.spec==GP_MARK_BOMB1000?1:0].scorch_ms);
 }
-const char* kind_name(unsigned kind) {return kind==BULLET?"bullet mark":kind==LASER?"laser burn":"scorch";}
+const char* kind_name(unsigned kind) {return kind==BULLET?"bullet mark":kind==LASER?"laser burn":kind==MISSILE?"missile scorch":"scorch";}
 
 void release(Mark& m) {
     for(std::size_t g=0;g<m.groups.size();++g)(m.cells[g]<SMALL_CELLS?st.free_small:st.free_large).push_back(m.cells[g]);
@@ -586,6 +604,7 @@ bool overlaps(const float a[4],const float b[4]) {return a[0]<=b[2] && b[0]<=a[2
 Pattern pattern_for(const gp_mark_hit& h,std::uint32_t seed,unsigned hits) {
     if(h.kind==BULLET)return bullet(seed,hits);
     if(h.kind==LASER)return laser(seed,hits);
+    if(h.kind==MISSILE)return missile_scorch(seed,double(h.reach));
     const double reach=h.spec==GP_MARK_BOMBLET?double(h.reach):double(cooling::BOMBS[h.spec==GP_MARK_BOMB1000?1:0].reach);
     return scorch(seed,reach,{},{});
 }
@@ -615,7 +634,7 @@ void build_rects() {
         if(p.rected || p.arrived==st.frame)continue;
         const double contact[3]={double(p.hit.origin[0]),double(p.hit.origin[1]),double(p.hit.origin[2])};
         p.rected=true;p.frame=st.frame;
-        if(!region_box(contact,p.hit.normal,pending_reach(p.hit)+64,SURFACE_FRONT+64,SURFACE_DEPTH+64,p.rect)){p.rect[0]=1;p.rect[2]=0;continue;}
+        if(!region_box(contact,p.hit.normal,pending_reach(p.hit)+64,front_for(Kind(p.hit.kind))+64,SURFACE_DEPTH+64,p.rect)){p.rect[0]=1;p.rect[2]=0;continue;}
         tiles_set(st.static_tiles,p.rect);tiles_set(st.moving_tiles,p.rect);st.any_static=st.any_moving=true;
     }
 }
@@ -668,8 +687,9 @@ void refill(Mark& m) {
     if(!axes(m.normal,e1,e2))return;
     for(std::size_t g=0;g<m.groups.size();++g)fill(m.groups[g],m.pattern,m.centre,e1,e2,g==0);
 }
-// A bullet or laser hit's surface, for its remastered layers (weapon_fx.c,
-// docs/WEAPON-EFFECTS.md#marks-surface): the point, or nullptr when none.
+// A bullet, laser or missile hit's surface, for its remastered layers
+// (weapon_fx.c, docs/WEAPON-EFFECTS.md#marks-surface): the point, or nullptr
+// when none.
 void report(const gp_mark_hit& h,const double* point) {
     if(h.kind!=SCORCH)gp_weapon_fx_hit_surface(h.seed,h.kind,point!=nullptr,point);
 }
@@ -704,7 +724,7 @@ void lay_pending(const Pending& p) {
     // A round into a hole, or a laser hit within its scar's reach, deepens
     // that mark and restarts its time (the sequel's SurfaceMarks::add).
     Mark* merge=nullptr;
-    if(h.kind!=SCORCH) {
+    if(h.kind==BULLET || h.kind==LASER) {
         const double reach=h.kind==BULLET?ROUND/2:double(cooling::LASER_SCAR_REACH)*LASER_SIZE;
         for(auto& m:st.marks) {
             if(!m.used || m.kind!=h.kind || m.pushed>=0)continue;
@@ -724,8 +744,9 @@ void lay_pending(const Pending& p) {
         char what[512];
         if(laid.groups.empty())std::snprintf(what,sizeof what,"leaves no mark: %s",laid.why.c_str());
         else {
-            int n=std::snprintf(what,sizeof what,"%s: surface %.0f in along the normal, %zu group(s), %u face(s), hits %u",
-                                merge?"deepens its mark":"lays a mark",laid.depth,laid.groups.size(),laid.faces,pattern.hits);
+            int n=std::snprintf(what,sizeof what,"%s: surface %.0f %s along the normal, %zu group(s), %u face(s), hits %u",
+                                merge?"deepens its mark":"lays a mark",std::fabs(laid.depth),laid.depth<0?"in front":"in",
+                                laid.groups.size(),laid.faces,pattern.hits);
             for(const auto& g:laid.groups)if(n>0 && n<int(sizeof what))n+=std::snprintf(what+n,sizeof what-n,"; k %d %dx%d, %u face(s), residual %.2f",g.k,g.nx,g.ny,g.faces,g.residual);
             if(laid.overflow && n>0 && n<int(sizeof what))std::snprintf(what+n,sizeof what-n,"; more grids through the first");
         }
@@ -742,6 +763,7 @@ void lay_pending(const Pending& p) {
     for(const auto& g:laid.groups)st.worst_residual=std::max(st.worst_residual,g.residual);
     // The hit's remastered layers stand where its mark lies: the mark's
     // centre, or, for a hit that deepens a mark, its own point on that mark.
+    // A missile's explosion stands over its scorch's centre.
     if(h.kind!=SCORCH) {
         double own[3];
         if(merge && onto(*merge,contact_hit,h.normal,own))report(h,own);
@@ -989,7 +1011,7 @@ void gp_surface_marks_frame_begin(int game_phase,std::uint32_t tick,int clock_ok
 }
 int gp_surface_marks_collecting(void) {return st.collecting;}
 int gp_surface_marks_hit(const gp_mark_hit* hit) {
-    if(!st.on || !st.game || !hit || hit->kind>SCORCH)return 0;
+    if(!st.on || !st.game || !hit || hit->kind>MISSILE || (hit->kind==MISSILE && !(hit->reach>0)))return 0;
     if(st.pending_count==PENDING){trace_hit(*hit,"leaves no mark: too many hits wait");++st.stats.dropped;return 0;}
     Pending& p=st.pending[st.pending_count++];
     p=Pending{};p.hit=*hit;p.arrived=st.frame;
@@ -1122,7 +1144,7 @@ void gp_surface_marks_embers(void) {
         const double cool=std::pow(1.-age/life,1.5);
         float flicker=1.f,peak=.9f;
         if(m.kind==LASER){peak=1.f;flicker=.9f+.1f*std::sin(t*.027f+cooling::unit(m.seed)*cooling::TAU)*std::sin(t*.011f+1.7f);}
-        else if(m.kind==SCORCH){peak=.95f;flicker=.85f+.15f*std::sin(t*.023f)*std::sin(t*.0091f+1.3f);}
+        else if(m.kind==SCORCH || m.kind==MISSILE){peak=.95f;flicker=.85f+.15f*std::sin(t*.023f)*std::sin(t*.0091f+1.3f);}
         std::uint8_t rgb[3];
         gp_weapon_fx_ember_colour(m.kind==LASER,float(cool)*peak,rgb);
         const std::uint8_t colour[4]={std::uint8_t(rgb[0]*flicker),std::uint8_t(rgb[1]*flicker),std::uint8_t(rgb[2]*flicker),255};

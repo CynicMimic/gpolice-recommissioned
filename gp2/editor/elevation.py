@@ -11,12 +11,13 @@ import numpy as np
 from actors import donor_actor
 from canvas import PALETTE, colour, text_at
 import view_units as ui
+from view_colours import ORIGINAL_ELEVATION
 from media import CELL, resolve, u32
 from orbital import layout
 from perspective import UNIT, batches, block_centre, block_contents
 from preview_lighting import detail_chain, lit_batches
 from space_assets import orbital_radius, rotation
-from terrain import cell_value, detail_key
+from terrain import view_cell, display_cell, cell_value, detail_key
 from world_assets import rotate
 
 
@@ -64,12 +65,13 @@ def district_stamps(kit, region, cells):
     for index, (tile, turn, level, detail) in enumerate(cells):
         cx, cz = block_centre(region, index)
         try:
-            stamps, _, _ = block_contents(kit, tile, detail)
+            source, tile, local = display_cell(kit,tile,detail)
+            stamps, _, _ = block_contents(source, tile, local)
         except (ValueError, KeyError, IndexError, struct.error):
             continue
         for rid, (x, y, z, yaw) in stamps:
             dx, dz = rotate(x - CELL // 2, z - CELL // 2, turn * 16384)
-            result.append((rid, cx + dx, y + level * 2048, cz + dz,
+            result.append(((source,rid) if source is not kit else rid, cx + dx, y + level * 2048, cz + dz,
                            (yaw + turn * 16384) % 65536))
     return result
 
@@ -132,7 +134,8 @@ class CityProjection:
         for rid, x, y, z, yaw in stamps:
             model = rid, yaw
             if model not in models:
-                shape = (kit, rid, False, yaw, 0, 0)
+                src,num=rid if isinstance(rid,tuple) else (kit,rid)
+                shape = (src, num, False, yaw, 0, 0)
                 try:
                     models[model] = shape, mesh_bounds(shape)
                 except (ValueError, KeyError, IndexError, OSError, struct.error):
@@ -233,6 +236,8 @@ def shape_for(kit, obj):
 
 
 class ElevationView:
+    colours = ORIGINAL_ELEVATION
+
     def init_elevation(self, host, horizontal):
         self.host = host
         self.axis = horizontal
@@ -325,7 +330,8 @@ class ElevationView:
         if self.pending_fit:
             self.fit()
         w, h = self.get_allocated_width(), self.get_allocated_height()
-        colour(cr, "#a3a3a3"); cr.paint()
+        palette = self.colours
+        colour(cr, palette.background); cr.paint()
         step = self.host.snap or 2048
         while step*self.zoom < ui.size(24): step *= 2
         left, top = self.world(0, 0)
@@ -334,11 +340,13 @@ class ElevationView:
             cr.set_line_width(1)
             for i in range(left//step, right//step+1):
                 x, _ = self.screen(i*step, 0)
-                colour(cr, "#808080" if i%4 == 0 else "#919191")
+                colour(cr, palette.axis if i == 0 and palette.axis else
+                       palette.major if i%4 == 0 else palette.minor)
                 cr.move_to(x, 0); cr.line_to(x, h); cr.stroke()
             for i in range(bottom//step, top//step+1):
                 _, y = self.screen(0, i*step)
-                colour(cr, "#808080" if i%4 == 0 else "#919191")
+                colour(cr, palette.axis if i == 0 and palette.axis else
+                       palette.major if i%4 == 0 else palette.minor)
                 cr.move_to(0, y); cr.line_to(w, y); cr.stroke()
         limits = (left, right, bottom, top)
         band = None
@@ -356,7 +364,7 @@ class ElevationView:
             du, dy = delta if self.drag and self.drag[0]=="move" and key in self.drag[4] else (0, 0)
             positions[key] = self.screen(obj[self.axis]+du, obj["y"]+dy)
         if self.host.visible["Links"]:
-            colour(cr, "#416668"); cr.set_line_width(1); cr.set_dash([4, 3])
+            colour(cr, palette.link); cr.set_line_width(1); cr.set_dash([4, 3])
             for a, b in self.host.links:
                 if a in positions and b in positions:
                     cr.move_to(*positions[a]); cr.line_to(*positions[b])
@@ -377,6 +385,8 @@ class ElevationView:
             cr.arc(x,y,radius,0,math.tau); colour(cr,col);cr.fill_preserve()
             colour(cr,"#192830");cr.set_line_width(1.4);cr.stroke()
             if selected:
+                if palette is not ORIGINAL_ELEVATION:
+                    colour(cr, palette.selected)
                 cr.arc(x,y,radius+3,0,math.tau);cr.stroke()
         labels = []
         for key,obj in reversed(ordered):
@@ -392,13 +402,13 @@ class ElevationView:
                 if not selected and any(abs(ty-oy)<ui.size(16) and tx<ox+ow and tx+width>ox for ox,oy,ow in labels):
                     continue
                 labels.append((tx,ty,width))
-                colour(cr,"#172631");cr.rectangle(tx,ty-ui.size(12),width,ui.size(16));cr.fill()
+                colour(cr,palette.legend);cr.rectangle(tx,ty-ui.size(12),width,ui.size(16));cr.fill()
                 text_at(cr,tx+3,ty,label,ui.size(10),col,selected)
-        text_at(cr,8,h-8,f"+{self.axis.upper()} right    +Y up     Grid {step:,}",ui.size(11),"#14252d",True)
+        text_at(cr,8,h-8,f"+{self.axis.upper()} right    +Y up     Grid {step:,}",ui.size(11),palette.lettering,True)
         return False
 
     def draw_bounds(self, cr):
-        r = self.host.region(); colour(cr, "#536966"); cr.set_line_width(1.2)
+        r = self.host.region(); colour(cr, self.colours.bounds); cr.set_line_width(1.2)
         if r:
             start = getattr(r, self.axis); count = r.columns if self.axis=="x" else r.rows
             x, y = self.screen(start, r.ceiling)
@@ -431,9 +441,10 @@ class ElevationView:
         region = h.region()
         width, height = self.get_allocated_width(), self.get_allocated_height()
         scale = self.get_scale_factor()
-        if self.terrain_project is not h.p or self.terrain_region != (h.k, h.region_id, region):
-            cells = tuple((*cell_value(h.k, h.p, h.region_id, i, h.regions),
-                           detail_key(h.p, h.region_id, i)) for i in range(region.columns * region.rows))
+        ghost=getattr(getattr(h,"construction",None),"ghosts",None)
+        if getattr(self,"terrain_ghost",None)!=ghost or self.terrain_project is not h.p or self.terrain_region != (h.k, h.region_id, region):
+            self.terrain_ghost=ghost
+            cells = tuple(view_cell(h,i) for i in range(region.columns * region.rows))
             stamps = district_stamps(h.k, region, cells)
             if stamps is not self.terrain_stamps:
                 self.terrain_images.clear()
@@ -471,7 +482,7 @@ class ElevationView:
                     sum(s.get_stride() * s.get_height() for s in self.terrain_images.values()) > 12 * 1024**2):
                 self.terrain_images.popitem(last=False)
             dx = dy = 0
-        colour(cr, "#405362")
+        colour(cr, self.colours.terrain)
         cr.mask_surface(image, round(dx * scale) / scale - pad,
                         round(dy * scale) / scale - pad)
 
@@ -510,7 +521,7 @@ class ElevationView:
     def draw_shape(self, cr, obj, du, dy, selected, limits, band):
         try:
             lib = self.host.k
-            if obj.get("kind") == "player" and self.host.p["version"] == 2:
+            if obj.get("kind") == "player" and self.host.p["version"] >= 2:
                 from custom_maps import VEHICLES
                 from media import kit
                 lib = kit("gp2", VEHICLES[self.host.p["vehicle"]])
@@ -521,7 +532,7 @@ class ElevationView:
         if source:
             shape = (*source, obj.get("kind") == "compound", obj["yaw"],
                      obj.get("pitch", 0), obj.get("roll", 0))
-            colour(cr, "#233c40" if selected else "#455f6c")
+            colour(cr, self.colours.selected if selected else self.colours.mesh)
             cr.set_line_width(1.1 if selected else .8)
             self.stroke_mesh(cr, shape, obj[self.axis] + du, obj["y"] + dy,
                              obj[self.depth], limits, band)

@@ -5,7 +5,7 @@ import math
 from canvas import colour
 
 
-def draw_tool(cr, name, width, height, fill):
+def draw_tool(cr, name, width, height, fill, outline="#17324c"):
     scale = min(width, height) / 24
     cr.save()
     cr.translate((width - 24 * scale) / 2, (height - 24 * scale) / 2)
@@ -23,7 +23,7 @@ def draw_tool(cr, name, width, height, fill):
         cr.close_path()
         cr.set_source_rgba(*fill)
         cr.fill_preserve()
-        colour(cr, "#17324c")
+        colour(cr, outline)
         cr.stroke()
 
     if name == "Select":
@@ -60,7 +60,7 @@ def draw_tool(cr, name, width, height, fill):
         cr.fill()
         line([(3.4, 7.2), (12, 12), (20.6, 7.2)])
         line([(12, 12), (12, 21.4)])
-        colour(cr, "#17324c")
+        colour(cr, outline)
         cr.stroke()
 
     elif name == "Actor":

@@ -32,6 +32,7 @@ void main() {
 
     def init_model(self, host, report):
         self.init_camera(host)
+        self.block_uploads = None
         self.report = report
         self.subject = None
         self.model_error = ""
@@ -73,6 +74,27 @@ void main() {
         hint = HINT if self.subject else ""
         self.report("3D unavailable · " + error if error else hint)
         self.reset_view()
+
+    def set_blocks(self,pieces):
+        from perspective import block_mesh
+        if self.subject == ('blocks', tuple(pieces)):
+            return
+        self.scene_blocks=pieces
+        points=[]
+        for kit,turn,pos in pieces:
+            a=turn*math.pi/2
+            for data in block_mesh(kit,(0,(),turn,())).values():
+                v=data[:,:3].copy()
+                v[:,0],v[:,2]=v[:,0]*math.cos(a)+v[:,2]*math.sin(a),v[:,2]*math.cos(a)-v[:,0]*math.sin(a)
+                points.append(v+pos)
+        self.subject=None
+        if points:
+            p=np.concatenate(points)
+            self.centre=(p.max(0)+p.min(0))/2
+            self.radius=max(1.,np.linalg.norm(p-self.centre,axis=1).max())
+            self.points=(p-self.centre)/self.radius
+            self.subject=("blocks",tuple(pieces))
+        self.queue_render()
 
     def reset_view(self):
         self.yaw, self.pitch = -0.64, -0.42
@@ -135,10 +157,25 @@ void main() {
                          [0, 0, -1.4, -2.4], [0, 0, -1, 0]]) @ view
 
     def texture(self, kit, mat):
-        if mat not in self.tex:
+        if (kit,mat) not in self.tex:
             w, h, rgba = (1, 1, b"\xff" * 4) if mat is None else kit.texture(first_frame(kit, mat))
-            self.tex[mat] = self.preview.upload(mat, w, h, rgba, None)
-        return self.tex[mat]
+            # Neighbour blocks can be independent linked kits with identical
+            # materials. Only share within one draw in this GL context, with
+            # exact inputs including the material ID used by gped_material.
+            batch = self.block_uploads
+            if batch is None:
+                textures = self.preview.upload(mat, w, h, rgba, None)
+            else:
+                key = mat, w, h, bytes(rgba)
+                if key not in batch:
+                    batch[key] = self.preview.upload(mat, w, h, rgba, None)
+                textures = batch[key]
+            self.tex[kit,mat] = textures
+        return self.tex[kit,mat]
+
+    def texture_names(self):
+        # Each shared pair has a single owner in this preview context.
+        return list(dict.fromkeys(super().texture_names()))
 
     def render(self, *_):
         g = self.gl
@@ -150,10 +187,21 @@ void main() {
         g.Disable(0x0C11)  # scissor
         g.ClearColor(.076, .117, .16, 1)
         g.Clear(0x4100)
-        if self.gpu:
-            kit, _, rid = next(iter(self.gpu))
-            if self.subject != (kit, rid):
+        previous = getattr(self, "rendered_subject", None)
+        if self.subject != previous:
+            # Inspecting a seam from its other side often reuses the same
+            # immutable kits. Keep only a small overlapping set in this GL
+            # context. Ordinary model changes still release all old resources.
+            reuse = False
+            if self.gpu and self.subject and previous and self.subject[0] == previous[0] == "blocks":
+                wanted = {(lib, turn) for lib, turn, _ in self.subject[1]}
+                loaded = {(lib, rid[2]) for lib, _, rid in self.gpu}
+                reuse = (len(self.buffers) <= 512 and len(self.tex) <= 512
+                         and len(wanted | loaded) <= 10 and not wanted.isdisjoint(loaded))
+            if self.gpu and not reuse:
                 self.release_meshes()
+            # Record even the first frame. A second paint should not re-upload it.
+            self.rendered_subject = self.subject
         if not self.subject:
             return True
         try:
@@ -162,7 +210,10 @@ void main() {
             g.UseProgram(self.program)
             self.camera_matrix(self.matrix_for(width, height))
             kit, rid = self.subject
-            self.draw_mesh(kit, "shape", rid, (0, 0, 0), 0)
+            if kit=="blocks":
+                self.block_uploads = {}
+                for lib,t,pos in rid:self.draw_mesh(lib,"block",(0,(),t,()),pos,t*math.pi/2)
+            else:self.draw_mesh(kit, "shape", rid, (0, 0, 0), 0)
         except Exception as exc:
             g.Clear(0x4100)
             self.release_meshes()
@@ -170,6 +221,7 @@ void main() {
             self.model_error = str(exc)
             self.report("3D unavailable · " + self.model_error)
         finally:
+            self.block_uploads = None
             g.BindVertexArray(0)
             g.UseProgram(0)
         return True

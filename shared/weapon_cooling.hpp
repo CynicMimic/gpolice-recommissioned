@@ -1,7 +1,7 @@
 // The light a weapon leaves cooling on a surface and the mark laid under it
 // share these figures, so the two cannot drift apart: the remastered effects
 // (remaster_effects.cpp, docs/WEAPON-EFFECTS.md) draw the hot spot, the laser's
-// scar and a bomb's scorch, and the surface marks (surface_marks.cpp,
+// scar, a bomb's scorch and a missile's explosion, and the surface marks (surface_marks.cpp,
 // docs/MARKS-DESIGN.md) lay the soot under them. The figures are the first
 // game's (gp1/src/render/weapon_fx.c), unchanged.
 #pragma once
@@ -38,6 +38,16 @@ struct Bomb {float reach,spread,rise;unsigned fan,high,rain,fires,patches;float 
 inline constexpr Bomb BOMBS[2]={
     {7400.f,6.6f,7000.f,32,10,12,3,3,3000.f,2400.f,650.f,1.f},
     {14700.f,12.2f,12000.f,44,14,18,5,5,3600.f,2700.f,0.f,.5f}};
+// A missile's or rocket's explosion (spawn_explosion), sized by `size`: 1.25
+// times the half-width of the fireball the original first draws for it. It
+// throws embers and leaves a glow in the air EXPLOSION_GLOW of its size across,
+// at EXPLOSION_GLOW_HEAT, for EXPLOSION_GLOW_MS. On a wall or street it also
+// leaves a scorch (marks::missile_scorch) whose reach is MISSILE_SCORCH of the
+// size: its rays end within the fireball's first size, under that glow, which
+// stands over the scorch EXPLOSION_LIFT of the size off the surface, as a
+// bomb's blast lifts its own (docs/MARKS-DESIGN.md#missile-scorch).
+constexpr float EXPLOSION_GLOW=1.15f,EXPLOSION_GLOW_MS=1900.f,EXPLOSION_GLOW_HEAT=.3f;
+constexpr float MISSILE_SCORCH=.75f,EXPLOSION_LIFT=.012f;
 // The scorch's hot patches and the fires near its middle (spawn_bomb), in the
 // blast's plane: `out` from the centre at angle `turn` about the plane's axes
 // (plane_axes), `size` across, lasting `life` ms from `delay` ms after the blast.

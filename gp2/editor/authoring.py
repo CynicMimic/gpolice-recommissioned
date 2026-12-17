@@ -58,20 +58,36 @@ class Authoring:
         except (ValueError, KeyError, IndexError, TypeError, OSError, struct.error) as exc:
             self.error(exc)
             return False
-        if new != self.p:
-            self.history.append(self.p)
-            self.history = self.history[-80:]
-            self.p = new
-            self.future.clear()
-            self.backup()
+        if new != self.p and not self.record_change(new):
+            return False
         self.refresh()
         return True
 
-    def undo(self, redo):
+    def record_change(self, new):
+        """Publish a validated candidate only after the front end accepts it."""
+        if not self.prepare_change(new):
+            return False
+        self.history.append(self.p)
+        self.history = self.history[-80:]
+        self.p = new
+        self.future.clear()
+        self.backup()
+        return True
+
+    def prepare_change(self, candidate):
+        return True
+
+    def step_history(self, redo):
+        """Stage recovery before moving either stack. The caller refreshes the UI."""
         a, b = (self.future, self.history) if redo else (self.history, self.future)
-        if a:
+        if a and self.prepare_change(a[-1]):
             b.append(self.p)
             self.p = a.pop()
+            return True
+        return False
+
+    def undo(self, redo):
+        if self.step_history(redo):
             self.sync_regions(self.region_id)
             self.refresh()
             self.backup()
@@ -115,6 +131,8 @@ class Authoring:
                 scale = getattr(self, "paint_scale", 0)
 
                 def stamp(p):
+                    if key in p.get("blocks",{}):
+                        raise ValueError("Use the construction browser to edit or replace this block.")
                     if scale == 0:
                         p["cells"][key] = [self.brush, self.turn, self.rise]
                         p.get("details", {}).pop(key, None)

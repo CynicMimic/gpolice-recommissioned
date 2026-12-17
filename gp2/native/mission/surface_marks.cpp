@@ -496,7 +496,8 @@ bool SurfaceMarks::lay(Mark& m,const Frame& frame) {
     std::memcpy(m.centre,laid.centre,sizeof m.centre);
     upload(m);
     if(trace_) {
-        std::cerr<<"[marks] "<<(m.hit.kind==marks::BULLET?"bullet mark":m.hit.kind==marks::LASER?"laser burn":"scorch")
+        std::cerr<<"[marks] "<<(m.hit.kind==marks::BULLET?"bullet mark":m.hit.kind==marks::LASER?"laser burn":
+                                m.hit.kind==marks::MISSILE?"missile scorch":"scorch")
                  <<" for contact "<<m.hit.serial<<" at clock "<<long(frame.now)<<": "<<m.groups.size()<<" group(s), "
                  <<laid.faces<<" face(s), hits "<<m.pattern.hits;
         for(const auto& g:m.groups)std::cerr<<"; k "<<g.k<<", "<<g.nx<<"x"<<g.ny;
@@ -539,11 +540,11 @@ void SurfaceMarks::upload(Mark& m) {
 
 void SurfaceMarks::add(const MarkHit& hit,const Frame& frame) {
     const auto kind=hit.kind;
-    if(kind>marks::SCORCH)return;
+    if(kind>marks::MISSILE || (kind==marks::MISSILE && !(hit.reach>0)))return;
     const double now=frame.now;
     // A round into a hole, or a laser hit within its scar's reach, deepens
     // that mark and restarts its time.
-    if(kind!=marks::SCORCH) {
+    if(kind==marks::BULLET || kind==marks::LASER) {
         const double reach=kind==marks::BULLET?marks::ROUND/2:double(cooling::LASER_SCAR_REACH)*marks::LASER_SIZE;
         for(auto& m:marks_) {
             if(!m.used || m.hit.kind!=kind || m.region!=frame.region || m.pushed>=0)continue;
@@ -581,6 +582,7 @@ void SurfaceMarks::add(const MarkHit& hit,const Frame& frame) {
     for(int k=0;k<3;++k)m.centre[k]=hit.position[k]+hit.scatter[k];     // until it is laid
     if(kind==marks::BULLET)m.pattern=marks::bullet(m.seed);
     else if(kind==marks::LASER)m.pattern=marks::laser(m.seed);
+    else if(kind==marks::MISSILE)m.pattern=marks::missile_scorch(m.seed,hit.reach);
     else layout(m);
     if(lay(m,frame))++stats_.laid;
     else {m.used=false;++stats_.dropped;}
@@ -774,7 +776,7 @@ void SurfaceMarks::draw_embers(const Frame& frame,const GLdouble view[16],const 
         float flicker=1.f,peak=.9f;
         if(m.hit.kind==marks::LASER) {
             peak=1.f;flicker=.9f+.1f*std::sin(t*.027f+cooling::unit(m.seed)*cooling::TAU)*std::sin(t*.011f+1.7f);
-        } else if(m.hit.kind==marks::SCORCH) {
+        } else if(m.hit.kind==marks::SCORCH || m.hit.kind==marks::MISSILE) {
             peak=.95f;flicker=.85f+.15f*std::sin(t*.023f)*std::sin(t*.0091f+1.3f);
         }
         std::uint8_t rgb[3];

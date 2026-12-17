@@ -56,16 +56,21 @@ def overlay_custom_maps(second):
     # the existing Python 3.10 compatibility patch. Never package local caches.
     copy(GP1 / "scripts/play_native.py", second.parent / "gp1/scripts/play_native.py")
     for name in ("GPed", "play", "editor/style.css", "tools/install-app-shortcut.py",
-                 "verification/gped-model-view.py", "verification/gped-qt.py", "verification/gped-map-library.py", "verification/gped-graphics.py", "config/GPoliceWOJ.ini", "examples/gped/relay-shift.gped",
-                 "examples/gped/outer-beacon.gped", "verification/gped-custom-maps.py",
-                 "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
+                 "verification/gped-model-view.py", "verification/gped-qt.py", "verification/gped-map-library.py", "verification/gped-graphics.py", "config/GPoliceWOJ.ini", "examples/gped/relay-shift.gped", "examples/gped/blackout-run.gped",
+                 "examples/gped/motorway-workshop.gped", "examples/gped/outer-beacon.gped", "verification/gped-custom-maps.py",
+                 "verification/gped-blocks.py", "verification/gped-block-catalogue.py", "verification/gped-block-transfer.py",
+                 "verification/gped-block-render.py", "verification/gped-block-parts.py",
+                 "verification/gped-block-qt.py", "verification/gped-motorway.cpp", "verification/gped-block-cities.py",
+                 "verification/evidence/gped-block-transfer-20261214.tsv",
+                 "docs/GPED-BLOCKS.md", "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
         copy(GP2 / name, second / name)
     modules = """
         actors asset_browser asset_thumbnails assets authoring build canvas catalogue condition_operands custom_browser custom_maps custom_ui
         desktop_io display_style districts elevation graphics graphics_ui gtk_assets gtk_views libraries map_library media
+        block_library block_link block_mesh block_checks construction qt_blocks city_actions city_workshop qt_city
         model_view mission opcodes operands orbital pal_action_operands perspective play_debug playview preview_graphics
         preview_lighting private_display project qt_assets qt_common qt_dialogs qt_panels qt_play qt_studio qt_views
-        qt_workspace recovery script_tools shared_action_operands stock_events terrain tool_icons view_units
+        qt_workspace qt_world qt_links qt_results qt_panes qt_commands qt_chrome qt_theme navigation camera_bounds qt_camera qt_camera_input precision qt_precision qt_handles placement qt_placement recovery script_tools shared_action_operands stock_events terrain tool_icons view_units view_colours
         wayland_play widgets window workspace
     """
     for module in modules.split():
@@ -75,7 +80,7 @@ def overlay_custom_maps(second):
         cmake.write("\ninclude(native/mission/gped_preview.cmake)\n")
     sources = """
         mission_files.cpp mission_files.hpp scenario.cpp scenario.hpp session.cpp session.hpp
-        campaign_storage.py mission_loading.py steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
+        campaign_storage.py mission_loading.py world_assets.py collision_assets.py gped_connections.hpp steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
         bloom_catalog.cpp bloom_catalog.hpp bloom_catalog.inc bloom_catalog.py
         display_config.cpp display_config.hpp flight_motion.hpp frame_interpolation.cpp
         frame_interpolation.hpp frame_pacing.cpp frame_pacing.hpp frontend_blur.cpp

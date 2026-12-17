@@ -31,6 +31,8 @@ int golden(const std::string& path) {
         if(word!="case")continue;
         std::uint32_t seed;unsigned hits,k,n,spec,np,nf;double texel,cx,cy;
         head>>kind>>seed>>hits>>texel>>k>>n>>cx>>cy>>spec>>np>>nf;
+        double reach=0;   // a missile's scorch: its reach (17 December 2026)
+        if(kind=="missile")head>>reach;
         std::vector<marks::Spot> patches,fires;
         for(unsigned i=0;i<np+nf;++i) {
             std::getline(in,line);std::istringstream s(line);marks::Spot spot;s>>word>>spot.x>>spot.y>>spot.r;
@@ -44,6 +46,7 @@ int golden(const std::string& path) {
         marks::Pattern p;
         if(kind=="bullet")p=marks::bullet(seed,hits);
         else if(kind=="laser")p=marks::laser(seed,hits);
+        else if(kind=="missile")p=marks::missile_scorch(seed,reach);
         else {
             // The middle patches and fires the game derives from the blast's
             // seed must be the script's (cooling::scorch_patch, scorch_fire).
@@ -308,6 +311,22 @@ void mark_checks() {
             same=std::fabs(scorch->pattern->patches[i].x-(patches[i].x+5))<1e-3 && std::fabs(scorch->pattern->patches[i].y-(patches[i].y+10))<1e-3;
         expect(same,"the scorch's patches lie where the blast's glowed");
     }
+    // Missile scorches keep a ring of their own, eight, so a salvo never
+    // pushes out a bomb's scorch; they never merge, and one with no reach
+    // (no explosion to size it from) is not laid.
+    for(int k=0;k<9;++k){hit(marks::MISSILE,3500+k*1200,12000,1);hits.back().reach=2787.f;}
+    hit(marks::MISSILE,8000,15000,1);
+    step(2100);
+    unsigned missiles=0,missiles_pushed=0,scorches=0;float missile_reach=0;
+    for(const auto& m:marks.list()) {
+        if(m.kind==marks::MISSILE){(m.pushed?missiles_pushed:missiles)+=1;missile_reach=float(m.pattern->reach);}
+        if(m.kind==marks::SCORCH && !m.pushed)++scorches;
+    }
+    expect(missiles==8 && missiles_pushed==1 && scorches==1,"the missile ring keeps 8 scorches without pushing out a bomb's ("+std::to_string(missiles)+" kept, "
+           +std::to_string(missiles_pushed)+" pushed, "+std::to_string(scorches)+" bomb scorch)");
+    expect(missile_reach==2787.f,"a missile's scorch reaches as far as its hit says");
+    expect(marks::KEEP_MS[marks::MISSILE]==120000. && marks::EMBER_MS[marks::MISSILE]==.8*1900.,
+           "a missile's scorch stays 120 s and its embers last 0.8 of its explosion's 1,900 ms glow");
     // Kept time, then the dissolve.
     step(2000+marks::KEEP_MS[marks::BULLET]+marks::DISSOLVE_MS+1);
     unsigned bullets=0;for(const auto& m:marks.list())bullets+=m.kind==marks::BULLET;

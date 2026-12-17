@@ -1,5 +1,7 @@
 """Compile a project into a fresh, disposable native playtest directory."""
+from copy import copy
 import graphics
+import json
 import os
 from pathlib import Path
 import shutil
@@ -22,11 +24,16 @@ class OverlayDisc(MissionDisc):
         self.track=src.track;self.files=src.files
         self.archive=bytearray(src.archive)
         self.entries=dict(k.binding);self.target=k.group
+        self.wide={rid:v[0] for rid,v in changes.items() if hasattr(v[0],"ext")}
         for rid,(data,refs,flags) in changes.items():
             pos=len(self.archive)
             self.archive.extend(struct.pack("<5I",0,len(data),0,flags,len(refs))+data)
             self.archive.extend(struct.pack(f"<{len(refs)}I",*refs))
             self.entries[rid]=(pos,len(data))
+    def resource(self,group,rid):
+        if group==self.target and rid in self.wide:return self.wide[rid]
+        return super().resource(group,rid)
+
     def group(self,g):return self.entries if g==self.target else pal().group(g)
 
 
@@ -55,7 +62,7 @@ def compile_gp2(k,p,changes,stage,sector_skies=None):
     if not p["objects"] and changes.keys()<={k.script_id,k.objective_id}:
         return out
     disc=OverlayDisc(k,changes)
-    unified = p["version"] == 2
+    unified = p["version"] >= 2
     if unified:
         from custom_maps import prepare_custom
         prepare_custom(p, k, disc, out)
@@ -165,14 +172,25 @@ def patch_gp1_mission(k,p,changes,out,campaign=False):
     return out
 
 
-def compile_project(p,stage):
+def compile_project(p,stage,*,progress=None):
     from custom_maps import require_games
     require_games()
     validate(p)
     stage=Path(stage).resolve()
+    if progress:
+        progress("preflight")
     if stage.exists() and any(stage.iterdir()):raise ValueError("Build destination must be empty")
     stage.parent.mkdir(parents=True,exist_ok=True)
+    if p["version"]==3:
+        import subprocess
+        probe=subprocess.run([GP2_BINARY,"--gped-terrain-version"],capture_output=True,timeout=8)
+        if probe.returncode or probe.stdout.strip()!=b"3":
+            raise ValueError("This City requires the GPed v3 terrain importer and matching player. Update both.")
+    if progress:
+        progress("linking")
     k=source(p);bank=linked_assets(p)
+    if progress:
+        progress("linked")
     with tempfile.TemporaryDirectory(dir=stage.parent,prefix=".gped-build-") as temp:
         work=Path(temp)/"package";work.mkdir()
         if k.game == "gp2":
@@ -183,9 +201,50 @@ def compile_project(p,stage):
         return stage/out.name
 
 
-def linked_assets(p):
+class PlacementTerrain:
+    """One completed modular terrain link for an editor's placement checks only."""
+
+    def __init__(self):
+        self.key = self.bank = None
+
+    def fork(self):
+        # The remaining linker appends resources, including during the
+        # second preflight after modal review. Keep every allocation private.
+        result = copy(self.bank)
+        result.changed = self.bank.changed.copy()
+        result.claimed = self.bank.claimed.copy()
+        result.serial = self.bank.serial.copy()
+        return result
+
+    def link(self, k, p, bank, builder):
+        from block_link import PlacementLayout
+        if p["textures"] or any(b["link"] for b in p["blocks"].values()):
+            return bank, builder(k, p, bank)
+
+        def ordered(value):
+            return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+        # Props claim resources and slots before the first cell. Repeated
+        # references reuse both. Any change to first-use order or the terrain
+        # must start with a fresh bank. Script and entities link afterwards.
+        props, lamps = p["props"], p.get("lamps", {})
+        sources = tuple(dict.fromkeys(o["asset"] for o in props.values()))
+        terrain = {n:v for n,v in p.items() if n not in ("script", "objects", "props", "lamps")}
+        layout_key = ordered(terrain), sources
+        key = layout_key, ordered((props, lamps))
+        if self.bank is None or self.bank.target is not k or self.key != key:
+            if self.bank is not None and self.bank.target is k and self.key[0] == layout_key:
+                layout, bank = self.layout, self.fork()
+            else:
+                layout = PlacementLayout()
+            grid = builder(k, p, bank, layout=layout)
+            self.bank, self.grid, self.key, self.layout = bank, grid, key, layout
+        return self.fork(), self.grid
+
+
+def linked_assets(p, *, terrain_cache=None):
     k=source(p);bank=AssetBank(k)
-    if p["version"]==2:
+    if p["version"]>=2:
         from custom_maps import check_objectives
         check_objectives(p,k)
     def replace(rid,pair):
@@ -194,7 +253,14 @@ def linked_assets(p):
     for key,ref in p["textures"].items():bank.texture(*resolve(ref,"TEX"),replace=int(key))
     terrain_edits=("districts","cells","gates","skies","props","details","lamps")
     if k.grid and (p["fill"] is not None or any(p.get(key) for key in terrain_edits)):
-        replace(k.grid_id,rebuild(k,p,bank))
+        builder=rebuild
+        if p["version"]==3:
+            from block_link import rebuild as builder
+        if terrain_cache is not None and p["version"] == 3:
+            bank, grid = terrain_cache.link(k, p, bank, builder)
+        else:
+            grid = builder(k, p, bank)
+        replace(k.grid_id, grid)
     elif not k.grid and k.game=="gp2" and (p["props"] or p.get("orbitals") or "sectors" in p):
         from orbital import rebuild_space, link_backgrounds
         if "sectors" in p:
@@ -219,7 +285,7 @@ def launch_spec(p,stage,replay=None,captures=None,*,profile=None):
         exe=GP2_BINARY
         ini=cfgdir/"GPoliceWOJ.ini"
         graphics.write_ini(ini, values)
-        if p["version"] == 2:
+        if p["version"] >= 2:
             mission = stage / "mission"
             (mission / "custom-hud.txt").write_text(values["Editor.Layout"])
             effects = graphics.combined_effects(values)

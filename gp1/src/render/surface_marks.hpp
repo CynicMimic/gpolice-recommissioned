@@ -50,10 +50,15 @@ struct Laid {
 // fifth, so a scorch may take eight. A hole or a burn is small and takes four
 // (docs/WEAPON-EFFECTS.md#marks-groups, 16 December 2026).
 constexpr unsigned MAX_GROUPS=8,HIT_GROUPS=4;
-constexpr unsigned groups_for(Kind kind) {return kind==SCORCH?MAX_GROUPS:HIT_GROUPS;}
+constexpr unsigned groups_for(Kind kind) {return kind==SCORCH || kind==MISSILE?MAX_GROUPS:HIT_GROUPS;}
 // How far behind a hit the surface is looked for, along the normal, and how
-// far in front of it.
-constexpr double SURFACE_DEPTH=600,SURFACE_FRONT=48;
+// far in front of it. A blast's (a bomb's or a missile's) is looked for as far
+// in front as behind, and the face nearest the blast either way takes it: on
+// Mission 1's pad and on flat roofs the original sets a blast's dome under the
+// surface it draws there (docs/WEAPON-EFFECTS.md#marks-blast-front, 17 December 2026).
+constexpr double SURFACE_DEPTH=600,SURFACE_FRONT=48,BLAST_FRONT=SURFACE_DEPTH;
+constexpr bool blast(Kind kind) {return kind==SCORCH || kind==MISSILE;}
+constexpr double front_for(Kind kind) {return blast(kind)?BLAST_FRONT:SURFACE_FRONT;}
 // The slack a face's own texel coordinates may miss a group's map by and still
 // lie on its grid, in texels; and the least share of the texture's period
 // allowed besides (the engine's screen corners are whole pixels and its depths

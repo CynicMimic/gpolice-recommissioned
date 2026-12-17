@@ -209,9 +209,21 @@ def qt_check(project):
         assert win.dock is None and win.isVisible() and win.isWindow()
         frame(win.model)
     assert browser.current.ref == chosen
-    for kind in ("Block", "Target"):
-        other = w.browse(kind)
-        assert not other.model.isVisible() and not other.image.pixmap().isNull()
+    # A combined City has the independent textured construction viewer.
+    blocks = w.browse("Block")
+    deadline = time.monotonic() + 70
+    while blocks.index is None and time.monotonic() < deadline:
+        pump()
+    assert blocks.index is not None, blocks.info.text()
+    blocks.query.setText("W-M1/36")
+    blocks.refresh()
+    blocks.best()
+    pump()
+    assert blocks.isFloating() and blocks.viewer.isVisible()
+    frame(blocks.viewer)
+    blocks.close()
+    other = w.browse("Target")
+    assert not other.model.isVisible() and not other.image.pixmap().isNull()
     other.apply()
     assert other.mode == "TEX" and other.index.matches == 61938
     assert original == w.p and (eye == camera.eye).all()

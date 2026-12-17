@@ -118,8 +118,12 @@ def exercise(play, output):
     assert not w.selection
     assert not available()
     blocks = w.browse("Block")
+    assert w.scope=="Objects" and not blocks.use.isEnabled()
+    w.enter_scope("Cells")
+    blocks.pick(next(iter(w.p["cells"])))
     assert blocks.use.isEnabled()
     blocks.apply()
+    w.set_tool("Select")
     for kind in ("SHP", "actor"):
         browser = w.browse(kind)
         for i in range(min(len(browser.index.visible), 50)):
@@ -199,7 +203,11 @@ def exercise(play, output):
     pump()
     print("Orbital, authoring dialogs and graphics Apply passed", flush=True)
     if play:
+        w.swap_panes("3d", "front")
+        w.show_views("Pair", "side")
+        pump()
         start = w.layout_spec()
+        assert w.visible_keys() == ("front", "side")
         dialog(lambda d: d.done(2))
         w.library()
         try:
@@ -209,6 +217,8 @@ def exercise(play, output):
             )
             wait(lambda: bool(w.debug.data) or not w.process, 50)
             assert w.process and w.debug.data, w.statusBar().currentMessage()
+            assert w.mode == "Single" and w.active == "3d"
+            assert w.pane_order == tuple(start["order"])
             run = w.run_dir
             ini = (run / "run/home/config/GPoliceWOJ.ini").read_text()
             assert "GammaCorrection = +2" in ini and w.trace.count()
@@ -224,12 +234,19 @@ def exercise(play, output):
         assert not run.exists() and not w.process and w.game_stack.currentWidget() is cam
         assert w.mode == start["mode"] and w.active == start["active"] and w.p == initial
         assert w.selected == "approach" and not cam.failure
+        assert w.pane_order == tuple(start["order"]) and w.visible_keys() == ("front", "side")
+        w.show_views("Four", "3d")
+        pump()
+        assert w.rows[1].widget(1) is w.frames["3d"] and cam.isValid()
+        print("Custom grid, elevation pair, embedded Play, restart and restore passed", flush=True)
     w.close()
     pump()
     reopened = Studio(load(path), path)
     reopened.show()
     pump(0.4)
     assert reopened.mode == "Four" and reopened.graphics["Graphics.GammaCorrection"] == "+2"
+    if play:
+        assert reopened.pane_order == tuple(start["order"])
     reopened.close()
     pump()
     print("Qt workspace passed", flush=True)

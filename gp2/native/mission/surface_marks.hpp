@@ -1,6 +1,6 @@
 // Bullet holes and burn marks on the city's surfaces ([Graphics] Effects = low
 // and medium; docs/MARKS-DESIGN.md, docs/WEAPON-EFFECTS.md#marks). Each world
-// contact of a cannon round, a laser or a bomb leaves soot drawn in the texels
+// contact of a cannon round, a laser, a bomb or a missile leaves soot drawn in the texels
 // of the surface it lies on; the remastered effects' cooling light covers it,
 // and the mark's ember texels go out last.
 //
@@ -24,8 +24,8 @@
 namespace woj::mission {
 // One world contact that leaves a mark (session.cpp fills Panel::marks).
 struct MarkHit {
-    std::uint8_t kind=0;            // marks::BULLET, LASER or SCORCH
-    std::uint8_t type=0;            // the weapon's type: laser 10, 12, 16, 24; bomb 11, 12, 2
+    std::uint8_t kind=0;            // marks::BULLET, LASER, SCORCH or MISSILE
+    std::uint8_t type=0;            // the weapon's type: laser 10, 12, 16, 24; bomb 11, 12, 2; a missile's
     double position[3]{};           // world units: where the round's collision box touched
     float normal[3]{};              // unit, from the collision
     float path[3]{};                // the round's direction of travel (zero: none)
@@ -33,6 +33,9 @@ struct MarkHit {
     // by the original across the surface: the move along it (zero: none). The
     // mark lies there, or at the contact when nothing lies under the spike.
     float scatter[3]{};
+    // A missile's scorch: its reach, cooling::MISSILE_SCORCH of its
+    // explosion's size (docs/MARKS-DESIGN.md#missile-scorch).
+    float reach=0;
     std::uint32_t serial=0;         // order of the contacts; seeds the pattern
 };
 

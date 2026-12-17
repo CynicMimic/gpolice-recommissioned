@@ -42,6 +42,8 @@ int golden(const std::string& path) {
         if(word!="case")continue;
         std::uint32_t seed;unsigned hits,k,n,spec,np,nf;double texel,cx,cy;
         head>>kind>>seed>>hits>>texel>>k>>n>>cx>>cy>>spec>>np>>nf;
+        double reach=0;   // a missile's scorch: its reach (17 December 2026)
+        if(kind=="missile")head>>reach;
         std::vector<Spot> patches,fires;
         for(unsigned i=0;i<np+nf;++i) {
             std::getline(in,line);std::istringstream s(line);Spot spot;s>>word>>spot.x>>spot.y>>spot.r;
@@ -55,6 +57,7 @@ int golden(const std::string& path) {
         Pattern p;
         if(kind=="bullet")p=bullet(seed,hits);
         else if(kind=="laser")p=laser(seed,hits);
+        else if(kind=="missile")p=missile_scorch(seed,reach);
         else {
             std::vector<Spot> own_patches,own_fires;
             scorch_layout(cooling::BOMBS[spec],seed,own_patches,own_fires);
@@ -169,6 +172,33 @@ void laying() {
         laid=lay(faces,bullet(1),contact,n,28);
         expect(laid.groups.empty(),"a floor 900 units below: out of reach");
     }
+    // A blast under the surface the engine draws, as on Mission 1's pad: a
+    // bomb's or a missile's scorch takes the surface in front of it, a round's
+    // hole does not. A blast between a street and something above it takes
+    // the nearer; a surface more than BLAST_FRONT in front is out of reach
+    // (17 December 2026).
+    {
+        std::vector<Face> faces;plane(faces,1,0,-4000,-4000,8,1000,3,64,1);
+        const double contact[3]={0,-120,0};const float n[3]={0,1,0};
+        Laid laid=lay(faces,missile_scorch(6,4332.2314453125),contact,n,60);
+        expect(laid.groups.size()==1 && std::fabs(laid.depth+120)<1e-6 && std::fabs(laid.centre[1])<1e-6,
+               "pad: a missile's scorch under the drawn surface lies on it ("+std::to_string(laid.depth)+")");
+        laid=lay(faces,scorch(3,cooling::BOMBS[0].reach,{},{}),contact,n,60);
+        expect(laid.groups.size()==1 && std::fabs(laid.depth+120)<1e-6,"pad: a bomb's scorch under the drawn surface lies on it");
+        laid=lay(faces,bullet(3),contact,n,28);
+        expect(laid.groups.empty() && laid.why.find("the nearest on its line lies 120 in front")!=std::string::npos,
+               "pad: a round under the surface lays nothing and says where it is ("+laid.why+")");
+        plane(faces,1,500,-4000,-4000,8,1000,4,64,1);
+        const double street[3]={0,200,0};
+        laid=lay(faces,missile_scorch(6,4332.2314453125),street,n,60);
+        expect(!laid.groups.empty() && laid.groups[0].texture==3 && std::fabs(laid.depth-200)<1e-6,
+               "a blast 200 over the street and 300 under a roof: the street takes it ("+std::to_string(laid.depth)+")");
+        std::vector<Face> high;plane(high,1,700,-4000,-4000,8,1000,3,64,1);
+        const double low[3]={0,0,0};
+        laid=lay(high,missile_scorch(6,4332.2314453125),low,n,60);
+        expect(laid.groups.empty() && BLAST_FRONT==SURFACE_DEPTH && laid.why.find("lies 700 in front")!=std::string::npos,
+               "a surface 700 in front of a blast is out of reach ("+laid.why+")");
+    }
     // A hit on a craft: a moving model's face lies between the hit and the
     // street under it. A moving face below the street does not stop it.
     {
@@ -197,6 +227,9 @@ void laying() {
         const Laid hole=lay(small,bullet(5),contact,n,28);
         expect(groups_for(BULLET)==4 && groups_for(LASER)==4 && hole.groups.size()==groups_for(BULLET) && hole.overflow,
                "a hole over sixteen textures: four groups and the rest through the first ("+std::to_string(hole.groups.size())+")");
+        const Laid missile=lay(faces,missile_scorch(4,4332.2314453125),contact,n,60);
+        expect(groups_for(MISSILE)==8 && missile.groups.size()==groups_for(MISSILE),
+               "a missile's scorch over sixteen textures: eight groups, as a bomb's ("+std::to_string(missile.groups.size())+")");
     }
     // Faces carried back from the screen: corners off by up to 6 world
     // units. The tiles still form one grid, within the slack.
@@ -380,6 +413,15 @@ void module() {
     gp_surface_marks_stats_read(&s);
     expect(s.laid==2 && !gp_surface_marks_live(),"a hit on a model leaves no mark");
     expect(report.count==reports+1 && !report.found,"and finds no surface: it stands where the original put it");
+    // A missile's scorch: taken only with a reach, laid a frame later and
+    // reported, so its explosion's glow can stand over it.
+    gp_mark_hit m=h;m.kind=GP_MARK_MISSILE;m.reach=0;
+    expect(!gp_surface_marks_hit(&m),"a missile's scorch with no reach is not taken");
+    m.reach=4332.f;m.seed=91;
+    frame(300,&m);frame(316,nullptr);
+    gp_surface_marks_stats_read(&s);
+    expect(s.laid==3 && report.kind==GP_MARK_MISSILE && report.seed==91 && report.found && on_street(report.point),
+           "a missile's scorch is laid on the street and its surface reported ("+std::to_string(s.laid)+" laid)");
     gp_surface_marks_configure(0);
 }
 } // namespace

@@ -4,15 +4,22 @@ import struct
 from functools import lru_cache
 import cairo
 from media import CELL,u16,resolve
-from terrain import block_preview,cell_value,location,detail_key
+from terrain import view_cell,display_cell,block_preview,cell_value,location,detail_key
 from assets import bounds
 from world_assets import COMPACT_GROUND,COMPACT_LOD
 import view_units as ui
+from view_colours import ORIGINAL_PLAN
 
 PALETTE={"player":"#f3c56c","actor":"#ed9476","point":"#7bcada","prop":"#c5c59a","gate":"#af99de","lamp":"#d9f6a2","compound":"#aca9e8"}
-def colour(cr,hexcode,alpha=1):
+
+
+@lru_cache(maxsize=256)
+def rgb(hexcode):
     c=hexcode.lstrip("#")
-    cr.set_source_rgba(*[int(c[i:i+2],16)/255 for i in (0,2,4)],alpha)
+    return tuple(int(c[i:i+2],16)/255 for i in (0,2,4))
+
+def colour(cr,hexcode,alpha=1):
+    cr.set_source_rgba(*rgb(hexcode),alpha)
 
 def text_at(cr,x,y,label,size=11,color="#a3b6b8",bold=False):
     colour(cr,color);cr.select_font_face("sans",cairo.FONT_SLANT_NORMAL,cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
@@ -30,29 +37,53 @@ def footprint(k,rid):
     return [i*scale for i in b]
 
 @lru_cache(maxsize=320)
-def tile_image(k,tile,detail=()):
+def tile_image(k,tile,detail=(),palette=ORIGINAL_PLAN):
+    # The palette is part of the bounded cache key. Keep the catalogue and
+    # GTK renderer independent of the active Qt workspace.
+    ground = rgb(palette.ground)
+    fill = rgb(palette.building)
+    edge = rgb(palette.outline)
     side=256;surf=cairo.ImageSurface(cairo.FORMAT_RGB24,side,side);cr=cairo.Context(surf)
-    colour(cr,"#19272c");cr.paint()
+    colour(cr,palette.ground);cr.paint()
     roads,stamps=block_preview(k,tile,detail)
-    for (x,z),(base,turn,height,*_) in roads.items():
-        tone=.14+(abs(base*7)%9)/150
-        cr.set_source_rgb(tone*.78,tone,tone*1.06);cr.rectangle(x*32,(7-z)*32,32.2,32.2);cr.fill()
-        if base in (*range(18,24),*range(25,34)):
+    for (x,z),(base,turn,height,upper,ut,uy) in roads.items():
+        tone=(abs(base*7)%9)/150
+        if palette is ORIGINAL_PLAN:
+            tone += .14
+            cr.set_source_rgb(tone*.78,tone,tone*1.06)
+        else:
+            if palette.light:
+                tone = 0 if base in (0, 1) else -.5*tone
+            cr.set_source_rgb(ground[0]+tone, ground[1]+tone, ground[2]+tone)
+        cr.rectangle(x*32,(7-z)*32,32.2,32.2);cr.fill()
+        if upper:
+            cr.save();cr.translate(x*32+16,(7-z)*32+16);cr.rotate(ut*math.pi/2)
+            colour(cr,palette.bridge);cr.rectangle(-12,-16,24,32);cr.fill();cr.restore()
+        if 2<=base<=40:
             cr.save();cr.translate(x*32+16,(7-z)*32+16);cr.rotate(turn*math.pi/2)
-            colour(cr,"#101e24");cr.rectangle(-7,-16,14,32);cr.fill()
-            colour(cr,"#576568");cr.set_line_width(.65);cr.set_dash([3,4]);cr.move_to(0,-16);cr.line_to(0,16);cr.stroke();cr.restore()
+            colour(cr,palette.road);cr.rectangle(-7,-16,14,32);cr.fill()
+            colour(cr,palette.lane);cr.set_line_width(.65);cr.set_dash([3,4]);cr.move_to(0,-16);cr.line_to(0,16);cr.stroke();cr.restore()
     for rid,(x,y,z,angle) in stamps:
         b=footprint(k,rid)
         if not b or b[4]-b[1]<450 or b[3]-b[0]<128:continue
         cr.save();cr.translate(x*side/CELL,side-z*side/CELL);cr.rotate(angle*math.tau/65536)
         f=side/CELL;h=max(0,min(.19,(b[4]-b[1])/175000))
         cr.rectangle(b[0]*f,-b[5]*f,max(.9,(b[3]-b[0])*f),max(.9,(b[5]-b[2])*f))
-        cr.set_source_rgb(.19+h,.25+h,.26+h);cr.fill_preserve()
-        cr.set_source_rgb(.32+h,.39+h,.38+h);cr.set_line_width(.7);cr.stroke();cr.restore()
+        if palette is ORIGINAL_PLAN:
+            cr.set_source_rgb(.19+h,.25+h,.26+h);cr.fill_preserve()
+            cr.set_source_rgb(.32+h,.39+h,.38+h)
+        else:
+            if palette.light:
+                h = -h
+            cr.set_source_rgb(fill[0]+h,fill[1]+h,fill[2]+h);cr.fill_preserve()
+            cr.set_source_rgb(edge[0]+h,edge[1]+h,edge[2]+h)
+        cr.set_line_width(.7);cr.stroke();cr.restore()
     return surf
 
 
 class PlanView:
+    colours = ORIGINAL_PLAN
+
     def init_plan(self, host):
         self.host=host;self.zoom=.00055;self.cx=0;self.cz=0;self.drag=None;self.hover=None;self.pending_fit=True
 
@@ -77,7 +108,8 @@ class PlanView:
     def draw(self,_w,cr):
         if self.pending_fit:self.fit()
         h=self.host;k=h.k;w=self.get_allocated_width();height=self.get_allocated_height()
-        colour(cr,"#101b21");cr.paint()
+        palette = self.colours
+        colour(cr,palette.background);cr.paint()
         if k is None:return False
         r=h.region();reg=h.region_id
         if r and h.visible["Terrain"]:
@@ -85,27 +117,41 @@ class PlanView:
             for j in range(r.columns*r.rows):
                 x,y=self.screen(r.x+(j%r.columns)*CELL,r.z+(r.rows-j//r.columns)*CELL)
                 if x>w or x+side<0 or y>height or y+side<0:continue
-                tile,turn,level=cell_value(k,h.p,reg,j,h.regions)
+                tile,turn,level,detail=view_cell(h,j)
+                source,tile,variant=display_cell(k,tile,detail)
                 cr.save();cr.translate(x+side/2,y+side/2);cr.rotate(turn*math.pi/2)
-                cr.scale(side/256,side/256);cr.set_source_surface(tile_image(k,tile,detail_key(h.p,reg,j)),-128,-128)
+                cr.scale(side/256,side/256);cr.set_source_surface(tile_image(source,tile,variant,palette),-128,-128)
                 cr.rectangle(-128,-128,256,256);cr.fill();cr.restore()
                 if level:
                     colour(cr,"#fdbe70" if level>0 else "#496cb6",min(.45,.08*abs(level)))
                     cr.rectangle(x,y,side,side);cr.fill()
-                if side>ui.size(86):text_at(cr,x+ui.size(4),y+ui.size(13),str(tile),ui.size(9),"#8a9b9c")
+                if side>ui.size(86):
+                    name = h.p.get("blocks",{}).get(f"{reg}/{j}",{}).get("recipe",{}).get("source",str(tile))
+                    ink = palette.ink if palette.light else palette.lettering
+                    text_at(cr,x+ui.size(4),y+ui.size(13),name,ui.size(9),
+                            "#8a9b9c" if palette is ORIGINAL_PLAN else ink)
         if h.grid_on:
             step=h.snap or 16384
             while step*self.zoom<19:step*=2
             left,top=self.world(0,0);right,bottom=self.world(w,height)
-            cr.set_line_width(.7);colour(cr,"#74929e",.24)
-            for x in range((left//step)*step,right+step,step):
-                xx=self.screen(x,0)[0];cr.move_to(xx,0);cr.line_to(xx,height)
-            for z in range((bottom//step)*step,top+step,step):
-                yy=self.screen(0,z)[1];cr.move_to(0,yy);cr.line_to(w,yy)
-            cr.stroke()
+            # Draw the same snapped coordinates at two strengths. Keep
+            # roads and heights visible through the light wire grid.
+            weights = (.41, .80) if palette.light else (.15, .25)
+            if palette is ORIGINAL_PLAN:
+                weights = (.24,)
+            cr.set_line_width(.7 if palette is ORIGINAL_PLAN else 1)
+            for major, opacity in enumerate(weights):
+                colour(cr, palette.grid, opacity)
+                for i in range(left//step, right//step+1):
+                    if len(weights) == 1 or (i%4 == 0) == major:
+                        xx=self.screen(i*step,0)[0];cr.move_to(xx,0);cr.line_to(xx,height)
+                for i in range(bottom//step, top//step+1):
+                    if len(weights) == 1 or (i%4 == 0) == major:
+                        yy=self.screen(0,i*step)[1];cr.move_to(0,yy);cr.line_to(w,yy)
+                cr.stroke()
         if r:
             x,y=self.screen(r.x,r.z+r.rows*CELL);cr.rectangle(x,y,r.columns*CELL*self.zoom,r.rows*CELL*self.zoom)
-            colour(cr,"#689395");cr.set_line_width(1.3);cr.stroke()
+            colour(cr,palette.bounds);cr.set_line_width(1.3);cr.stroke()
         if not r and h.visible["Terrain"]:
             from orbital import layout
             from space_assets import orbital_radius
@@ -114,18 +160,19 @@ class PlanView:
                 if "sectors" in h.p:radius=orbital_radius(radius)
                 x, y = self.screen(sector["x"]-radius,sector["z"]+radius)
                 side = 2*radius*self.zoom
-                colour(cr,"#689395");cr.set_line_width(1.3)
+                colour(cr,palette.bounds);cr.set_line_width(1.3)
                 if "sectors" in h.p:cr.arc(x+side/2,y+side/2,side/2,0,math.tau)
                 else:cr.rectangle(x,y,side,side)
                 cr.stroke()
-                if h.labels_on:text_at(cr,x+4,y+13,f"Sector {i+1}",10)
+                if h.labels_on:text_at(cr,x+4,y+13,f"Sector {i+1}",10,palette.ink if palette.light else palette.lettering)
+        if r and getattr(h,"construction",None):h.construction.overlay(self,cr)
         if h.visible["Links"]:
             for a,b in h.links:
                 if a not in h.scene or b not in h.scene:continue
                 a,b=h.scene[a],h.scene[b]
                 if not h.shown(a) or not h.shown(b):continue
                 x,y=self.screen(a["x"],a["z"]);xx,yy=self.screen(b["x"],b["z"])
-                colour(cr,"#91c6c1",.67);cr.set_line_width(1.5);cr.set_dash([5,4]);cr.move_to(x,y);cr.line_to(xx,yy);cr.stroke();cr.set_dash([])
+                colour(cr,palette.link,.67);cr.set_line_width(1.5);cr.set_dash([5,4]);cr.move_to(x,y);cr.line_to(xx,yy);cr.stroke();cr.set_dash([])
                 aa=math.atan2(yy-y,xx-x);cr.move_to(xx,yy)
                 cr.line_to(xx-9*math.cos(aa-.45),yy-9*math.sin(aa-.45));cr.line_to(xx-9*math.cos(aa+.45),yy-9*math.sin(aa+.45));cr.fill()
         labels = []
@@ -137,20 +184,23 @@ class PlanView:
         self.draw_labels(cr, labels)
         if self.drag and self.drag[0]=="box" and self.hover:
             _,left,top,_=self.drag;right,bottom=self.screen(*self.hover)
-            colour(cr,"#82c9d3",.18);cr.rectangle(left,top,right-left,bottom-top);cr.fill_preserve()
-            colour(cr,"#82c9d3");cr.set_line_width(1.5);cr.stroke()
+            box = "#82c9d3" if palette is ORIGINAL_PLAN else palette.selection or palette.link
+            colour(cr,box,.18);cr.rectangle(left,top,right-left,bottom-top);cr.fill_preserve()
+            colour(cr,box);cr.set_line_width(1.5);cr.stroke()
         if h.tool=="Paint" and self.hover and r:
             hit=location(h.regions,*self.hover)
             if hit and hit[0]==reg:
                 j=hit[1];x,y=self.screen(r.x+(j%r.columns)*CELL,r.z+(r.rows-j//r.columns)*CELL)
                 size=CELL//(1,4,8)[getattr(h,"paint_scale",0)]
                 x,y=self.screen((self.hover[0]//size)*size,(self.hover[1]//size+1)*size)
-                colour(cr,"#68b9ff",.25);cr.rectangle(x,y,size*self.zoom,size*self.zoom);cr.fill_preserve();colour(cr,"#68b9ff");cr.stroke()
+                preview = "#68b9ff" if palette is ORIGINAL_PLAN else palette.link
+                colour(cr,preview,.25);cr.rectangle(x,y,size*self.zoom,size*self.zoom);cr.fill_preserve()
+                colour(cr,preview);cr.stroke()
         scale=16384
         while scale*self.zoom<ui.size(55):scale*=2
-        sw=scale*self.zoom;colour(cr,"#122027",.9);cr.rectangle(ui.size(8),height-ui.size(36),sw+ui.size(22),ui.size(29));cr.fill()
-        text_at(cr,ui.size(16),height-ui.size(20),f"{scale:,} units",ui.size(10))
-        colour(cr,"#acbdba");cr.set_line_width(ui.factor);cr.move_to(ui.size(16),height-ui.size(15));cr.rel_line_to(sw,0);cr.stroke()
+        sw=scale*self.zoom;colour(cr,palette.legend,.9);cr.rectangle(ui.size(8),height-ui.size(36),sw+ui.size(22),ui.size(29));cr.fill()
+        text_at(cr,ui.size(16),height-ui.size(20),f"{scale:,} units",ui.size(10),palette.lettering)
+        colour(cr,"#acbdba" if palette is ORIGINAL_PLAN else palette.lettering);cr.set_line_width(ui.factor);cr.move_to(ui.size(16),height-ui.size(15));cr.rel_line_to(sw,0);cr.stroke()
         return False
     def marker(self,cr,key,o,labels):
         x,y=self.screen(o["x"],o["z"]);kind=o.get("kind","prop");selected=key in self.host.selection
@@ -168,9 +218,9 @@ class PlanView:
         elif kind in ("point","gate"):
             cr.move_to(0,-size-1);cr.line_to(size+1,0);cr.line_to(0,size+1);cr.line_to(-size-1,0);cr.close_path()
         else:cr.rectangle(-5,-5,10,10)
-        colour(cr,col);cr.fill_preserve();colour(cr,"#10191c");cr.set_line_width(1.25);cr.stroke();cr.restore()
+        colour(cr,col);cr.fill_preserve();colour(cr,self.colours.ink);cr.set_line_width(1.25);cr.stroke();cr.restore()
         if selected:
-            colour(cr,col);cr.set_line_width(1.5);cr.arc(0,0,12,0,math.tau);cr.stroke()
+            colour(cr,self.colours.selection or col);cr.set_line_width(1.5);cr.arc(0,0,12,0,math.tau);cr.stroke()
         if selected or (self.host.labels_on and (kind=="player" or key in self.host.p["objects"] or key in self.host.p["props"])):
             labels.append((x, y, o["name"][:35], col, selected))
         cr.restore()
@@ -194,7 +244,7 @@ class PlanView:
                 if any(abs(top-oy) < 20 and left < ox+ow+2 and left+width+2 > ox for ox, oy, ow in occupied):
                     continue
                 occupied.append((left, top, width))
-                colour(cr, "#101b21", .92)
+                colour(cr, self.colours.background if self.colours is ORIGINAL_PLAN else self.colours.legend, .92)
                 cr.rectangle(left, top, width, 19)
                 cr.fill()
                 text_at(cr, left + 6, top + 13, name, 11, col, selected)

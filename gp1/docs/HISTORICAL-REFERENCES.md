@@ -49,6 +49,11 @@ SHA-256 `8d6636fba3e2794a3e923af16347a37935569ea7bd0648d4bb405abccc44fe86`.
 
 SHA-256 `827e6df0320b0d8f514f552c3d2bcd52ca78b100cc386356ffa3ff94efb97ad9`.
 
+<a id="ref-269989f00617"></a>
+**`../gp2/docs/DEBUG-TOOLS.md`**
+
+SHA-256 `aaf9a9c54f9c6c47b7a9d9308c356c3d768e99a43410bf1357ad916d2bb1e04e`.
+
 <a id="ref-4829cd5aa34a"></a>
 **`../gp2/docs/DEVELOPMENT.md#blur-intensity`**
 
@@ -103,6 +108,11 @@ SHA-256 `cdcd188f33f6ca18ffe31f2d0aae90fd64c6fd057584d1de54e53e19e3970309`.
 **`../gp2/docs/MARKS-DESIGN.md`**
 
 SHA-256 `cb08c367e38ab3a8670425bd7d672202b15393c28ff309e628dc2ca175d97e6a`.
+
+<a id="ref-d0dbc1d6277a"></a>
+**`../gp2/docs/MARKS-DESIGN.md#missile-scorch`**
+
+SHA-256 `bb53aaad10c4737759331f5f0e65ff04c7b4b6e2b89c8aaad5fa7102178aab0b`.
 
 <a id="ref-5d3125084c02"></a>
 **`../gp2/docs/MARKS-DESIGN.md#spike-on-surface`**
@@ -302,6 +312,11 @@ SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
 **`docs/DEVELOPMENT.md#missile-flight-installed-20261215`**
 
 SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
+
+<a id="ref-baf9ded4bac5"></a>
+**`docs/DEVELOPMENT.md#missile-scorch-installed-20261217`**
+
+SHA-256 `751f31dd8841b63711ffa4b36fa3b690173a71ef9c7ece87cd102554f6b1ecbb`.
 
 <a id="ref-bfa023de3a81"></a>
 **`docs/DEVELOPMENT.md#published-20261214`**
@@ -767,6 +782,11 @@ SHA-256 `bf0c9d9eb5954b70796d4df361382b585ea49ac32b77c28afd1b6b6dd2a29d7b`.
 **`evidence/demo-transport-20261103.json`**
 
 SHA-256 `1bc65a3f10462c5788b8f651a76089a65d763b04dcc61df11e7d5579d8ce15ef`.
+
+<a id="ref-83eccd9a7b48"></a>
+**`evidence/demo-world-replay-20261204.json`**
+
+SHA-256 `817dd2a94cdde75a4e6025660f09d0abb1099985c4e2b9691a9d72b492f05968`.
 
 <a id="ref-8a62592a68d3"></a>
 **`evidence/dialog-x11-result.json`**

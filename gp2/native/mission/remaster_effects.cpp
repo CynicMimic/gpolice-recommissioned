@@ -565,8 +565,18 @@ bool RemasterEffects::effect(const MeshEffect& e,int model,bool camera_facing) {
     const bool blast_known=e.bomb_blast && std::any_of(blasts_.begin(),blasts_.end(),[&](const Blast& b){
         const double d[3]={origin[0]-b.origin[0],origin[1]-b.origin[1],origin[2]-b.origin[2]};
         return d[0]*d[0]+d[1]*d[1]+d[2]*d[2]<double(BLAST_PART_REACH)*BLAST_PART_REACH;});
-    if(fresh && after==FIRE && !blast_known && event_new(EVENT_FIRE,origin,SPRITE_HALF*size*first_size,400))
-        spawn_explosion(origin,SPRITE_HALF*size*first_size*1.25f,seed);
+    if(fresh && after==FIRE && !blast_known) {
+        const float blast=explosion_size(model,e.start_scale);
+        // A missile's blast on a wall or street: its explosion stands over
+        // its scorch, lifted off the surface as a bomb's blast lifts its own
+        // (docs/MARKS-DESIGN.md#missile-scorch).
+        double at[3]={origin[0],origin[1],origin[2]};
+        if(e.surface_blast) {
+            const double n[3]={e.surface_normal.x,e.surface_normal.y,e.surface_normal.z},lift=double(cooling::EXPLOSION_LIFT*blast);
+            at[0]=e.blast_at.x+n[0]*lift;at[1]=e.blast_at.y+n[1]*lift;at[2]=e.blast_at.z+n[2]*lift;
+        }
+        if(event_new(EVENT_FIRE,at,SPRITE_HALF*size*first_size,400))spawn_explosion(at,blast,seed);
+    }
     if(after==THROWN && (e.velocity[0] || e.velocity[1] || e.velocity[2])) {
         Thrown t;std::memcpy(t.origin,origin,sizeof origin);
         for(int k=0;k<3;++k)t.vel[k]=float(e.velocity[k])/256.f;   // units per millisecond
@@ -1120,7 +1130,8 @@ void RemasterEffects::spawn_explosion(const double origin[3],float size,std::uin
     }
     Particle* q=particle_new();if(!q)return;
     std::memcpy(q->origin,origin,sizeof q->origin);
-    q->kind=P_AFTERGLOW;q->palette=GP_FX_PALETTE_FIRE;q->heat=.3f;q->size=size*1.15f;q->life=1900;q->born=now_;q->seed=seed;
+    q->kind=P_AFTERGLOW;q->palette=GP_FX_PALETTE_FIRE;q->heat=cooling::EXPLOSION_GLOW_HEAT;q->size=size*cooling::EXPLOSION_GLOW;
+    q->life=cooling::EXPLOSION_GLOW_MS;q->born=now_;q->seed=seed;
 }
 // weapon_fx.c spawn_bomb(): what a bomb's blast throws and leaves.
 void RemasterEffects::spawn_bomb(const Blast& b,std::uint32_t seed) {

@@ -343,7 +343,7 @@ def objective_label(game, text):
 
 def script_bytes(k, project, objects, actor_models=None):
     """Retain class-private donor records and original resource relocations."""
-    unified = project["version"] == 2
+    unified = project["version"] >= 2
     offsets = k.records
     # The first four native records are the two event references and the
     # camera helpers. Build the remainder from authored placements only.

@@ -25,7 +25,18 @@ typedef struct {
     int32_t eye[3];float c[9];
     float near_z,far_z,focal_x,focal_y,origin_x,origin_y,depth_k;
 } gp_marks_view;
-enum { GP_MARK_BULLET=0, GP_MARK_LASER=1, GP_MARK_SCORCH=2 };
+/* A missile's scorch (GP_MARK_MISSILE) is the scorch's rules with no patches
+ * or fires, sized by its reach (docs/WEAPON-EFFECTS.md#missile-scorch). */
+enum { GP_MARK_BULLET=0, GP_MARK_LASER=1, GP_MARK_SCORCH=2, GP_MARK_MISSILE=3 };
+/* A missile's scorch reaches GP_MARK_MISSILE_SCORCH of its explosion's size
+ * (spawn_explosion's), and the glow the explosion leaves, which lasts
+ * GP_MARK_EXPLOSION_GLOW_MS, stands over it GP_MARK_EXPLOSION_LIFT of that
+ * size off the surface. They are cooling::MISSILE_SCORCH, EXPLOSION_LIFT and
+ * EXPLOSION_GLOW_MS of the shared weapon_cooling.hpp, which surface_marks.cpp
+ * checks they match. */
+#define GP_MARK_MISSILE_SCORCH .75f
+#define GP_MARK_EXPLOSION_LIFT .012f
+#define GP_MARK_EXPLOSION_GLOW_MS 1900
 /* A scorch's spec: the 500 kg bomb's (BMB-500), the 1000 kg bomb's
  * (BMB-1000), or a cluster bomblet's. */
 enum { GP_MARK_BOMB500=0, GP_MARK_BOMB1000=1, GP_MARK_BOMBLET=2 };
@@ -34,7 +45,8 @@ typedef struct {
     int32_t origin[3];      /* where the effect stands, in world units */
     float normal[3];        /* the hit's normal (the shape's Z axis) */
     uint32_t seed;          /* the effect's seed: the same seed gives the same mark */
-    float reach;            /* a bomblet's scorch: the mark's reach (its disc / 0.55) */
+    float reach;            /* a bomblet's scorch: the mark's reach (its disc / 0.55); a
+                             * missile's: cooling::MISSILE_SCORCH of its explosion's size */
     unsigned fires;         /* a bomblet's flames: world x, y, z and char radius */
     float fire[4][4];
 } gp_mark_hit;
@@ -46,9 +58,9 @@ void gp_surface_marks_configure(int level);
  * as it clears the aftermath. */
 void gp_surface_marks_frame_begin(int game_phase,uint32_t tick,int clock_ok);
 /* A hit that may leave a mark (laid one frame later). Returns 1 when it waits
- * for its surface: a bullet or a laser hit is then reported, by its seed,
- * through gp_weapon_fx_hit_surface once its surface is found or is known not
- * to be found; 0 when it is not taken (marks off, or too many hits wait). */
+ * for its surface: a bullet, laser or missile hit is then reported, by its
+ * seed, through gp_weapon_fx_hit_surface once its surface is found or is known
+ * not to be found; 0 when it is not taken (marks off, or too many hits wait). */
 int gp_surface_marks_hit(const gp_mark_hit *hit);
 /* Whether hits are taken now (marks on, a game frame): only then do cannon
  * and laser hits wait for their surface (weapon_fx.c, stand()). */

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout,
 )
 
-from asset_browser import BrowserIndex, GAMES, PAGE, SORTS, TITLES, check, controller
+from asset_browser import BrowserIndex, GAMES, PAGE, SORTS, TITLES, check
 from asset_thumbnails import WIDTH, HEIGHT, thumbnail
 from model_view import HELP
 from qt_common import button, column, combo, label, row, scroll
@@ -30,6 +30,7 @@ class AssetBrowser(QDialog):
         layout.addWidget(self.panel)
         self.query = QLineEdit()
         self.query.setClearButtonEnabled(True)
+        self.query.setAccessibleName("Search assets by name, ID or source")
         self.query.setPlaceholderText("Search name, ID or full source")
         self.grid_button = button("Thumbnails", self.toggle_grid)
         self.grid_button.setCheckable(True)
@@ -44,6 +45,7 @@ class AssetBrowser(QDialog):
         self.order.setMaximumWidth(145)
         self.direction = button("↑", self.flip_sort)
         self.direction.setFixedWidth(34)
+        self.direction.setAccessibleName("Reverse sort order")
         self.direction.setToolTip("Reverse sort order")
         self.reverse = False
         for field, title in ((self.game, "Game"), (self.mission, "Mission"),
@@ -100,7 +102,19 @@ class AssetBrowser(QDialog):
         listing.addWidget(row(self.prev, self.next))
 
         right, details = column()
-        self.split.addWidget(right)
+        available = host.screen().availableGeometry()
+        if available.height() < 510:
+            # Retain the full model viewport and a stationary action button.
+            # Tab into the preview controls to scroll them into view.
+            column_panel, side = column()
+            side.setContentsMargins(0, 0, 0, 0)
+            pane = scroll(right)
+            pane.setAccessibleName("Source and preview controls")
+            side.addWidget(pane, 1)
+            self.split.addWidget(column_panel)
+        else:
+            self.split.addWidget(right)
+            side = details
         self.source = combo([])
         self.source.setAccessibleName("Exact source")
         self.source.currentIndexChanged.connect(self.source_changed)
@@ -128,10 +142,8 @@ class AssetBrowser(QDialog):
         self.use = button("Use selection", self.apply)
         self.use.setDefault(False)
         self.use.setObjectName("use-asset")
-        self.use.setStyleSheet("QPushButton:enabled {background:#245887; color:white; padding:6px}")
-        details.addWidget(self.use)
+        side.addWidget(self.use)
         self.split.setSizes([510, 350])
-        available = host.screen().availableGeometry()
         self.resize(min(930, available.width() - 36), min(620, available.height() - 54))
         self.start(mode)
         self.query.textChanged.connect(lambda *_: self.refresh())
@@ -140,6 +152,7 @@ class AssetBrowser(QDialog):
 
     def start(self, mode, slot=None):
         self.mode = mode
+        self.pending_hit = None
         self.target = self.host.selected if mode == "Replace" else slot
         title = TITLES[mode]
         if self.target is not None:
@@ -200,6 +213,10 @@ class AssetBrowser(QDialog):
         self.split.setSizes([240, 320] if self.dock else [510, 350])
         self.present()
 
+    def hideEvent(self, event):
+        self.pending_hit = None
+        super().hideEvent(event)
+
     def dispose(self):
         self.timer.stop()
         self.model.cleanup()
@@ -246,6 +263,8 @@ class AssetBrowser(QDialog):
         if not self.grid.isVisible():
             return
         rect = self.grid.viewport().rect()
+        from time import perf_counter
+        deadline = perf_counter() + .004
         for i, group in enumerate(self.index.visible):
             item = self.grid.item(i)
             if item.icon().isNull() and rect.intersects(self.grid.visualItemRect(item)):
@@ -253,8 +272,11 @@ class AssetBrowser(QDialog):
                 data = thumbnail(self.index.kind, r.lib, r.rid)
                 image = QImage(data, WIDTH, HEIGHT, WIDTH * 3, QImage.Format_RGB888)
                 item.setIcon(QIcon(QPixmap.fromImage(image)))
-                self.timer.start(1)
-                break
+                # Amortise timer and layout overhead for cached thumbnails.
+                # Yield between costly items so scrolling can change the page.
+                if perf_counter() >= deadline:
+                    self.timer.start(1)
+                    break
 
     def page(self, offset, keep=None):
         self.timer.stop()
@@ -418,12 +440,10 @@ class AssetBrowser(QDialog):
             host.brush = r.rid
             host.paint_scale = 0
             host.set_tool("Paint")
-        elif self.mode == "actor":
-            host.actor, host.actor_ref = controller(host.k, r)
-            host.set_tool("Actor")
         else:
-            host.asset = r.key
-            host.set_tool("Scenery")
+            hit, self.pending_hit = self.pending_hit, None
+            if host.rapid.use(r, self.mode, hit) is False:
+                return
         self.remember(r, "Recent")
         host.notice("Selected " + r.ref)
         if self.mode in ("Replace", "TEX"):

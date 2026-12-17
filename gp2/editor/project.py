@@ -55,7 +55,7 @@ def create(game=None,number=1,category="story",original=False,blank=False):
 
 
 def source(p):
-    if p["version"] == 2:
+    if p["version"] >= 2:
         from custom_maps import resource_library
         return resource_library(p)
     return kit(p["game"], p["mission"], p["category"])
@@ -63,7 +63,7 @@ def source(p):
 
 def entities(p):
     library = source(p)
-    if p["version"] == 2:
+    if p["version"] >= 2:
         out = {"player": dict(library.entities["player"], name=p["vehicle"])}
     else:
         out = deepcopy(library.entities)
@@ -78,14 +78,15 @@ def integer(x,lo,hi,label):
 
 
 def validate(p):
-    if not isinstance(p,dict) or p.get("format")!="GPed" or type(p.get("version")) is not int or p["version"] not in (1, 2):
-        raise ValueError("Expected a GPed version 1 or 2 project")
+    if not isinstance(p,dict) or p.get("format")!="GPed" or type(p.get("version")) is not int or p["version"] not in (1, 2, 3):
+        raise ValueError("Expected a GPed version 1, 2 or 3 project")
     required={"format","version","game","mission","category","title","logic","fill","briefing","script",
               "objects","props","cells","skies","gates","textures"}
-    unified = p["version"] == 2
+    unified = p["version"] >= 2
     if unified:
         required -= {"game", "mission", "category"}
         required |= {"vehicle", "environment", "loadout", "debrief"}
+    if p["version"]==3:required.add("blocks")
     if set(p)-{"districts","details","lamps","orbitals","sectors","event_edits","placement_groups"}!=required:raise ValueError("Unexpected or missing project fields: "+", ".join(sorted(required^p.keys())))
     if unified:
         from custom_maps import validate_mission
@@ -202,6 +203,9 @@ def validate(p):
             tile,turn,level=val
         except (TypeError,ValueError):raise ValueError(f"Invalid cell {key}") from None
         integer(tile,0,k.block_count-1,"Block");integer(turn,0,3,"Rotation");integer(level,-32,31,"Elevation")
+    if p["version"]==3:
+        from construction import validate_blocks
+        validate_blocks(p)
     details=p.get("details",{})
     if not isinstance(details,dict) or len(details)>2048:raise ValueError("Invalid terrain detail collection")
     for key,edits in details.items():
@@ -277,6 +281,7 @@ def save(path,p,private=False):
     path=Path(path).resolve()
     if path.suffix.lower()!=".gped":raise ValueError("Projects use the .gped extension")
     data=json.dumps(p,indent=2,ensure_ascii=False)+"\n"
+    if len(data.encode("utf-8"))>8*1024*1024:raise ValueError("Project exceeds 8 MiB")
     try:mode=stat.S_IMODE(path.stat().st_mode)
     except FileNotFoundError:mode=0o600 if private else default_mode()
     with tempfile.NamedTemporaryFile("w",dir=path.parent,prefix=".gped-",delete=False,encoding="utf-8") as f:

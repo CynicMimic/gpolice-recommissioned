@@ -29,7 +29,7 @@ class Library:
     def refresh(self):
         examples = ROOT / "examples/gped"
         self.paths = sorted(self.folder.glob("*.gped"))
-        self.paths += [examples/name for name in ("relay-shift.gped", "outer-beacon.gped")]
+        self.paths += [examples/name for name in ("relay-shift.gped", "outer-beacon.gped", "blackout-run.gped")]
         self.choice.remove_all()
         for item in self.paths:
             self.choice.append_text(("Example · " if item.parent == examples else "") + item.stem)

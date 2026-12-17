@@ -8,7 +8,7 @@ import time
 
 from PySide6.QtCore import Qt, QProcess, QProcessEnvironment, QTimer, QRect
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
 
 from media import ROOT
 from project import save, validate
@@ -101,7 +101,7 @@ class GameSurface(QWidget):
                         if self.bridge or self.host.isActiveWindow():
                             win.set_input_focus(X.RevertToParent, X.CurrentTime)
                         self.connection.flush()
-                        self.host.notice("Native playtest in 3D · Ctrl+Esc returns to editing")
+                        self.host.notice(self.host.test.prefix + "Native playtest in 3D · Ctrl+Esc returns to editing")
                         return
                     if depth < 1:
                         pending.append((win, depth + 1))
@@ -232,29 +232,56 @@ class GameSurface(QWidget):
 class Player:
     def init_player(self):
         self.process = self.session = self.debug = None
+        self.play_cache = None
         self.surface = GameSurface(self)
         self.game_stack.addWidget(self.surface)
         self.poller = QTimer(self)
         self.poller.timeout.connect(self.poll)
-        self.retry = self.stopping = False
+        self.retry = self.stopping = self.closing = False
 
-    def play(self):
+    def play(self,draft=None):
+        self.cancel_inputs()
         if self.process:
             self.stop()
             return
-        if not self.commit_script():
+        if draft is not None:
+            if self.script.document().isModified():
+                return self.notice("Apply or revert the script draft before a temporary start")
+            original=self.p
+            if QMessageBox.question(self,"Temporary start",
+                    "Play from this cell? This can skip triggers and cannot verify the full mission.",
+                    QMessageBox.Yes | QMessageBox.Cancel,QMessageBox.Cancel)!=QMessageBox.Yes:
+                return
+            if self.p is not original or self.script.document().isModified():
+                return self.notice("Map changed · choose the temporary start again")
+        elif not self.commit_script():
+            self.results.failed_draft()
             return
+        playing=self.p if draft is None else draft
+        self.test=self.results.start(playing)
+        self.debug=PlayDebug(playing)
+        self.debug.serial=self.test.serial
+        self.trace.setProperty("sample","")
+        self.update_debug()
         try:
-            validate(self.p)
+            validate(playing)
+            self.test.advance(1)
+            self.results.require_current_libraries()
             from custom_maps import require_games
 
             require_games(editor=True)
             self.session = tempfile.TemporaryDirectory(prefix="gped-play-")
             self.run_dir = folder = Path(self.session.name).resolve()
-            save(folder / "snapshot.gped", self.p, private=True)
+            save(folder / "snapshot.gped", playing, private=True)
             (folder / "graphics.json").write_text(json.dumps(self.graphics), encoding="utf-8")
-            self.debug = PlayDebug(self.p)
             env = QProcessEnvironment.systemEnvironment()
+            # Let the graphics driver reuse its compiled programs between F5
+            # runs in this window. Never reuse the run home, stage or INI.
+            env.remove("GPED_SESSION_CACHE")
+            if self.debug.game == "gp2":
+                if self.play_cache is None:
+                    self.play_cache = tempfile.TemporaryDirectory(prefix="gped-driver-")
+                env.insert("GPED_SESSION_CACHE", self.play_cache.name)
             env.insert("GPED_PLAYTEST_STATE", str(folder / "mission-state.json"))
             self.before_play = self.layout_spec()
             self.perspective.unfocus()
@@ -273,20 +300,22 @@ class Player:
             proc.setProcessEnvironment(env)
             proc.setProcessChannelMode(QProcess.MergedChannels)
             proc.setStandardOutputFile(str(self.logfile))
-            proc.finished.connect(self.finished)
-            proc.errorOccurred.connect(self.process_error)
+            proc.finished.connect(lambda code,status: self.finished(code,status) if self.process is proc else None)
+            proc.errorOccurred.connect(lambda err: self.process_error(err) if self.process is proc else None)
             self.run_started = time.monotonic()
             self.set_playing(True)
-            self.notice("Building a private playtest…")
+            self.notice(self.test.prefix+"Building a private playtest…")
             proc.start(sys.executable, [str(ROOT / "GPed"), "--session", str(folder / "snapshot.gped")])
             self.poller.start(50 if self.surface.bridge else 150)
         except Exception as exc:
+            self.test.end("failed")
             self.finish_session()
             self.error(exc)
 
     def process_error(self, error):
         if self.process and error == QProcess.FailedToStart:
             message = self.process.errorString()
+            self.test.end("worker failed")
             self.finish_session()
             self.error(message)
 
@@ -297,7 +326,6 @@ class Player:
         if not pid:
             return
         self.debug.sample(pid, self.run_dir)
-        self.update_debug()
         if not self.external:
             try:
                 self.surface.attach(pid)
@@ -311,6 +339,12 @@ class Player:
             except Exception as exc:
                 self.stop()
                 self.error(f"Could not embed the player · {exc}")
+                return
+        # attach() can stop the session on Ctrl+Esc. Record a newly attached
+        # window in this poll, never a later session or a queued launch.
+        if self.process and self.process.processId() == pid:
+            self.results.observe(self.test)
+            self.update_debug()
 
     def stop(self):
         proc = self.process
@@ -319,7 +353,8 @@ class Player:
             proc.terminate()
             if not proc.waitForFinished(1800) and self.process is proc:
                 proc.kill()
-                proc.waitForFinished(2000)
+                if not proc.waitForFinished(2000) and self.process is proc:
+                    self.notice("Still waiting for the player to exit · editing remains locked")
 
     def restart(self):
         if self.process:
@@ -336,20 +371,34 @@ class Player:
                     stream.seek(max(0, self.logfile.stat().st_size - 4096))
                     problem = stream.read().decode(errors="replace").strip()
             problem = problem or f"Player exited with code {code}"
+        self.results.observe(self.test)
+        if problem and (self.run_dir/"preflight").exists() and not (self.run_dir/"linking").exists():
+            self.test.values[2]="failed preflight"
+            self.test.closed=True
+        self.test.end("failed" if problem else "stopped" if self.stopping else "unobserved")
         self.update_debug()
         self.finish_session()
         if problem:
-            self.error(problem)
-        elif self.debug and self.debug.data.get("result") == 1 and self.p["version"] == 2:
+            self.error(problem.splitlines()[-1]+"\n"+problem if "\n" in problem else problem)
+        elif not self.test.temporary and self.debug and self.debug.data.get("result") == 1 and self.p["version"] >= 2:
             self.notice("Mission complete · " + self.p["debrief"])
         else:
-            self.notice("Playtest ended · Ready to edit")
+            self.notice(self.test.prefix + "Playtest ended · Ready to edit")
         if self.retry:
             self.retry = False
-            QTimer.singleShot(0, self.play)
+            run=self.test
+            def retry():
+                if self.closing or self.process or self.test is not run:
+                    return
+                if self.results.can_jump(run.serial):
+                    self.play(run.playing if run.temporary else None)
+                else:
+                    self.notice("Restart cancelled · tested revision changed")
+            QTimer.singleShot(0, self, retry)
 
     def finish_session(self):
         self.poller.stop()
+        self.results.refresh()
         self.game_stack.setCurrentWidget(self.perspective)
         self.surface.detach()
         if self.debug:

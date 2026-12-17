@@ -416,9 +416,9 @@ void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering f
 
 // A cannon or laser world hit at Low and Medium stands on the surface behind
 // where its search starts (a cannon hit: the contact moved across the surface
-// by the original's scatter), found as its mark's centre is. Where no city
-// surface lies there it stands at that start. Found once per hit, and kept
-// while its layers last.
+// by the original's scatter), found as its mark's centre is, and so does a
+// missile's explosion over its scorch. Where no city surface lies there it
+// stands at that start. Found once per hit, and kept while its layers last.
 Vec3 Renderer::surface_anchor(const MeshEffect& e) const {
     auto& a=surface_anchors_[e.surface_key];
     if(a.frame && a.from.x==e.surface_from.x && a.from.y==e.surface_from.y && a.from.z==e.surface_from.z) {
@@ -426,16 +426,20 @@ Vec3 Renderer::surface_anchor(const MeshEffect& e) const {
     }
     a.from=a.at=e.surface_from;a.frame=anchor_frame_;
     const double from[3]={e.surface_from.x,e.surface_from.y,e.surface_from.z};
-    const float normal[3]={float(e.normal.x),float(e.normal.y),float(e.normal.z)};
+    const Vec3& n=e.surface_blast?e.surface_normal:e.normal;
+    const float normal[3]={float(n.x),float(n.y),float(n.z)};
     const bool path=e.surface_path[0] || e.surface_path[1] || e.surface_path[2];
     double at[3];
     const bool found=marks::find_surface(effects_surface_,from,normal,path?e.surface_path:nullptr,at);
     if(found)a.at={at[0],at[1],at[2]};
     if(anchor_trace_) {
-        const double moved=std::sqrt((e.surface_ref.x-a.at.x)*(e.surface_ref.x-a.at.x)+(e.surface_ref.y-a.at.y)*(e.surface_ref.y-a.at.y)+(e.surface_ref.z-a.at.z)*(e.surface_ref.z-a.at.z));
-        std::cerr<<"[effects] "<<(e.weapon_fx==WeaponFx::laser?"laser":"cannon")<<" hit "<<e.surface_key
+        // A missile's blast is measured from its contact, a hit from where the original put its spike.
+        const Vec3& ref=e.surface_blast?e.surface_from:e.surface_ref;
+        const double moved=std::sqrt((ref.x-a.at.x)*(ref.x-a.at.x)+(ref.y-a.at.y)*(ref.y-a.at.y)+(ref.z-a.at.z)*(ref.z-a.at.z));
+        std::cerr<<"[effects] "<<(e.surface_blast?"missile":e.weapon_fx==WeaponFx::laser?"laser":"cannon")<<" hit "<<e.surface_key
                  <<(found?" stands on the surface at ":" finds no surface; at its contact's plane at ")
-                 <<long(a.at.x)<<" "<<long(a.at.y)<<" "<<long(a.at.z)<<", "<<long(moved)<<" units from the original's place\n";
+                 <<long(a.at.x)<<" "<<long(a.at.y)<<" "<<long(a.at.z)<<", "<<long(moved)
+                 <<(e.surface_blast?" units from its contact\n":" units from the original's place\n");
     }
     return a.at;
 }
@@ -2031,14 +2035,17 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             // [Graphics] Effects = low and medium: a cannon or laser world
             // hit's spike, with its sparks, hot spot, scar and light, its haze
             // dome and its thrown bits, stand on the surface where its mark lies.
+            // A missile's blast on a wall or street is drawn where the
+            // original draws it, and its explosion stands over its scorch.
             MeshEffect moved;
-            const bool lay=listed.on_surface && remaster_.enabled();
+            const bool lay=listed.on_surface && remaster_.enabled(),blast=listed.surface_blast && remaster_.enabled();
+            if(lay || blast)moved=listed;
             if(lay) {
-                moved=listed;
                 const Vec3 at=surface_anchor(listed);
                 moved.origin={listed.origin.x+at.x-listed.surface_ref.x,listed.origin.y+at.y-listed.surface_ref.y,listed.origin.z+at.z-listed.surface_ref.z};
             }
-            const MeshEffect& effect=lay?moved:listed;
+            if(blast)moved.blast_at=surface_anchor(listed);
+            const MeshEffect& effect=lay || blast?moved:listed;
             if(using_motion_)motion_object(&listed,{effect.origin,effect.use_basis?MotionRotation::basis(effect.basis):MotionRotation{}});
             auto model=world_.models.find(effect.frame(age));
             scene_gl::blend_func(GL_SRC_ALPHA,effect.alpha?GL_ONE_MINUS_SRC_ALPHA:GL_ONE);

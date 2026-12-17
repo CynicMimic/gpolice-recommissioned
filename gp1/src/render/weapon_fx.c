@@ -178,9 +178,17 @@ typedef struct { int32_t origin[3];uint32_t born,serial;float size;uint16_t olde
 /* A launch puff the engine has just started: where a back-blast belongs. */
 typedef struct { int32_t origin[3];uint32_t tick;float size; } puff;
 /* The haze of a large explosion, followed from its first frame until it is
- * known whose it is (see the bombs). kind: BLAST_OPEN, BLAST_NOT or FALL_BOMB*. */
+ * known whose it is (see the bombs). kind: BLAST_OPEN, BLAST_NOT, BLAST_STRIKE
+ * or FALL_BOMB*. first: its scale when first seen. */
 enum { BLASTS=8 };
-typedef struct { uint32_t model,born,seen,seed;int32_t origin[3];float normal[3];uint8_t kind; } blast;
+typedef struct { uint32_t model,born,seen,seed;int32_t origin[3];float normal[3];uint16_t first;uint8_t kind; } blast;
+/* A missile's blast on a wall or street (docs/WEAPON-EFFECTS.md#missile-scorch):
+ * its dome or the explosion a fireball of it starts, whichever is seen first,
+ * waiting for the other. kind: STRIKE_DOME or STRIKE_EXPLOSION. pairs: the
+ * domes an explosion has paired with (normal: the first one's), or 1 for a
+ * dome that has paired. */
+enum { STRIKES=48, STRIKE_DOME=1, STRIKE_EXPLOSION=2 };
+typedef struct { int32_t origin[3];float normal[3],size;uint32_t model,tick,seed;uint8_t kind,pairs; } strike;
 /* Where a hit's flash stands and how far it reaches, this frame or the last. */
 typedef struct { int32_t origin[3];float radius;uint8_t kind; } hit;
 /* ----------------------------------------------------------------- laser --
@@ -335,6 +343,7 @@ static struct {
      * the body is complete, so the body does not cover it. */
     struct { int active;unsigned depth;uint32_t model,tick;int32_t origin[3]; } after;
     blast blasts[BLASTS];unsigned blast_next;
+    strike strikes[STRIKES];unsigned strike_next;
     /* The laser: its bolts in flight, and its own palette, raw and under the Gamma Correction level. */
     laser lasers[LASERS];unsigned laser_live,laser_serial;
     uint8_t own[256][3],own_adjusted[256][3];int own_built;
@@ -362,6 +371,7 @@ static void flight_reset(void){
     memset(fx.missiles,0,sizeof fx.missiles);memset(fx.wakes,0,sizeof fx.wakes);memset(fx.puffs,0,sizeof fx.puffs);
     fx.wake_next=fx.wake_live=fx.puff_next=0;
     memset(fx.blasts,0,sizeof fx.blasts);fx.blast_next=0;
+    memset(fx.strikes,0,sizeof fx.strikes);fx.strike_next=0;
     memset(fx.lasers,0,sizeof fx.lasers);fx.laser_live=0;
 }
 /* The module's own palette (PALETTE_LASER), from its stops. */
@@ -466,6 +476,7 @@ static void aftermath_clock(void){
         fx.aftermath_tick=tick;
     }
 }
+static void strike_sweep(uint32_t tick);
 void gp_weapon_fx_frame_begin(int game_phase){
     release();fx.world_open=fx.game=!!game_phase;fx.depth=fx.effect_depth=0;fx.after.active=0;fx.frame++;
     fx.view.ok=0;fx.bead_count=fx.flame_count=fx.mote_count=fx.light_count=0;
@@ -473,6 +484,7 @@ void gp_weapon_fx_frame_begin(int game_phase){
     if(game_phase&&fx.enabled){gamma_update();aftermath_clock();}
     uint32_t tick=0;const int clock=game_phase&&fx.enabled&&word(0x509e90,&tick);
     gp_surface_marks_frame_begin(game_phase&&fx.enabled,tick,clock);
+    if(clock)strike_sweep(tick);
 }
 void gp_weapon_fx_world_complete(void){
     release();
@@ -980,7 +992,9 @@ static anchor *anchor_hit(const int32_t origin[3],const float normal[3],int lase
     else if(!waits)anchor_set(a,NULL," (the marks do not take it)");
     return a;
 }
+static void strike_glow(uint32_t seed,const double point[3]);
 void gp_weapon_fx_hit_surface(uint32_t seed,unsigned kind,int found,const double point[3]){
+    if(kind==GP_MARK_MISSILE){strike_glow(seed,found?point:NULL);return;}
     for(unsigned i=0;i<ANCHORS;i++){
         anchor *a=&fx.anchors[i];
         if(a->state!=ANCHOR_WAIT||!a->asked||a->follow||a->seed!=seed||a->laser!=(kind==GP_MARK_LASER))continue;
@@ -1238,7 +1252,122 @@ static void spawn_explosion(const int32_t origin[3],float size,uint32_t seed,uin
     }
     particle *q=particle_new();if(!q)return;
     particle_at(q,origin,NULL);
-    q->kind=P_AFTERGLOW;q->palette=GP_FX_PALETTE_FIRE;q->heat=.3f;q->size=size*1.15f;q->life=1900;q->born=tick;q->seed=seed;
+    q->kind=P_AFTERGLOW;q->palette=GP_FX_PALETTE_FIRE;q->heat=.3f;q->size=size*1.15f;q->life=GP_MARK_EXPLOSION_GLOW_MS;q->born=tick;q->seed=seed;
+}
+/* A missile's blast on a wall or street (docs/WEAPON-EFFECTS.md#missile-scorch).
+ * The engine reports no hit, so a missile's dome (an impact haze that
+ * blast_seen finds is a missile's, or a Starburst's burst haze) and the
+ * explosion a fireball of it starts (spawn_explosion) are paired, whichever is
+ * seen first, when they are within STRIKE_MS of each other and within the
+ * explosion's size (at least STRIKE_REACH) of each other. The pair leaves a
+ * missile's scorch under the dome, reaching GP_MARK_MISSILE_SCORCH of the
+ * explosion's size, and once its surface is found the explosion's glow stands
+ * over it (strike_glow). Each explosion takes one dome, the nearest still
+ * waiting, and a dome takes only an explosion still waiting: a dome comes
+ * about 100 ms before its own explosion, so the rockets of a salvo each keep
+ * their own. A dome that has waited STRIKE_MS without an explosion of its own
+ * shares the nearest explosion (strike_sweep, once a frame): it leaves its
+ * scorch, and the glow stays the first dome's. */
+#define STRIKE_MS 300
+#define STRIKE_DOME_MS 2000 /* a dome drawn again within this of its first sight is the same dome */
+#define STRIKE_REACH 2000.f
+static strike *strike_new(unsigned kind,const int32_t origin[3],uint32_t tick){
+    strike *s=&fx.strikes[fx.strike_next++%STRIKES];
+    memset(s,0,sizeof *s);
+    s->kind=(uint8_t)kind;s->tick=tick;memcpy(s->origin,origin,sizeof s->origin);
+    return s;
+}
+static float strike_away(const strike *s,const int32_t origin[3]){
+    const float d[3]={(float)(origin[0]-s->origin[0]),(float)(origin[1]-s->origin[1]),(float)(origin[2]-s->origin[2])};
+    return d[0]*d[0]+d[1]*d[1]+d[2]*d[2];
+}
+static int strike_close(uint32_t a,uint32_t b){return (int32_t)(a-b)<=STRIKE_MS&&(int32_t)(b-a)<=STRIKE_MS;}
+/* The nearest explosion within its reach of origin and STRIKE_MS of tick:
+ * only one still waiting for its dome, unless shared. */
+static strike *strike_explosion_near(const int32_t origin[3],uint32_t tick,int shared){
+    strike *best=NULL;float nearest=0;
+    for(unsigned i=0;i<STRIKES;i++){
+        strike *e=&fx.strikes[i];
+        if(e->kind!=STRIKE_EXPLOSION||(e->pairs&&!shared)||!strike_close(e->tick,tick))continue;
+        const float reach=e->size>STRIKE_REACH?e->size:STRIKE_REACH,away=strike_away(e,origin);
+        if(away<reach*reach&&(!best||away<nearest)){best=e;nearest=away;}
+    }
+    return best;
+}
+static void strike_pair(strike *dome,strike *blast){
+    const uint32_t seed=blast->pairs?hash(blast->seed+0x9e3779b9u*blast->pairs):blast->seed;
+    if(!blast->pairs)memcpy(blast->normal,dome->normal,sizeof blast->normal);
+    if(blast->pairs<255)blast->pairs++;
+    dome->pairs=1;
+    gp_mark_hit h;memset(&h,0,sizeof h);
+    h.kind=GP_MARK_MISSILE;memcpy(h.origin,dome->origin,sizeof h.origin);memcpy(h.normal,dome->normal,sizeof h.normal);
+    h.seed=seed;h.reach=blast->size*GP_MARK_MISSILE_SCORCH;
+    const int taken=gp_surface_marks_hit(&h);
+    if(fx.trace)fprintf(stderr,"[weapon-fx] missile strike at %d %d %d (normal %.2f %.2f %.2f), %+d ms from its explosion of size %.0f%s: scorch reach %.0f%s\n",
+        dome->origin[0],dome->origin[1],dome->origin[2],dome->normal[0],dome->normal[1],dome->normal[2],(int)(int32_t)(dome->tick-blast->tick),
+        blast->size,seed==blast->seed?", whose glow it keeps":", shared",h.reach,taken?"":"; the marks do not take it");
+}
+static void strike_dome(uint32_t model,const int32_t origin[3],const float normal[3],uint32_t tick){
+    float n[3]={normal[0],normal[1],normal[2]};
+    if(normalise(n)<.5f)return;
+    for(unsigned i=0;i<STRIKES;i++){
+        const strike *s=&fx.strikes[i];
+        if(s->kind==STRIKE_DOME&&s->model==model&&tick-s->tick<=STRIKE_DOME_MS&&!memcmp(s->origin,origin,sizeof s->origin))return;
+    }
+    strike *d=strike_new(STRIKE_DOME,origin,tick);
+    d->model=model;memcpy(d->normal,n,sizeof d->normal);
+    strike *e=strike_explosion_near(origin,tick,0);
+    if(e)strike_pair(d,e);
+}
+static void strike_explosion(const int32_t origin[3],float size,uint32_t seed,uint32_t tick){
+    strike *e=strike_new(STRIKE_EXPLOSION,origin,tick);
+    e->size=size;e->seed=seed;
+    const float reach=size>STRIKE_REACH?size:STRIKE_REACH;
+    strike *best=NULL;float nearest=reach*reach;
+    for(unsigned i=0;i<STRIKES;i++){
+        strike *d=&fx.strikes[i];
+        if(d->kind!=STRIKE_DOME||d->pairs||!strike_close(d->tick,tick))continue;
+        const float away=strike_away(d,origin);
+        if(away<nearest){best=d;nearest=away;}
+    }
+    if(best)strike_pair(best,e);
+}
+static void strike_sweep(uint32_t tick){
+    for(unsigned i=0;i<STRIKES;i++){
+        strike *d=&fx.strikes[i];
+        if(d->kind!=STRIKE_DOME||d->pairs||(int32_t)(tick-d->tick)<STRIKE_MS)continue;
+        strike *e=strike_explosion_near(d->origin,d->tick,1);
+        if(e)strike_pair(d,e);
+        else{
+            d->pairs=1;
+            if(fx.trace)fprintf(stderr,"[weapon-fx] missile dome at %d %d %d has no explosion: it leaves no scorch\n",d->origin[0],d->origin[1],d->origin[2]);
+        }
+    }
+}
+/* A missile's scorch has found its surface (point), or none (NULL): the glow
+ * its explosion left stands over the scorch, lifted GP_MARK_EXPLOSION_LIFT of
+ * the explosion's size off the surface, and like a bomb's blast's, large on
+ * the screen it lies on the surface (aftermath). Without a surface it stays
+ * where it started. */
+static void strike_glow(uint32_t seed,const double point[3]){
+    const strike *e=NULL;
+    for(unsigned i=0;i<STRIKES&&!e;i++)if(fx.strikes[i].kind==STRIKE_EXPLOSION&&fx.strikes[i].pairs&&fx.strikes[i].seed==seed)e=&fx.strikes[i];
+    if(!e)return;
+    if(!point){
+        if(fx.trace)fprintf(stderr,"[weapon-fx] missile strike at %d %d %d finds no surface; its glow stays where it started\n",e->origin[0],e->origin[1],e->origin[2]);
+        return;
+    }
+    const float lift=GP_MARK_EXPLOSION_LIFT*e->size;
+    for(unsigned i=0;i<PARTICLES;i++){
+        particle *q=&fx.particles[i];
+        if(q->kind!=P_AFTERGLOW||q->seed!=seed||q->soft)continue;
+        double moved=0;
+        for(unsigned k=0;k<3;k++){const double to=point[k]+(double)e->normal[k]*lift;moved+=(to-q->pos[k])*(to-q->pos[k]);q->pos[k]=to;}
+        memcpy(q->normal,e->normal,sizeof q->normal);q->soft=2;
+        if(fx.trace)fprintf(stderr,"[weapon-fx] missile strike's glow stands over its scorch at %.0f %.0f %.0f, %.0f units from where it started\n",
+            point[0],point[1],point[2],sqrt(moved));
+        return;
+    }
 }
 /* The lingering trail (docs/WEAPON-EFFECTS.md#lingering-trail): each point of
  * a missile's path joined to the one before it. A length starts at the middle
@@ -1887,7 +2016,7 @@ static const fall_spec falls[]={
 /* The haze of a large explosion starts at scale BLAST_SCALE and shrinks
  * evenly: 1.375 of scale per ms for a missile, 1.0 for a 500 kg bomb and 0.733
  * for a 1000 kg bomb (GP_WEAPON_FX_TRACE=2, 15 December 2026). */
-enum { BLAST_SCALE=1100, BLAST_DECIDE_MS=40, BLAST_LATE_MS=400, BLAST_OPEN=0x40, BLAST_NOT=0x41 };
+enum { BLAST_SCALE=1100, BLAST_DECIDE_MS=40, BLAST_LATE_MS=400, BLAST_OPEN=0x40, BLAST_NOT=0x41, BLAST_STRIKE=0x42 };
 #define BLAST_MISSILE 1.22f
 #define BLAST_BOMB500 .93f
 /* A bomb's blast, the 500 kg bomb's and then the 1000 kg bomb's. reach: how
@@ -2194,9 +2323,31 @@ static void spawn_bomb(const blast *b,uint32_t tick){
         q->life=(uint16_t)((float)s->fire_ms*(.75f+.5f*unit(r+3)));q->born=tick+(uint32_t)(out/s->spread);q->seed=r;q->soft=1;
     }
 }
+/* A missile, not a bomb, last seen at most ARRIVE_MS before this blast's
+ * first frame and not since, whose last place carried on at its speed to that
+ * frame lies within ARRIVE_REACH of it: the blast is that missile's. The IR
+ * missile's haze shrinks at 1.12 of scale a ms, between a 500 kg bomb's 1.0
+ * and the other missiles' 1.43 to 1.69, so its speed alone took it for a
+ * bomb's (docs/WEAPON-EFFECTS.md#missile-scorch-ir, 17 December 2026). */
+#define ARRIVE_REACH 4000.f
+enum { ARRIVE_MS=160 };
+static int missile_arrived(const blast *b){
+    for(unsigned i=0;i<MISSILES;i++){
+        const missile *m=&fx.missiles[i];
+        if(!m->used||m->fall||m->last_tick>b->born||b->born-m->last_tick>ARRIVE_MS)continue;
+        const float dt=(float)(b->born-m->last_tick);
+        float away=0;
+        for(unsigned k=0;k<3;k++){const float d=(float)m->origin[k]+(m->moved?m->vel[k]*dt:0.f)-(float)b->origin[k];away+=d*d;}
+        if(away<ARRIVE_REACH*ARRIVE_REACH)return 1;
+    }
+    return 0;
+}
 /* The large haze of an explosion on this frame: its record, once it has one.
- * A haze first seen at its full size is followed; BLAST_DECIDE_MS later how
- * much of it is gone says whose it is, and a bomb's blast starts. */
+ * A haze first seen at BLAST_SCALE or larger is followed; BLAST_DECIDE_MS
+ * later how much of it is gone says whose it is. A bomb's blast starts; a
+ * missile's, which shrinks faster or starts larger (the hypervelocity
+ * missile's, at 1,300), or where a missile just arrived (missile_arrived, the
+ * IR missile's), is a missile's blast on a surface (strike_dome). */
 static const blast *blast_seen(uint32_t model,const int32_t origin[3],const int16_t basis[9],unsigned scale,uint32_t tick){
     blast *b=NULL;
     for(unsigned i=0;i<BLASTS;i++){
@@ -2204,10 +2355,10 @@ static const blast *blast_seen(uint32_t model,const int32_t origin[3],const int1
         if(c->kind&&c->model==model&&tick>=c->seen&&tick-c->seen<=BLAST_LATE_MS&&!memcmp(c->origin,origin,sizeof c->origin)){b=c;break;}
     }
     if(!b){
-        if(scale!=BLAST_SCALE)return NULL;
+        if(scale<BLAST_SCALE||scale>0xffffu)return NULL;
         b=&fx.blasts[fx.blast_next++%BLASTS];
         memset(b,0,sizeof *b);
-        b->model=model;b->born=b->seen=tick;b->seed=hash(model^(tick*0x9e3779b9u));b->kind=BLAST_OPEN;
+        b->model=model;b->born=b->seen=tick;b->seed=hash(model^(tick*0x9e3779b9u));b->kind=BLAST_OPEN;b->first=(uint16_t)scale;
         memcpy(b->origin,origin,sizeof b->origin);
         for(unsigned k=0;k<3;k++)b->normal[k]=(float)basis[6+k]/16384.f;
         return b;
@@ -2215,9 +2366,15 @@ static const blast *blast_seen(uint32_t model,const int32_t origin[3],const int1
     b->seen=tick;
     const uint32_t age=tick-b->born;
     if(b->kind==BLAST_OPEN&&age>=BLAST_DECIDE_MS){
-        const float gone=(float)(BLAST_SCALE-(int)scale)/(float)age;
-        b->kind=age>BLAST_LATE_MS||gone>BLAST_MISSILE||normalise(b->normal)<.5f?BLAST_NOT:gone>BLAST_BOMB500?FALL_BOMB500:FALL_BOMB1000;
-        if(b->kind!=BLAST_NOT)spawn_bomb(b,tick);
+        const float gone=(float)((int)b->first-(int)scale)/(float)age;
+        if(age>BLAST_LATE_MS||normalise(b->normal)<.5f)b->kind=BLAST_NOT;
+        else if(b->first>BLAST_SCALE||gone>BLAST_MISSILE||missile_arrived(b))b->kind=BLAST_STRIKE;
+        else b->kind=gone>BLAST_BOMB500?FALL_BOMB500:FALL_BOMB1000;
+        if(fx.trace)fprintf(stderr,"[weapon-fx] blast haze %u at %d %d %d from scale %u, %.2f a ms gone after %u ms: %s\n",(unsigned)b->model,
+                            (int)b->origin[0],(int)b->origin[1],(int)b->origin[2],(unsigned)b->first,gone,(unsigned)age,
+                            b->kind==BLAST_NOT?"neither":b->kind==BLAST_STRIKE?"a missile's":b->kind==FALL_BOMB500?"a 500 kg bomb's":"a 1000 kg bomb's");
+        if(b->kind==BLAST_STRIKE)strike_dome(b->model,b->origin,b->normal,b->born);
+        else if(b->kind!=BLAST_NOT)spawn_bomb(b,tick);
     }
     return b;
 }
@@ -2887,6 +3044,11 @@ static int replace(uint32_t record,const gp_weapon_fx_source *source){
         const instance *old=tracked(model,GP_FX_BURST_HAZE,tick);
         if((old&&old->bomb&&scale<=old->last_scale+1)||bomb_near(origin,tick,FALL_BOMBLET,BOMBLET_REACH)){
             it=track(model,source,tick,scale,0);it->bomb|=FALL_BOMBLET;
+        }else{
+            /* A Starburst submunition's dome: on a wall or street, with its
+             * explosion, it leaves a missile's scorch (strike_dome). */
+            const float n[3]={(float)basis[6]/16384.f,(float)basis[7]/16384.f,(float)basis[8]/16384.f};
+            strike_dome(model,origin,n,tick);
         }
     }break;
     case GP_FX_FLASH:{
@@ -3142,8 +3304,10 @@ static int replace(uint32_t record,const gp_weapon_fx_source *source){
                 const blast *b=blast_near(origin,tick,BLAST_PART_MS);
                 if(b){it->bomb=b->kind;blast_fire(it,b,origin,tick);}
             }
-            if(fresh&&!it->bomb&&event_new(source->kind,origin,SPRITE_HALF*first_size,tick,400))
+            if(fresh&&!it->bomb&&event_new(source->kind,origin,SPRITE_HALF*first_size,tick,400)){
                 spawn_explosion(origin,SPRITE_HALF*first_size*1.25f,it->seed,tick);
+                strike_explosion(origin,SPRITE_HALF*first_size*1.25f,it->seed,tick); /* a missile's dome may be near */
+            }
             /* A bomblet's fireball: the parts beyond the original's frames keep BOMBLET_EXTRA,
              * shared with the fireballs it stands among, at any size, and so does its light. */
             const float among=it->bomb?crowd(origin,SPRITE_HALF*first_size,GP_FX_FIREBALL,1):1.f;

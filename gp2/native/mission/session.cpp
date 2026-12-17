@@ -900,9 +900,9 @@ void Session::field(const PlayerInput& in) {
     // Bullet holes and burn marks (docs/MARKS-DESIGN.md): world contacts only,
     // presentation only. `scatter`: how far across the surface the hit's light
     // was moved from the contact (a cannon round's spike).
-    auto leave_mark=[&](const FlightImpact& impact,std::uint8_t kind,Vec3 scatter={}) {
+    auto leave_mark=[&](const FlightImpact& impact,std::uint8_t kind,Vec3 scatter={},float reach=0) {
         if(impact.expired || impact.actor_id>=0 || !(impact.normal.x || impact.normal.y || impact.normal.z))return;
-        MarkHit hit;hit.kind=kind;hit.type=std::uint8_t(impact.type);
+        MarkHit hit;hit.kind=kind;hit.type=std::uint8_t(impact.type);hit.reach=reach;
         hit.position[0]=impact.position.x;hit.position[1]=impact.position.y;hit.position[2]=impact.position.z;
         hit.scatter[0]=float(scatter.x);hit.scatter[1]=float(scatter.y);hit.scatter[2]=float(scatter.z);
         hit.normal[0]=float(impact.normal.x);hit.normal[1]=float(impact.normal.y);hit.normal[2]=float(impact.normal.z);
@@ -995,14 +995,56 @@ void Session::field(const PlayerInput& in) {
         // off the PAL screen. In a Hor+ side area, create what that gate
         // skipped (not the earlier unarmed type17 smoke, not bombs).
         const bool skipped=impact.weapon!=FlightWeapon::bomb && !(impact.type==17 && impact.age_clock<200);
+        auto side_first=panel.wide_effects.size();
         if(skipped && !impact.presentation_visible && impact.wide_visible) {
             auto side=impact;side.presentation_visible=true;
             const auto side_light=missile_contact_light(side,player,effect_clock);
             if(side_light.duration)panel.wide_lights.push_back(side_light);
             auto side_random=[&] {panel.wide_random=panel.wide_random*12345u+1u;return panel.wide_random&32767;};
-            const auto side_first=panel.wide_effects.size();
+            side_first=panel.wide_effects.size();
             explosive_contact_effects(panel.wide_effects,side,effect_clock,basis,side_random,&steering_tables_,collision_.space);
             weapon_fx(panel.wide_effects,side_first,WeaponFx::explosive);
+        }
+        // A missile's or seeker's blast on a wall or street leaves a scorch,
+        // whose reach is cooling::MISSILE_SCORCH of the explosion its fire
+        // layers start at Low and Medium, and that explosion stands over it
+        // (docs/MARKS-DESIGN.md#missile-scorch). Type 7's blast stands up to
+        // 7,000 units beyond its contact (type7_contact_effects) and the
+        // unarmed type 17 makes no blast: neither leaves one. Presentation only.
+        const bool missile=(impact.weapon==FlightWeapon::missile || impact.weapon==FlightWeapon::seeker) && impact.actor_id<0 &&
+            !impact.expired && !impact.pulse && !collision_.space && impact.type!=7 && skipped &&
+            (impact.normal.x || impact.normal.y || impact.normal.z);
+        if(missile) {
+            // The first fire layer drawn starts the explosion: the smallest delay, then the first listed.
+            auto blast=[](const std::vector<MeshEffect>& list,std::size_t from) {
+                const MeshEffect* fire=nullptr;
+                for(auto k=from;k<list.size();++k)
+                    if(explosion_size(list[k].model,list[k].start_scale)>0 && (!fire || list[k].delay<fire->delay))fire=&list[k];
+                return fire?explosion_size(fire->model,fire->start_scale):0.f;
+            };
+            auto stand=[&](std::vector<MeshEffect>& list,std::size_t from) {
+                std::uint32_t key=0;
+                for(auto k=from;k<list.size();++k) {
+                    auto& e=list[k];
+                    if(!(explosion_size(e.model,e.start_scale)>0))continue;
+                    if(!key)key=e.fx_serial;
+                    e.surface_blast=true;e.surface_from=impact.position;e.surface_normal=impact.normal;e.surface_key=key;
+                    e.surface_path[0]=float(impact.velocity.x);e.surface_path[1]=float(impact.velocity.y);e.surface_path[2]=float(impact.velocity.z);
+                }
+            };
+            float size=blast(panel.effects,first);
+            if(!(size>0))size=blast(panel.wide_effects,side_first);
+            if(!(size>0)) {
+                // Off the screen nothing is drawn, but the scorch is left as
+                // if it were, from a copy of the effects' random state.
+                std::vector<MeshEffect> unseen;auto shown=impact;shown.presentation_visible=true;
+                unsigned state=panel.effect_random;
+                auto copy=[&] {state=state*12345u+1u;return state&32767;};
+                explosive_contact_effects(unseen,shown,effect_clock,basis,copy,&steering_tables_,collision_.space);
+                size=blast(unseen,0);
+            }
+            stand(panel.effects,first);stand(panel.wide_effects,side_first);
+            if(size>0)leave_mark(impact,marks::MISSILE,{},size*cooling::MISSILE_SCORCH);
         }
     };
     for(const auto& impact:flight.impacts)explosive(impact,true);

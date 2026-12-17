@@ -20,17 +20,30 @@ class Recovery:
     def write(self,project):
         if self.folder is None:
             base=directory();base.mkdir(parents=True,exist_ok=True)
-            self.folder=Path(tempfile.mkdtemp(prefix="window-",dir=base))
-            self.lock=(self.folder/"lock").open("a")
-            lock_file(self.lock)
+            folder = Path(tempfile.mkdtemp(prefix="window-", dir=base))
+            try:
+                lock = (folder/"lock").open("a")
+                try:
+                    lock_file(lock)
+                    save(folder/"unsaved.gped", project, private=True)
+                except Exception:
+                    lock.close()
+                    raise
+            except Exception:
+                (folder/"lock").unlink(missing_ok=True)
+                folder.rmdir()
+                raise
+            self.folder, self.lock = folder, lock
+            return
         save(self.folder/"unsaved.gped",project,private=True)
 
     def clear(self):
         if self.folder:
             (self.folder/"unsaved.gped").unlink(missing_ok=True)
             self.lock.close()
-            (self.folder/"lock").unlink(missing_ok=True)
-            try:self.folder.rmdir()
+            try:
+                (self.folder/"lock").unlink(missing_ok=True)
+                self.folder.rmdir()
             except OSError:pass
             self.folder=None;self.lock=None
 

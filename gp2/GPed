@@ -53,7 +53,14 @@ def main():
         stage=path.parent/"run";print("GPed compiling terrain, collision, materials and mission events…",flush=True)
         import json
         profile=json.loads((path.parent/"graphics.json").read_text())
-        compile_project(p,stage);cmd,env=launch_spec(p,stage,profile=profile)
+        def progress(name):
+            (path.parent/name).touch(exist_ok=False)
+        compile_project(p,stage,progress=progress)
+        progress("built")
+        cache = os.environ.pop("GPED_SESSION_CACHE", None)
+        cmd,env=launch_spec(p,stage,profile=profile)
+        if cache and p.get("game","gp2") == "gp2" and Path(cache).is_absolute():
+            env["XDG_CACHE_HOME"] = cache
         message="Playtest is running. Close the game window to return." if p.get("game","gp2")=="gp2" else f'Choose mission {p["mission"]} in the private first-game menu (L for Level Select), then New Mission.'
         print("GPed · "+message,flush=True);os.execve(cmd[0],cmd,env)
     if a.ui != "gtk":

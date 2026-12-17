@@ -573,7 +573,7 @@ class Studio(Authoring, Gtk.Window):
         elif result==2:self.change(lambda p:connect(p,self.k,self.region_id,dest.get_active(),wall.get_active(),h.get_value_as_int()))
         d.destroy()
     def settings(self):
-        if self.p["version"]==2:
+        if self.p["version"]>=2:
             from custom_ui import settings
             try:settings(self)
             except (ValueError,OSError) as exc:self.error(exc)
@@ -635,11 +635,11 @@ class Studio(Authoring, Gtk.Window):
                 if self.path and not map_library.slot(self.path) and self.path.parent != ROOT / "examples/gped":
                     folder = self.path.parent
                 else:
-                    folder = custom_folder() if self.p["version"] == 2 else folder / "Custom"
+                    folder = custom_folder() if self.p["version"] >= 2 else folder / "Custom"
                     folder.mkdir(parents=True, exist_ok=True)
             else:
                 issues = map_library.prepare()
-                if self.p["version"] == 2:
+                if self.p["version"] >= 2:
                     folder = custom_folder()
                     folder.mkdir(parents=True, exist_ok=True)
                     if map_library.library_root().is_dir():
@@ -772,7 +772,7 @@ class Studio(Authoring, Gtk.Window):
             # Keep the reason for a separate game window beside worker progress.
             if status is not None:self.notice(" ".join(filter(None,(self.play_status,self.playview.fallback))))
             return True
-        complete = self.debug.data.get("result")==1 and self.p["version"]==2
+        complete = self.debug.data.get("result")==1 and self.p["version"]>=2
         self.debug.close()
         self.child=None;self.playview.release();self.root_stack.set_visible_child_name("editor");self.log.close();self.play_btn.set_label("▶  Play map")
         self.workspace.views[self.workspace.active].grab_focus()

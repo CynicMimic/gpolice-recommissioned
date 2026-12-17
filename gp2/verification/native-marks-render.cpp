@@ -5,7 +5,9 @@
 // just above the eye onto the street at 6,500, 9,000 and 14,000 units ahead:
 // one cannon round, a burst of five, and a stream of six laser hits (type
 // 10). A Vanguard Mk II (bomb 11) comes down on the road as in
-// woj-blast-render-check. For the wall, the craft is set 6,000 units in
+// woj-blast-render-check. An armed missile (type 1) flies straight onto the
+// road 14,000 units ahead and leaves a missile scorch (17 December 2026).
+// For the wall, the craft is set 6,000 units in
 // front of the nearest textured wall of the city mesh, facing it, and three
 // rounds are fired at the wall's middle. The craft is held still, so every
 // still of a case has the same view. Stills are kept at 40 ms, 0.4, 1.5, 3 and 8 s after
@@ -39,6 +41,12 @@ FlightProjectile round(FlightWeapon weapon,int type,const Vec3& from,const Vec3&
     const double l=std::sqrt(aim.x*aim.x+aim.y*aim.y+aim.z*aim.z);
     const double speed=weapon==FlightWeapon::laser?273000:120000;
     shot.velocity={aim.x/l*speed,aim.y/l*speed,aim.z/l*speed};
+    if(weapon==FlightWeapon::missile) {
+        // Guidance sets a missile's velocity each field from its pose's
+        // forward row and its cruise speed; with no target it flies straight.
+        shot.target_id=-1;shot.cruise=speed;
+        for(int k=0;k<3;++k)shot.launch_pose[6+k]=std::int16_t(std::lround((k==0?aim.x:k==1?aim.y:aim.z)/l*16384));
+    }
     return shot;
 }
 }
@@ -66,6 +74,7 @@ int main(int argc,char**argv) try {
         cases.push_back({"laser-"+at,FlightWeapon::laser,10,6,3,ahead,0,false});
     }
     cases.push_back({"bomb-11",FlightWeapon::bomb,11,1,1,14000,0,false});
+    cases.push_back({"missile-14000",FlightWeapon::missile,1,1,1,14000,0,false});
     if(only.empty() || only.count("wall")) {
         // The nearest textured, opaque wall of the city mesh facing the eye,
         // in any direction, its triangle at least 300 units across, with a

@@ -92,7 +92,7 @@ class Dialogs:
         if self.region() and self.k.game == "gp2":
             sky = [spin(n, 0, 255) for n in p["skies"].get(str(self.region_id), self.region().sky)]
             d.add("Sky · RGB", row(*sky))
-        if p["version"] == 2:
+        if p["version"] >= 2:
             success = d.add("Debrief", QPlainTextEdit(p["debrief"]))
             vehicles = ENVIRONMENTS[p["environment"]]
             vehicle = d.add("Starting vehicle", combo(vehicles, vehicles.index(p["vehicle"])))
@@ -123,7 +123,7 @@ class Dialogs:
             q.update(title=title.text(), briefing=brief.toPlainText())
             if sky:
                 q["skies"][str(self.region_id)] = [w.value() for w in sky]
-            if q["version"] == 2:
+            if q["version"] >= 2:
                 q["debrief"] = success.toPlainText()
                 q["vehicle"] = vehicle.currentText()
                 air = q["vehicle"] in ("Havoc", "Venom")
@@ -141,22 +141,58 @@ class Dialogs:
     def stock_events(self, query=""):
         from stock_events import records, encode
 
+        from qt_links import Revision
+        guard = Revision(self)
         records_by_key, names = records(self.k)
         rows = list(records_by_key.values())
         d = Form(self, "Original mission events", 740, 380)
         search = d.add("Filter", QLineEdit(query))
+        search.setPlaceholderText("Search records or enter uses:obj1 for an exact reference")
         pick = d.add("Record", combo([]))
         info = d.add("", label(""))
         value = d.add("Operands or text", QLineEdit())
+        slot, target = combo([]), combo([])
+
+        def choices():
+            target.clear()
+            r = records_by_key.get(pick.currentData())
+            i = slot.currentData()
+            if r is None or i is None:
+                return
+            for key in names[r.signature[i]]:
+                if key != "@null" or r.value[i] == key:
+                    target.addItem(key)
+            fields = value.text().split()
+            target.setCurrentIndex(target.findText(fields[i]) if i < len(fields) else -1)
+
+        def replace_ref():
+            r = records_by_key.get(pick.currentData())
+            i = slot.currentData()
+            fields = value.text().split()
+            if r is None or i is None or not target.currentText():
+                return
+            if len(fields) != len(r.signature):
+                info.setText("Check the number of operands.")
+                return
+            fields[i] = target.currentText()
+            value.setText(" ".join(fields))
+
+        slot.currentIndexChanged.connect(choices)
+        slot.setAccessibleName("Reference operand")
+        target.setAccessibleName("Reference destination")
+        helper = d.add("Replace one", row(slot, target, button("Preview", replace_ref)))
 
         def fill():
             pick.clear()
             for r in rows:
                 vals = self.p.get("event_edits", {}).get(r.key, r.value)
-                if (
-                    search.text().casefold()
-                    in (r.key + " " + r.label + " " + " ".join(map(str, vals))).casefold()
-                ):
+                text = search.text().casefold()
+                if text.startswith("uses:"):
+                    match = any(kind in names and str(v).casefold() == text[5:].strip()
+                                for kind,v in zip(r.signature,vals) if r.signature != "text")
+                else:
+                    match = text in (r.key + " " + r.label + " " + " ".join(map(str, vals))).casefold()
+                if match:
                     pick.addItem(r.key + " · " + r.label, r.key)
 
         def select():
@@ -167,7 +203,22 @@ class Dialogs:
             value.setText(
                 " ".join(map(str, self.p.get("event_edits", {}).get(r.key, r.value))) if r else ""
             )
-            info.setText(r.label + " · " + r.signature if r else "No matching records")
+            slot.clear()
+            helper.setEnabled(False)
+            if not enabled:
+                info.setText(r.label + " · Fixed or unknown operand layout · read only" if r else "No matching records")
+            elif r.signature!="text":
+                vals = self.p.get("event_edits",{}).get(r.key,r.value)
+                from mission import operand_labels
+                labels=operand_labels(r.key.endswith("/when"),r.code,r.signature)
+                for i,kind in enumerate(r.signature):
+                    if kind in names:
+                        slot.addItem(f"{i+1} · {labels[i]}", i)
+                helper.setEnabled(slot.count()>0)
+                info.setText(f"{self.k.game.upper()} · {r.key} · " + " · ".join(
+                    f"{i} {label} → {v}" for i,(label,v) in enumerate(zip(labels,vals),1)))
+            else:
+                info.setText(r.label)
 
         pick.currentIndexChanged.connect(select)
         search.textChanged.connect(fill)
@@ -192,9 +243,15 @@ class Dialogs:
                     else:
                         changes[r.key] = vals
 
-                if self.change(apply):
+                if self.locked["Links"]:
+                    raise ValueError("Unlock Links before editing original events")
+                if tuple(vals) == tuple(self.p.get("event_edits", {}).get(r.key, r.value)):
                     break
-            except ValueError as exc:
+                candidate=deepcopy(guard.base)
+                apply(candidate)
+                guard.publish(candidate, "Edit original "+r.key)
+                break
+            except (ValueError, OSError, KeyError) as exc:
                 info.setText(str(exc))
 
     def import_group(self):
@@ -210,99 +267,12 @@ class Dialogs:
             self.place_group(donor, name)
 
     def domes(self):
-        from districts import add_dome, connect
-
-        d = Form(self, "Domes and gates", 500, 470)
-        n = len(self.regions)
-        mode = d.add("Action", combo(["Add dome"] + (["Connect domes"] if n > 1 else [])))
-        side = d.add("Wall", combo(["North", "East", "South", "West"], 1))
-        name = d.add("Name", QLineEdit(f"Dome {n + 1}"))
-        w = d.add("Columns", spin(6, 3, 32))
-        h = d.add("Rows", spin(6, 3, 32))
-        tile = d.add("Initial block", spin(0, 0, self.k.block_count - 1))
-        ceiling = d.add("Ceiling", spin(196608, 8192, 500000, 2048))
-        dest = d.add("Destination", combo([f"Dome {i + 1}" for i in range(n)], (self.region_id + 1) % n))
-        alt = d.add("Gate altitude", spin(10240, 0, 196608, 2048))
-
-        def toggle(idx):
-            for widget in (w, h, name, tile, ceiling):
-                widget.setEnabled(idx == 0)
-            for widget in (dest, alt):
-                widget.setEnabled(idx == 1)
-
-        mode.currentIndexChanged.connect(toggle)
-        toggle(0)
-        if d.exec():
-            if mode.currentIndex():
-                self.change(
-                    lambda p: connect(
-                        p, self.k, self.region_id, dest.currentIndex(), side.currentIndex(), alt.value()
-                    )
-                )
-            elif self.change(
-                lambda p: add_dome(
-                    p,
-                    self.k,
-                    name.text(),
-                    w.value(),
-                    h.value(),
-                    tile.value(),
-                    ceiling.value(),
-                    self.region_id,
-                    side.currentIndex(),
-                )
-            ):
-                self.sync_regions(n)
-                self.set_region(n)
+        from qt_world import review
+        review(self,False)
 
     def sectors(self):
-        from orbital import layout, sky_kits
-
-        regions = deepcopy(layout(self.k, self.p))
-        skies = sky_kits()
-        names = list(skies)
-        labels = [k.route.title for k in skies.values()]
-        d = Form(self, "Orbital sectors")
-        choice = d.add(
-            "Sector", combo([f"Sector {i + 1}" for i in range(len(regions))] + ["New sector…"])
-        )
-        coords = {a: d.add(a.upper(), spin(0)) for a in "xyz"}
-        size = d.add("Radius", spin(100000, 1, 8388607))
-        sky = d.add("Sky", combo(labels))
-        stars = d.add("Stars", combo(labels))
-        remove = d.add("", QCheckBox("Remove sector"))
-
-        def populate(i):
-            existing = i < len(regions)
-            r = (
-                regions[i]
-                if existing
-                else dict(regions[0], **{a: self.scene["player"][a] for a in "xyz"}, radius=100000)
-            )
-            for a, w in coords.items():
-                w.setValue(r[a])
-            size.setValue(r["radius"])
-            sky.setCurrentIndex(names.index(r["background"]))
-            stars.setCurrentIndex(names.index(r["stars"]))
-            remove.setEnabled(existing and len(regions) > 1)
-            remove.setChecked(False)
-
-        choice.currentIndexChanged.connect(populate)
-        populate(0)
-        if d.exec():
-            i = choice.currentIndex()
-            if remove.isChecked():
-                del regions[i]
-            else:
-                values = {a: w.value() for a, w in coords.items()}
-                values.update(
-                    radius=size.value(),
-                    source=regions[i]["source"] if i < len(regions) else None,
-                    background=names[sky.currentIndex()],
-                    stars=names[stars.currentIndex()],
-                )
-                regions[i : i + 1] = [values]
-            self.change(lambda p: p.update(sectors=regions))
+        from qt_world import review
+        review(self,True)
 
     def graphics_settings(self):
         d = QDialog(self)

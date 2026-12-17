@@ -178,7 +178,7 @@ def script_dialog(host,line=0,reference=None):
     body=pad(dialog_body(d),12);body.set_spacing(8)
     pack(body,label("Mission events","subheading"))
     hint="Use ActivateEvent in Startup to enable a named event. Its actions run when its condition becomes true."
-    unified=host.p["version"]==2
+    unified=host.p["version"]>=2
     if unified:hint+=" Objectives 1–16 are required, 17–32 optional. Event durations use seconds."
     if host.k.game=="gp1":hint+=" PC objective labels fit one 530-pixel report line, up to 59 characters. Longer labels end in ... and the project keeps the full text."
     pack(body,label(hint))

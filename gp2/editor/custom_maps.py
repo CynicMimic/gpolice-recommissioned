@@ -151,7 +151,7 @@ def loadout_row(project):
 
 
 def project_title(project):
-    if project["version"] == 2:
+    if project["version"] >= 2:
         return f'{project["environment"]}  ·  {project["vehicle"]}'
     return f'{project["game"].upper()}  ·  {project["category"].title()} {project["mission"]}'
 
@@ -237,7 +237,7 @@ def prepare_custom(project, library, disc, out):
 
 def describe(p):
     from project import source
-    if p["version"] != 2:
+    if p["version"] < 2:
         raise ValueError("Choose a combined map. Original kit examples can be opened in GPed.")
     _, objectives = check_objectives(p, source(p))
     names = loadout_names(p["vehicle"])

@@ -124,6 +124,14 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 * **Tests.** Six of the eight long-failing CTest cases were repaired ([what changed](TESTING.md#ctest-eight-20261217)); the two mouse-menu tests keep the public fix of 15 December 2026 ([entry](#mouse-gamepad-20261215)).
 * **Public tree check.** A copy of exactly the files in this update was given what a contributor prepares: the public scripts made the settings faces from DejaVu Sans, the menu and monitor packs and the effects catalogue (byte for byte the maintainers' catalogue), and the lifted code, the framework, the imported disc, `.venv` and the evidence that `scripts/prepare-dev.sh` writes were supplied. Every G-Police target built on x86-64 and, on a multilib system with `cmake/linux-i686.cmake`, on i686, with only the known warnings in the framework and an unchanged test. CTest passed 147 of 147 enabled cases on each, among them `standalone-gp1-tree`, `smaa-shader-embed`, `surface-marks` and the four mouse-menu tests; `menu-fonts-pack` and `hud-phosphor-art` are disabled without the optional packs made from the game's fonts and HUD. Three integration tests need `GPOLICE.EXE` in `local/oem-disc`, and `native-bloom-gamma-catalog-integrity` the evidence `prepare-dev.sh` writes. The player also built from a copy of `gp1/`, `shared/` and `tools/` with no `gp2/`, and the standalone guard failed as it should on the public tip before this update. The sequel's player, GPed's preview library and its 110 check and tool targets built; its media-free checks passed (display 909 of 909, controls 156 of 156, saves 27, frame pacing 31 of 31, frame interpolation 36 of 36, remastered effects 50 of 50, campaign profile 90, surface marks 56 of 56), and so did the custom map check without flights.
 
+<a id="beta-3-20261218"></a>
+**18 December 2026 · `beta-3` updated.** Original draws as before, checked by pixels; Low and Medium gain a mark on purpose. No new setting.
+
+* **Missile scorches.** At Low and Medium a missile or rocket that strikes a wall, a street or the landing pad leaves a scorch, with the rules Weapons of Justice uses. Bombs and missiles that burst on the pad now mark it, and the IR missile's blast is drawn as a missile's ([entry](#missile-scorch-20261217), [guide](WEAPON-EFFECTS.md#missile-scorch)).
+* **A sign when a recording starts and stops.** A small plate at the top left for two and a half seconds, also when a recording cannot start or stops by itself ([entry](#recording-sign-20261217), [guide](DEMO-TOOLS.md#recording-sign)).
+* **Recordings made after a pause play.** A demo recorded after or across any number of pauses now plays to its end, and so does one with a sideways slide, which could go wrong even without a pause. New recordings are layout revision 7. Revisions 5 and 6 still play; a build older than this update does not list revision 7 ([entry](#pause-replay-20261217), [guide](DEMO-TOOLS.md#pauses-in-a-recording)).
+* **Public tree check.** A copy of exactly the files in this update was given what a contributor prepares: the public scripts made the settings faces from DejaVu Sans, the menu and monitor packs and the effects catalogue (byte for byte the maintainers' catalogue), and the lifted code, the framework, the imported disc, `.venv` and the evidence that `scripts/prepare-dev.sh` writes were supplied. Every G-Police target built on x86-64 and, on a multilib system with `cmake/linux-i686.cmake`, on i686, with only the known warnings in the framework and an unchanged test. CTest passed 147 of 147 enabled cases on each, among them `native-demo-tools`, `native-demo-tools-integration`, `native-strafe-adapter`, `surface-marks`, `standalone-gp1-tree` and the four mouse-menu tests; `menu-fonts-pack` and `hud-phosphor-art` are disabled without the optional packs made from the game's fonts and HUD. The player also built from a copy of `gp1/`, `shared/` and `tools/` with no `gp2/`, and the standalone guard failed as it should on a copy whose `CMakeLists.txt` had one added line naming `gp2`. The sequel's 110 native targets built (the player, GPed's preview library and the check and tool programs); its media-free checks passed (display 909 of 909, controls 156 of 156, saves 27, frame pacing 31 of 31, frame interpolation 36 of 36, remastered effects 50 of 50, campaign profile 90, surface marks 61 of 61), and so did the custom map check without flights, GPed's `--check-install` and `--check` on each of the 11 sample maps. No flight was flown from this tree, and GPed's window was not opened from it.
+
 <a id="optimisation-rule"></a>
 
 **Optimisation rule.** Since 6 December 2026 every optimisation in both games follows this rule. The guides record how each change met it.
@@ -137,6 +145,117 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 The ThinkPad T43 measures where the port is slow. Fixes must be general improvements, not T43-specific tuning.
 
 **Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md) · [GPU-resident geometry](GPU-RESIDENT-GEOMETRY.md) · [Frame rate at 1080p and 4K](FRAMERATE-4K-1080P-20261211.md). The dated entries below are the development record for this work, newest first.
+
+<a id="pause-replay-20261217"></a>
+## Later on 17 December 2026 · Recordings made after a pause play
+
+The user started a separate session on the fault found with the [recording sign](#recording-sign-20261217): a recording made after the mission had been paused and resumed stopped in playback with "visibility input does not match simulation". [Guide](DEMO-TOOLS.md#pauses-in-a-recording).
+
+**Cause.** The recorder wrote nothing while the pause flag `0x532494` was set, but the game runs three kinds of step then that matter. The evidence is in the two failing clips of that evening (`t-pause-1`, `t-pause-2` in the recording-sign kit) and the lifted runner:
+- The runner `0x4684A0` sets the flag *after* the recorder has captured the step, and still simulates it: `append_record` then threw it away.
+- The pause menu `0x465D70` clears the flag in the middle of a step, after the recorder had declined it. Each failing clip holds exactly one animation tick (type 3) with no step (type 0) at its time, at 12,373 and 12,388 ms. The clips that play hold none. Replay was one gameplay random draw behind from there, and asked a visibility question out of order 71 and 72 ms later.
+- A paused step can also run at a later time than the one before, with another key, or with an event that drawing queued. Effects and scans that complete on the pause screen were dropped as well.
+
+**A second cause, found by the new routes.** A slide (Q and E, on by default) also failed to play, with no pause at all: on the installed player two flights of two drifted, with the first difference some 10 to 15 ms into the slide. `gdb` on both halves of a flight showed the slide's own 20 ms timer (`tick_remainder` in `src/controls_strafe.c`) out of phase, at 17 ms against 18 in one flight and 15 against 12 in another, before any key was pressed. It had started one step later in playback (10,523 ms against 10,507). A pause and time-stop restart the same timer, so the recording has to hold it for a pause to replay too, and it is repaired here rather than apart.
+
+**Change.**
+- **`src/demo_tools.c`:** layout revision 7. The step that enters a pause, the step that resumes and any paused step that is due are recorded (`step_due`, `gp_demo_tools_capture`, `gp_demo_tools_simulation_begin`, `gp_demo_tools_record_write`); the other paused steps are not. Effects and scans on the pause screen are recorded. Byte 265 says whether a step was simulated paused and byte 266 holds the slide's timer; playback sets both. Recordings still end before the mission-end menu (`mission_over`). A clip with steps but no time is not saved. Revisions 5 and 6 are read as before.
+- **`src/controls_strafe.c`, `.h`:** `gp_controls_strafe_record_timer` and `gp_controls_strafe_replay_timer`.
+- **`tests/demo_tools.c`:** `test_pause_recording`, `test_stopped_clock_recording`, `test_pause_playback`, and the rewind test for revision 7. **`tests/controls_strafe.c`:** the timer after a pause, a lost focus and in replay.
+- The generated code and its seams are unchanged.
+
+**Tried and taken back.** Recording the animation tick of the frame that stops time seemed right by the same reasoning. `p-timestop`, which the installed player plays cleanly, then ended with "simulation differences detected": one difference, in the visual random word. Time-stop is recorded as before.
+
+**Build.** The maintainers' `beta-3` working tree with the [recording sign](#recording-sign-20261217) and the [missile scorch](#missile-scorch-20261217), in the private kit `gp1/.local/pause-replay-20261217/`: `./build-3jobs.sh 64 b64 all`, `./build-3jobs.sh 32 b32 all`; no warnings from the changed files.
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64, `players/fix-64/gpolice-native` | `457ba9014be97c5720ca3aa16597c50ecfcbc4c6523cdd1e287f25b493490d54` |
+| i686, `players/fix-32/gpolice-native` | `a2ba399eca60bb96eb1f7b10f0711f19e909e7b8807a0a32864312ad26d6bea6` |
+| Compared with, `players/old-64` and `old-32` | the installed `1efbd704…` and `83d98e6e…` |
+
+**Checks.** Mission 1, the English PC OEM disc (v1.19.2), every option at its maximum, real time, offscreen 1920 × 1080, a private home, settings file and saves, silent audio: `./round.sh fix fix-64 64 ROUTE:N …` and `./round.sh fix32 fix-32 32 …` from the kit. A flight counts as playing only if it ends with "End of recording" and logs no state difference.
+
+| Route | What happens before or in the clip | Installed, x86-64 | Fixed, x86-64 | Fixed, i686 |
+| --- | --- | --- | --- | --- |
+| `t-pause` | One pause before | 0 of 1 | 3 of 3 | 2 of 2 |
+| `p-many` | Several pauses before | 0 of 1 | 3 of 3 | 2 of 2 |
+| `p-inside` | Two pauses during the clip | 0 of 1 | 3 of 3 | 2 of 2 |
+| `p-menu` | Firing into a pause, menu keys moved | 0 of 1 | 2 of 2 | 1 of 1 |
+| `p-strafe` | A slide into a pause, then another slide | not counted | 3 of 3 | 2 of 2 |
+| `p-busy` | Thrust, fire and slides into two pauses | not counted | 3 of 3 | 2 of 2 |
+| `t-strafe` | A slide, no pause | 0 of 2 | 3 of 3 | 2 of 2 |
+| `p-timestop` | Time-stop | 1 of 1 | 2 of 2 | 1 of 1 |
+| `p-strafe-timestop` | A slide into time-stop | 0 of 1 | 2 of 2 | 1 of 1 |
+| `t-view`, `t-hud`, `t-wait` | The three controls | 2 of 2 each on the 20:44 player *(recording-sign kit)*; `t-view` 1 of 1 here | 2 of 2 each | 2 of 2 each |
+
+- `p-strafe` and `p-busy` were flown on the installed player with an earlier form that still held keys on the pause screen. Escape did not resume the mission then, so those two flights recorded nothing.
+- On i686 the installed player `83d98e6e…` failed the same two ways: `t-pause` stopped (0 of 1) and `t-strafe` drifted (0 of 1).
+- Older recordings (`./play.sh`): revision-6 clips of the three controls, saved by the x86-64 player `61ff4215…`, play to the end without a difference on x86-64, and two of them (`t-view`, `t-hud`) on i686. The revision-6 clip made after a pause still stops, as it must. The installed player does not list a revision-7 clip.
+- `pauses.py` lists what a clip holds around each pause: in `p-busy` two paused steps and the one that resumes, for each of two pauses; in `p-strafe` one and one.
+- CTest: 149 of 149 on x86-64 (`./ctest.sh 64 b64`). On i686 148 of 149 (`./sbx.sh 32 b32 LD_LIBRARY_PATH=… -- ctest --test-dir /work/.local/build32 -j3`, with the toolchain's i386 libraries); `native-mouse-original-hit-testing` fails as before, because the build image has no 32-bit C headers.
+- The unit test fails when any one of fourteen parts of the change is undone (`mutant/make.py`, then `mutant/run.sh`).
+
+**Optimisation rule.** Not an optimisation. Nothing drawn changes, and there is one path on every system.
+
+**Not done.** Not flown: other missions, a pad, a pause while time is stopped, a clip that runs up to the end of a mission (the unit test covers that end), and a scan that completes on the pause screen (unit test only).
+
+<a id="recording-sign-20261217"></a>
+## Later on 17 December 2026 · A sign when a recording starts and stops
+
+The user asked: "put a little sign on the screen when a recording starts and when it stops during gameplay". In flight this game showed nothing at either moment; only the pause screen and the terminal log did. Weapons of Justice already shows `REC 0:12` while recording and a message at each end, so it was not changed. [Guide](DEMO-TOOLS.md#recording-sign).
+
+**Change.**
+- **`src/demo_tools.c`, `.h`:** `sign()` sets the status text and notes the time; `gp_demo_tools_record_start` and `gp_demo_tools_record_close` use it for every way a recording starts, fails to start or ends. `gp_demo_tools_sign(now)` gives the text for 2,500 ms, and nothing during playback. Two messages were reworded, because they are now read in flight: "Recording from here - R stops and saves" is "Recording" (the key has been the player's choice since 8 November), and "Recording ended before any new simulation steps" is "Recording stopped - nothing was recorded". The recording file format is unchanged.
+- **`src/debug_tools_draw.c`:** `recording_sign()` draws the plate at the top left of the picture, with a red mark while the recording runs. `text()` keeps its strokes at least a pixel wide; at 640 × 480 "SAVED" had read as "SNVED".
+- **`tests/demo_tools.c`:** `test_recording_sign`: start, save, an empty clip, a refused start, a mission's end, the time limit, and none during playback.
+
+**Build.** The maintainers' `beta-3` working tree with the [missile scorch](#missile-scorch-20261217), in the private kit `gp1/.local/recording-sign-20261217/`: `./build-3jobs.sh 64 b64 all` and `./build-3jobs.sh 32 b32 all`, no warnings. Players in the kit:
+
+| Player | SHA-256 |
+| --- | --- |
+| x86-64, `players/sign-64/gpolice-native` | `1efbd7041b80dfb872208b72ab9e9bf1aa7073f83093f40b3a71c9c480c9c547` |
+| i686, `players/sign-32/gpolice-native` | `83d98e6e2ac6cd9035f83712df4b9026679d5359d34b67f130a9746077285f89` |
+
+**Checks.** Mission 1, the English PC OEM disc (v1.19.2), every option at its maximum, offscreen 1920 × 1080, a private home, settings file and saves, silent audio, with `DebugKey.Record=19`, `DebugKey.HUD=35` and `DebugKey.DemoBrowser=25`.
+- CTest 149 of 149 on x86-64, 148 of 149 on i686. The one failure, `native-mouse-original-hit-testing`, is the known one: the build image has no 32-bit C headers.
+- Real time (`./fly_real.sh real64 … sign-play.txt`, and `real32` with `bits=32`): the sign came up 0.2 s after each start and stop and was gone 3 s later in flight, with the HUD hidden and on the pause screen, the same on both architectures. A playback started within 2.5 s of a save did not show it.
+- Fixed 7 ms step (`./fly_nofps.sh step-sign … sign.txt`) against the installed player `61ff4215…`: the three captures without a sign are identical, and the other twelve differ only inside the plate. The sign runs on the computer's clock and not the game's, so in a fixed-step flight it can outlast 2.5 s of game time.
+- The legacy renderer at OpenGL 2.1 and 640 × 480, in a private virtual display with Mesa's software OpenGL (`legacy_fx.py … routes/legacy.txt 2.1`): both signs there and readable.
+
+**Found on the way, not repaired.** A recording made after the mission was paused and resumed may not play: the installed player `61ff4215…` stopped with "visibility input does not match simulation" in two flights of two with one pause before the clip (`routes/t-pause.txt`; step 19,608 at 12,444 ms and step 19,609 at 12,460 ms). With a view change, the HUD hidden and shown, or a 20-second wait instead (`t-view`, `t-hud`, `t-wait`) it played to the end in two of two each. The longer route, which also pauses, stopped on both architectures with and without the sign. The cause is not known ([guide](DEMO-TOOLS.md#pause-replay-fault)). *(Found and repaired later that day, [above](#pause-replay-20261217).)*
+
+**Optimisation rule.** Not an optimisation. One path on every system and renderer, and pictures without a sign are unchanged.
+
+**Not done.** Not seen in a flight: the messages for a full or failing disk, a recording ended by the end of a mission or by a restart (the unit test covers the mission's end), and other missions.
+
+<a id="missile-scorch-20261217"></a>
+## Later on 17 December 2026 · Missile scorch
+
+The user asked: "implement missile scorch effects to both games as planned". The plan was offered on 16 December and deferred ("we'll come back to it"). The design is the sequel's ([missile scorch (reference)](HISTORICAL-REFERENCES.md#ref-d0dbc1d6277a)); this game's side is in its guide ([missile scorch](WEAPON-EFFECTS.md#missile-scorch)), and the sequel's record has [its side](../../gp2/docs/DEVELOPMENT.md#missile-scorch-20261217).
+
+**Change.**
+- **Shared rules** ([shared folder](../../shared/README.md)): `mark_patterns.hpp` gains the kind `MISSILE` and `missile_scorch` (a scorch with no patches or fires, kept 120 s, a ring of 8, embers over 1,520 ms); `weapon_cooling.hpp` the explosion's glow figures and `MISSILE_SCORCH` 0.75 and `EXPLOSION_LIFT` 0.012; `marks-golden.txt` two missile masks, written by the sequel's `tools/marks-design-figures.py`.
+- **`src/render/surface_marks.h`, `.hpp`, `.cpp`:** `GP_MARK_MISSILE` and the three figures (checked against the shared ones at compile time); a missile scorch takes up to eight grids, never merges, and has a scorch's embers; a blast's (a bomb's or a missile's) surface is looked for 600 units in front as well as behind, the nearest face either way (`BLAST_FRONT`, `front_for`, `meet`); a hit with no surface traces where the nearest face on its line lies.
+- **`src/render/weapon_fx.c`:** missile strikes, a dome paired with its explosion (`strike_dome`, `strike_explosion`, `strike_sweep`, `strike_pair`), the scorch, and the glow moved over it (`strike_glow`); `missile_arrived`, which makes the IR missile's blast a missile's; a trace line for each blast's verdict; the afterglow's life from the shared figure.
+- **`tests/surface_marks.cpp`:** the golden file's missile cases, a missile's scorch over sixteen textures, a missile hit with and without reach through the module, and blasts under, between and out of reach of surfaces.
+
+**Build.** The maintainers' `beta-3` working tree. In the private kit `gp1/.local/marks-20261216/`: `./build-3jobs.sh 64 missile64 all`, the kit's `build.sh` with three jobs. A first build with five jobs stopped at 94 % when the desktop restarted. The cause is not known, and the three objects written last were removed before the build was resumed. Then `./ctest.sh 64 missile64`, new, which brings the build up to date and runs CTest in the same offline environment. x86-64 player `61ff421542ef189567e91060d0dff27d76fcab07aa6d3c0a9e2c16fe1e4abb6b`, copied to `players/missile-64`. No i686 player was built.
+
+**Checks.** Mission 1, the English PC OEM disc (v1.19.2), every option at its maximum, a fixed 7 ms step, offscreen 1920 × 1080, a private home, settings file and saves, silent audio, `GP_WEAPON_FX_TRACE=2`; routes `fire-close`, `hyp-close`, `star-close`, `ir-close` and `rk-close` (new: the far routes with the nose pitched down), `fx-close2-chase`, `d5-close`, `d1-close`, `xs-close`, `mis-all-close`, and for walls `fire-burst` and the `side` routes. The [validation table](WEAPON-EFFECTS.md#validation-missile-scorch) has every result. In short:
+- CTest 149 of 149; `surface-marks` 2,888 of 2,888, the two missile masks byte for byte.
+- Every missile's blast on the pad, the street and a tower's wall laid a missile scorch, and its glow stood over it. Bombs stayed bombs, with the same scorches as on 16 December. The cannon's dome was never followed.
+- Original against the installed player (`surface-64`, `0777244e…`) on four routes: 6, 13, 16 and 13 differing pixels, largest step 1.
+
+**Found on the way and changed.** On the pad the original sets a blast's dome under the surface it draws, so neither a missile's nor a bomb's scorch found the pad ([blasts look in front](WEAPON-EFFECTS.md#marks-blast-front)). The IR missile's blast was taken for a BMB-500's, because both hazes shrink at about 1.1 of scale a ms, and drew a bomb's blast at Low and Medium in the installed players ([the IR missile](WEAPON-EFFECTS.md#missile-scorch-ir)). A salvo of Rockets paired its later domes with the first Rocket's explosion; each explosion now takes one dome.
+
+**Optimisation rule.** Original unchanged within one step, as above; one path on every system and renderer; nothing greyed out, as nothing needs a feature a system may lack.
+
+**Not done.** The i686 player, the legacy renderer, frame time, flat roofs, a missile on a craft standing on a street. *(Later that day the i686 player was built and checked, below.)*
+
+**The i686 player (later that day).**
+* **Build and CTest.** `./build-3jobs.sh 32 missile32 all` in the kit, copied into `players/missile-32`. CTest in the build environment with the toolchain's i386 libraries on `LD_LIBRARY_PATH` (`./sbx.sh 32 missile32 LD_LIBRARY_PATH=… -- ctest --test-dir /work/.local/build32 -j3`): 148 of 149. The one failure, `native-mouse-original-hit-testing`, compiles a 32-bit program while it runs, and the 64-bit build image has no 32-bit C headers (`bits/libc-header-start.h`); it passes on x86-64. Without that library path 37 tests could not load a 32-bit SDL, the environment and not the player.
+* **Its round** (`./round32.sh jobs-missile-32.txt`, the kit's `round.sh` with `bits=32`): `ir-close` and `rk-close` at Low, `star-close` at Medium, `fire-close` at Low. Each strike was read as a missile's and laid its scorch, as on x86-64: the IR missile 1, the Rockets 3, the Firestreak 1, the Starburst 6 with 2 submunitions at the pad's edge laying none. The IR missile's scorch lay at the same point with the same grid as on x86-64. Low's sparks and rays fall differently between the architectures (Original matches), so Low was compared by eye: the same blast, then the same dark scorch on the pad under the cooling glow. Original against the installed i686 player: `fire-close` 5 and `ir-close` 12 differing pixels, largest step 1; against the x86-64 player 4 and 13, step 1.
 
 <a id="ctest-plain32-20261217"></a>
 ## 17 December 2026 · All 149 tests pass; plain `--32` builds both games

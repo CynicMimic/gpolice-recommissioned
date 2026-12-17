@@ -4,7 +4,8 @@
 Design proposal, 16 December 2026; implemented the same day. Nothing here is
 game code. The pattern functions below are the reference form of the rules in
 shared/mark_patterns.hpp (at the top of the checkout), and --golden writes the reference masks
-woj-surface-marks-check compares the game's with, texel for texel.
+both games' mark checks compare theirs with, texel for texel (shared/marks-golden.txt).
+Missile scorches were added on 17 December 2026.
 
 Every surface, colour and glow drawn here is synthetic. No disc data is read
 and no disc-derived pixel is written, so the figures may live in docs/images.
@@ -51,8 +52,11 @@ BMB500, BMB1000 = 7400.0, 14700.0
 BOMBS = [dict(reach=7400.0, fires=3, patches=3, scorch_ms=3000.0, fire_ms=2400.0, spread=6.6),
          dict(reach=14700.0, fires=5, patches=5, scorch_ms=3600.0, fire_ms=2700.0, spread=12.2)]
 
-LIFE = {"bullet": 45_000, "laser": 60_000, "scorch": 120_000}   # ms kept, then dissolved
-GLOW = {"bullet": 900, "laser": 3400, "scorch": 3000}           # the cooling light's own life (ms)
+LIFE = {"bullet": 45_000, "laser": 60_000, "scorch": 120_000, "missile": 120_000}   # ms kept, then dissolved
+GLOW = {"bullet": 900, "laser": 3400, "scorch": 3000, "missile": 1900}             # the cooling light's own life (ms)
+# A missile's explosion (spawn_explosion) and its scorch (weapon_cooling.hpp,
+# 17 December 2026): the scorch reaches MISSILE_SCORCH of the explosion's size.
+MISSILE_SCORCH = f32(0.75)
 DISSOLVE_MS = 3000
 
 
@@ -193,12 +197,17 @@ def laser_mask(seed, texel, hits=1, phase=(0.5, 0.5)):
             "hits": hits, "texel": texel}
 
 
-def scorch_mask(seed, texel, spec=0, extra_fires=6):
+def scorch_mask(seed, texel, spec=0, extra_fires=6, reach=None):
     """A bomb's scorch: heart, a soot blot, blast rays past it, and the char of its hot
-    patches and fires (where the remastered effects lay them for this seed)."""
-    reach = BOMBS[spec]["reach"]
-    patches, fires = scorch_layout(spec, seed)
-    fires = fires + ground_fires(seed, reach, extra_fires)
+    patches and fires (where the remastered effects lay them for this seed).
+    With `reach`, a missile's scorch: the same rules at that reach, with no
+    patches and no fires (missile_scorch in mark_patterns.hpp)."""
+    if reach is None:
+        reach = BOMBS[spec]["reach"]
+        patches, fires = scorch_layout(spec, seed)
+        fires = fires + ground_fires(seed, reach, extra_fires)
+    else:
+        patches, fires = [], []
     r_out = 1.05 * reach
     k, n = mask_grid(r_out, texel)
     m = k * texel
@@ -247,6 +256,14 @@ def scorch_mask(seed, texel, spec=0, extra_fires=6):
             "spec": spec, "reach": reach, "patches": patches, "fires": fires, "texel": texel, "hits": 1}
 
 
+def missile_mask(seed, texel, size):
+    """A missile's scorch: the scorch's rules at MISSILE_SCORCH of its explosion's
+    size (spawn_explosion's: 1.25 times the fireball's first half-width)."""
+    mask = scorch_mask(seed, texel, reach=float(MISSILE_SCORCH) * size)
+    mask.update(kind="missile", spec=0, size=size)
+    return mask
+
+
 def dissolve_rank(mask):
     """Order in which texels go when the mark is old: light soot first, the hole last."""
     f = mask["factor"]
@@ -260,12 +277,18 @@ def write_golden(path):
     stored bytes (factor / 2 and ember weight) row by row."""
     cases = [bullet_mask(3, 131.0), bullet_mask(5, 26.0, phase=(0.1, 0.9)), bullet_mask(7, 59.0, hits=3),
              laser_mask(11, 131.0), laser_mask(12, 26.0, hits=4, phase=(0.3, 0.2)), laser_mask(13, 59.0, hits=8),
-             scorch_mask(21, 131.0), scorch_mask(22, 290.0, spec=1, extra_fires=3), scorch_mask(23, 26.0, extra_fires=0)]
+             scorch_mask(21, 131.0), scorch_mask(22, 290.0, spec=1, extra_fires=3), scorch_mask(23, 26.0, extra_fires=0),
+             # 17 December 2026: missile scorches, at the two games' explosion sizes (Weapons of
+             # Justice's Seeker, 2,973 x 1.25; G-Police's fireball at scale 356, 3,323 x 356 / 256 x 1.25)
+             missile_mask(31, 131.0, 3716.25), missile_mask(32, 26.0, 5776.30859375)]
     rows = []
     for c in cases:
         cx, cy = c["centre"]
-        rows.append(f"case {c['kind']} {c['seed']} {c['hits']} {c['texel']!r} {c['k']} {c['n']} {cx!r} {cy!r} "
-                    f"{c.get('spec', 0)} {len(c.get('patches', []))} {len(c.get('fires', []))}")
+        row = (f"case {c['kind']} {c['seed']} {c['hits']} {c['texel']!r} {c['k']} {c['n']} {cx!r} {cy!r} "
+               f"{c.get('spec', 0)} {len(c.get('patches', []))} {len(c.get('fires', []))}")
+        if c["kind"] == "missile":
+            row += f" {c['reach']!r}"          # a missile's scorch: its reach follows the line
+        rows.append(row)
         for name, label in (("patches", "patch"), ("fires", "fire")):
             for x, y, r in c.get(name, []):
                 rows.append(f"{label} {x!r} {y!r} {r!r}")

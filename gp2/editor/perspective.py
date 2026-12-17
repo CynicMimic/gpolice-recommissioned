@@ -11,7 +11,7 @@ import view_units as ui
 from assets import model,first_frame
 from media import CELL,resolve,u16,u32,decode_texture
 from orbital import layout, sector_at, sky_kits, sky_scene
-from terrain import cell_value,detail_key
+from terrain import display_cell,view_cell,cell_value,detail_key
 from world_assets import COMPACT_GROUND,COMPACT_LOD,full_vertices
 from space_assets import rotation
 from preview_lighting import detail_chain, lit_batches, orbital_level, sequence
@@ -65,6 +65,7 @@ void main(){
     vec4 tex=texture(material,texCoord);
     if(tex.a<0.45) discard;
     if(selectionColor.a>0.5){pixel=selectionColor;return;}
+    if(selectionColor.a<0.0 && mod(floor(gl_FragCoord.x)+floor(gl_FragCoord.y),4.0)==0.0)discard;
     if(background){pixel=vec4(tex.rgb*color,1.0);return;}
     float len=length(scenePosition-eye);
     float dist=radial?len:depth;
@@ -84,6 +85,7 @@ void main(){
         float farMean=abs(dy)<0.0001?mean:(integral(endY)-integral(eye.y))/(endY-eye.y);
         farColour=atmosphere.rgb*(1.0-exp(-farMean*distance/16.0));
     }
+    if(selectionColor.a<0.0)lit=mix(lit,vec3(.2,.8,1.),.46);
     pixel=vec4(mix(lit,farColour,fade),1.0);
     emission=vec4(glow,1.0);
 }
@@ -199,45 +201,111 @@ def block_contents(kit, tile, detail):
 
 
 @lru_cache(maxsize=140)
-def block_mesh(k,variant):
-    tile,detail,turn,extra=variant
+def block_lighting(k, tile, detail, extra):
+    """Resolve the same two native light slots for each stamp, in draw order."""
     stamps, lamps, levels = block_contents(k, tile, detail)
     sources = lamps + extra
-    out = defaultdict(list)
-    for rid,(x,y,z,yaw) in stamps:
+    result = []
+    for stamp in stamps:
+        rid, (x, y, z, yaw) = stamp
         try:
-            if k.game=="gp2" and u16(k.get(rid),0)!=COMPACT_LOD:
-                data=k.get(rid)
-                slots=instance_lamps(sources,int(x),int(y),int(z),u16(data,0)==COMPACT_GROUND,
-                                    levels.get((rid,(x,y,z,yaw)),(0,))[0]==0x30 and u16(data,2)>=2000)
-                # The light calculation uses the tile frame for local lamp vectors.
-                local_matrix=rotation(yaw,0,0)
-                src=lit_batches(k,rid,local_matrix,slots)
+            if k.game == "gp2":
+                data = k.get(rid)
+                if u16(data, 0) == COMPACT_LOD:
+                    result.append(())
+                    continue
+                pavement = u16(data, 0) == COMPACT_GROUND
+                flat = levels.get(stamp, (0,))[0] == 0x30 and u16(data, 2) >= 2000
+            elif k.game == "gp1" and sources:
+                pavement = flat = False
             else:
-                src=batches(k,rid)
-                if k.game=="gp1" and sources:
-                    slots=instance_lamps(sources,int(x),int(y),int(z),False,False)
-                    if any(row[0] for row in slots):
-                        rot=np.array(rotation(yaw,0,0)).reshape(3,3)/16384
-                        lit={}
-                        for mat,buf in src.items():
-                            tris=buf[:,:3].reshape(-1,3,3)
-                            normals=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])@rot
-                            normals/=np.maximum(1e-9,np.linalg.norm(normals,axis=1,keepdims=True))
-                            tint=np.zeros((len(tris),3))
-                            for strength,_,colour,*normal in slots:
-                                beam=np.maximum(0,-(normals@normal)/16384)
-                                rgb=np.array([(colour>>10)&31,(colour>>5)&31,colour&31])/31
-                                tint+=beam[:,None]*rgb*strength/255
-                            lit[mat]=buf.copy()
-                            lit[mat][:,5:8]*=1+np.repeat(tint,3,axis=0)
-                        src=lit
-        except (ValueError,KeyError,IndexError,struct.error):continue
-        a=yaw*math.tau/65536;c=math.cos(a);s=math.sin(a)
-        for mat,buf in src.items():
-            v=buf.copy();v[:,0]=buf[:,0]*c+buf[:,2]*s+x/UNIT-4;v[:,2]=buf[:,2]*c-buf[:,0]*s+z/UNIT-4
-            v[:,1]+=y/UNIT;out[mat].append(v)
+                result.append(())
+                continue
+            slots = instance_lamps(sources, int(x), int(y), int(z), pavement, flat)
+            result.append(slots)
+        except (ValueError, KeyError, IndexError, struct.error):
+            result.append(None)
+    return tuple(result)
+
+
+@lru_cache(maxsize=1024)
+def placed_part(k, rid, pose, slots):
+    """Read-only transformed vertices. A lamp can change just one part of a block."""
+    x, y, z, yaw = pose
+    if k.game == "gp2" and slots:
+        src = lit_batches(k, rid, rotation(yaw, 0, 0), slots)
+    else:
+        src = batches(k, rid)
+        if k.game == "gp1" and any(row[0] for row in slots):
+            rot=np.array(rotation(yaw,0,0)).reshape(3,3)/16384
+            lit={}
+            for mat,buf in src.items():
+                tris=buf[:,:3].reshape(-1,3,3)
+                normals=np.cross(tris[:,1]-tris[:,0],tris[:,2]-tris[:,0])@rot
+                normals/=np.maximum(1e-9,np.linalg.norm(normals,axis=1,keepdims=True))
+                tint=np.zeros((len(tris),3))
+                for strength,_,colour,*normal in slots:
+                    beam=np.maximum(0,-(normals@normal)/16384)
+                    rgb=np.array([(colour>>10)&31,(colour>>5)&31,colour&31])/31
+                    tint+=beam[:,None]*rgb*strength/255
+                lit[mat]=buf.copy()
+                lit[mat][:,5:8]*=1+np.repeat(tint,3,axis=0)
+            src=lit
+    a=yaw*math.tau/65536;c=math.cos(a);s=math.sin(a)
+    out = {}
+    for mat,buf in src.items():
+        v=buf.copy();v[:,0]=buf[:,0]*c+buf[:,2]*s+x/UNIT-4;v[:,2]=buf[:,2]*c-buf[:,0]*s+z/UNIT-4
+        v[:,1]+=y/UNIT;out[mat]=v
+    return out
+
+
+@lru_cache(maxsize=140)
+def lit_block(k, variant):
+    tile, detail, turn, lighting = variant
+    stamps, _, _ = block_contents(k, tile, detail)
+    out = defaultdict(list)
+    for (rid, pose), slots in zip(stamps, lighting):
+        if slots is None:
+            continue
+        try:
+            for mat, buf in placed_part(k, rid, pose, slots).items():
+                out[mat].append(buf)
+        except (ValueError, KeyError, IndexError, struct.error):
+            continue
     return {mat:np.concatenate(parts) for mat,parts in out.items()}
+
+
+def block_mesh(k, variant):
+    tile, detail, turn, extra = variant
+    return lit_block(k, (tile, detail, turn, block_lighting(k, tile, detail, extra)))
+
+
+def block_bounds(parts, turn):
+    """A box for each material batch, in the same quarter turn as the vertex shader."""
+    # Include overhanging geometry. A coarse cell boundary would cut through it.
+    bounds = []
+    for data in parts.values():
+        if not len(data):
+            bounds.append((0,)*6)
+            continue
+        xyz = data[:, :3]
+        lo, hi = xyz.min(axis=0), xyz.max(axis=0)
+        for _ in range(turn % 4):
+            lo, hi = (lo[2], lo[1], -hi[0]), (hi[2], hi[1], -lo[0])
+        bounds.append((*lo, *hi))
+    return np.asarray(bounds, dtype=float).reshape(-1, 6)
+
+
+def clip_sides(matrix):
+    """Support coefficients of the four side planes in world coordinates."""
+    # The matrix passed to GL has 32-bit entries. Keep uncertain boundary
+    # cases for hardware clipping, including cancellation at large origins.
+    m = matrix.astype("f4").astype(float)
+    sides = m[3] + np.array([m[0], -m[0], m[1], -m[1]])
+    normal = sides[:, :3]
+    support = np.vstack((normal.clip(max=0).T, normal.clip(min=0).T))
+    error = 32 * np.finfo("f4").eps * np.abs(m).sum(axis=0)
+    return sides, support, error, np.tile(error[:3], 2)
 
 
 class PerspectiveView:
@@ -248,9 +316,12 @@ class PerspectiveView:
         self.keys=set();self.drag=None;self.gl=None;self.failure=None;self.preview=None
         self.eye=np.zeros(3);self.yaw=0.;self.pitch=-.12;self.gpu={};self.tex={};self.vertexarrays=[];self.buffers=[]
         self.started=self.last=time.monotonic();self.next_material_change=None
+        self.block_boxes = {}
 
     def frame(self,key=None):
-        h=self.host;o=h.scene.get(key) or h.scene.get("player")
+        h=self.host
+        self.frame_object(h.scene.get(key) or h.scene.get("player"))
+    def frame_object(self,o):
         if not o:return
         self.yaw=o["yaw"]*math.tau/65536+.43;self.pitch=-.72
         pos=np.array([o[a] for a in "xyz"])/UNIT
@@ -283,6 +354,7 @@ class PerspectiveView:
                 if ids:
                     getattr(self.gl, "Delete"+kind)(len(ids), (C.c_uint*len(ids))(*ids))
         self.gpu.clear()
+        self.block_boxes.clear()
         self.tex.clear()
         self.buffers.clear()
         self.vertexarrays.clear()
@@ -303,13 +375,22 @@ class PerspectiveView:
         if timeline:
             period,frames=timeline
             slot = self.material_clock // period
-            step = ANIMATION[self.host.graphics["Graphics.AnimatedTextures"]] if self.host.p["version"]==2 else 1
+            step = ANIMATION[self.host.graphics["Graphics.AnimatedTextures"]] if self.host.p["version"]>=2 else 1
             index = slot % len(frames)
             mat = frames[index-index%step if step else 0]
             if step and len(frames) > step:
-                change = (slot + min(step-index%step,len(frames)-index)) * period
-                if self.next_material_change is None or change < self.next_material_change:
-                    self.next_material_change = change
+                # Repeated slots hold one texture. Wake only on a real change,
+                # preserving absolute phase and the truncated last step.
+                delta = min(step - index % step, len(frames) - index)
+                while delta < len(frames):
+                    n = (index + delta) % len(frames)
+                    if frames[n] != mat:
+                        break
+                    delta += min(step, len(frames) - n)
+                if delta < len(frames):
+                    change = (slot + delta) * period
+                    if self.next_material_change is None or change < self.next_material_change:
+                        self.next_material_change = change
         if k==self.host.k and str(mat) in self.host.p["textures"]:k,mat=resolve(self.host.p["textures"][str(mat)],"TEX")
         key=(k,mat)
         if key not in self.tex:
@@ -326,7 +407,7 @@ class PerspectiveView:
         if key not in self.gpu:
             g=self.gl;parts=[]
             try:
-                src=lit_batches(k,*rid) if typ=="orbital" else {"block":block_mesh,"sky":sky_batches,"shape":batches}[typ](k,rid)
+                src=lit_batches(k,*rid) if typ=="orbital" else {"block":lit_block,"sky":sky_batches,"shape":batches}[typ](k,rid)
             except (KeyError,ValueError,struct.error,IndexError):src={}
             for mat,data in src.items():
                 vao=g.name("VertexArrays");vbo=g.name("Buffers");self.vertexarrays.append(vao);self.buffers.append(vbo)
@@ -334,11 +415,31 @@ class PerspectiveView:
                 for name,n,offset in (("position",3,0),("uv",2,12),("tint",3,20)):
                     i=self.shader[name];g.EnableVertexAttribArray(i);g.VertexAttribPointer(i,n,0x1406,0,32,offset)
                 parts.append((mat,vao,len(data)))
+            if typ == "block" and parts:
+                self.block_boxes[key] = block_bounds(src, rid[2])
             self.gpu[key]=parts
         return self.gpu[key]
-    def draw_mesh(self,k,typ,id,pos,angle):
+    def draw_mesh(self,k,typ,id,pos,angle, *, clip=None):
         g=self.gl;g.Uniform4f(self.shader["pose"],*pos,0);g.Uniform2f(self.shader["turn"],math.cos(angle),math.sin(angle))
-        for mat,vao,n in self.upload(k,typ,id):
+        if typ == "block":
+            # Nearby lamps may miss every stamp or lose both slots. In that
+            # case the geometry, colour and ID passes share the existing VAOs.
+            tile, detail, turn, extra = id
+            try:
+                id = tile, detail, turn, block_lighting(k, tile, detail, extra)
+            except (KeyError, ValueError, struct.error, IndexError):
+                return
+        parts = self.upload(k,typ,id)
+        if clip is not None and parts:
+            # Reject only batches entirely outside one plane. Use the same
+            # test for the colour and ID passes, retaining submission order.
+            boxes = self.block_boxes[k,typ,id]
+            planes, support, error, box_error = clip
+            offset = planes[:, :3] @ pos + planes[:, 3]
+            margin = error[3] + error[:3] @ np.abs(pos) + np.abs(boxes) @ box_error
+            outside = (boxes @ support + offset < -margin[:, None]).any(axis=1)
+            parts = (part for part, skip in zip(parts, outside) if not skip)
+        for mat,vao,n in parts:
             material,mask=self.texture(k,mat)
             g.ActiveTexture(0x84c1);g.BindTexture(3553,mask)
             g.ActiveTexture(0x84c0);g.BindTexture(3553,material);g.BindVertexArray(vao);g.DrawArrays(0 if typ=="sky" and id=="stars" else 4,0,n)
@@ -403,7 +504,11 @@ class PerspectiveView:
 
     def paint(self,ids=None):
         h=self.host;g=self.gl;values=h.graphics
-        combined=h.p["version"]==2
+        tool=getattr(h,"construction",None)
+        if tool and getattr(self,"last_blocks",None)!=tool.ghosts:
+            self.last_blocks=tool.ghosts
+            if len(self.gpu)>160:self.release_meshes()
+        combined=h.p["version"]>=2
         if self.preview.options!=(values,combined):
             ids_to_drop=self.texture_names()
             if ids_to_drop:g.DeleteTextures(len(ids_to_drop),(C.c_uint*len(ids_to_drop))(*ids_to_drop))
@@ -434,7 +539,7 @@ class PerspectiveView:
         g.Disable(0xc11);g.Enable(0xb71);g.Disable(0xb44);g.UseProgram(self.program)
         g.Uniform4f(self.shader["selectionColor"],0,0,0,float(ids is not None))
         pc=k.game=="gp1"
-        fade,black,radial=flight_range(values,pc,h.p["version"]==2)
+        fade,black,radial=flight_range(values,pc,h.p["version"]>=2)
         fog=(fade/UNIT,black/UNIT) if flight else (20,48) if h.region() else (20000000/UNIT,20000001/UNIT)
         ceiling=max(1,h.region().ceiling)*.4/UNIT if h.region() and mode=="atmospheric" else 0
         strength=213 if pc else values["Graphics.HazeStrength"]
@@ -454,35 +559,67 @@ class PerspectiveView:
         if not r and ids is None:
             self.draw_sky(k,proj,view)
         if r and h.visible["Terrain"]:
+            terrain_clip = clip_sides(self.matrix)
             for j in range(r.columns*r.rows):
                 cx, cz = block_centre(r, j)
                 pos=np.array([cx/UNIT,0,cz/UNIT])
                 delta=pos-self.eye
                 if np.dot(delta,delta)>max(46,far+6 if flight else 46)**2 or np.dot(delta,f)<-7:continue
-                tile,turn,level=cell_value(k,h.p,h.region_id,j,h.regions);pos[1]=level/8
+                tile,turn,level,detail=view_cell(h,j);pos[1]=level/8
+                src,tile,local=display_cell(k,tile,detail)
+                tool=getattr(h,"construction",None)
+                cell=f"{h.region_id}/{j}"
+                if ids is not None and h.p.get("environment")=="City" and not h.locked["Terrain"]:
+                    if tool and tool.inside and tool.key==cell:
+                        for path,v in tool.records.items():
+                            if v["kind"]!="part" or v.get("hidden"):continue
+                            from block_library import library
+                            name,resource=v["source"].split("/")
+                            x,y,z,heading=v["pose"]
+                            dx,dz=rotate(x,z,turn*16384)
+                            ids.append((cell,path))
+                            num=len(ids)
+                            g.Uniform4f(self.shader["selectionColor"],(num&255)/255,((num>>8)&255)/255,((num>>16)&255)/255,1)
+                            self.draw_mesh(library(name),"shape",int(resource),pos+np.array([dx,y,dz])/UNIT,turn*math.pi/2+heading*math.tau/65536)
+                        continue
+                    ids.append((cell,None))
+                    num=len(ids)
+                    g.Uniform4f(self.shader["selectionColor"],(num&255)/255,((num>>8)&255)/255,((num>>16)&255)/255,1)
+                ghost=ids is None and tool and h.scope=="Cells" and tool.ghost and cell in tool.ghosts
+                if ghost:g.Uniform4f(self.shader["selectionColor"],0,0,0,-1)
                 extras=[]
                 for lamp in h.p.get("lamps",{}).values():
                     dx,dz=rotate(lamp["x"]-pos[0]*UNIT,lamp["z"]-pos[2]*UNIT,-turn*16384)
                     if max(abs(dx),abs(dz))<=CELL/2+2*lamp["radius"]:
                         extras.append((int(dx+CELL/2),int(lamp["y"]-pos[1]*UNIT),int(dz+CELL/2),lamp["colour"],lamp["radius"]))
-                self.draw_mesh(k,"block",(tile,detail_key(h.p,h.region_id,j),turn,tuple(extras)),pos,turn*math.pi/2)
+                self.draw_mesh(src,"block",(tile,local,turn,tuple(extras)),pos,turn*math.pi/2,
+                               clip=terrain_clip)
+                if ghost:g.Uniform4f(self.shader["selectionColor"],0,0,0,0)
+        self.marker_limit = 48 if r and not flight else far
+        self.project_objects(ids)
+
+    def project_objects(self, ids=None, *, markers_only=False):
+        h, g, k = self.host, self.gl, self.host.k
+        x0,y0,width,height=self.view_bounds
         self.pick=[]
         for key,o in h.scene.items():
             if not h.shown(o):continue
             pos=np.array([o[a] for a in "xyz"])/UNIT
             distance=np.linalg.norm(pos-self.eye)
-            if distance>(48 if r and not flight else far) or (o.get("kind")=="player" and distance<.025):continue
+            if distance>self.marker_limit or (o.get("kind")=="player" and distance<.025):continue
             if ids is not None:
                 ids.append(key)
                 number=0 if h.locked[h.layer(o)] else len(ids)
                 g.Uniform4f(self.shader["selectionColor"],(number&255)/255,((number>>8)&255)/255,((number>>16)&255)/255,1)
-            if o.get("kind")=="compound":
+            if markers_only:
+                lib=None
+            elif o.get("kind")=="compound":
                 self.draw_compound(k,o);lib=None
             elif "asset" in o:lib,rid=resolve(o["asset"],"SHP")
             elif o.get("kind") in ("actor","player"):
                 lib=k;index=o["template"]
                 try:
-                    if o["kind"]=="player" and h.p["version"]==2:
+                    if o["kind"]=="player" and h.p["version"]>=2:
                         from custom_maps import VEHICLES
                         from media import kit as vehicle_kit
                         lib=vehicle_kit("gp2", VEHICLES[h.p["vehicle"]])
@@ -500,8 +637,9 @@ class PerspectiveView:
                 screen=((cp[0]/cp[3]+1)*width/2,(1-cp[1]/cp[3])*height/2)
                 if 0<=screen[0]<width and 0<=screen[1]<height:
                     self.pick.append((x0+screen[0],self.get_allocated_height()-y0-height+screen[1],key,cp[3]))
-        g.BindVertexArray(0)
-        if hasattr(h,"overlay"):h.overlay.queue_draw()
+        if not markers_only:
+            g.BindVertexArray(0)
+            if hasattr(h,"overlay"):h.overlay.queue_draw()
     def geometry_at(self,x,y):
         if not self.gl or self.failure:return None
         self.make_current()
@@ -571,7 +709,9 @@ class PerspectiveView:
             closest=min(hits) if hits else None
             key=closest[2] if closest and closest[0]<=ui.size(6) else self.geometry_at(e.x,e.y)
             if key is None and closest:key=closest[2]
-            self.host.pick_object(key,bool(e.state&ui.SHIFT))
+            if isinstance(key,tuple) and hasattr(self.host,"block_hit"):
+                self.host.invoke(lambda:self.host.block_hit(*key,extend=bool(e.state&ui.SHIFT)))
+            else:self.host.pick_object(key if isinstance(key,str) else None,bool(e.state&ui.SHIFT))
         self.drag=None;return True
     def tick(self):
         now=time.monotonic();dt=min(.08,now-self.last);self.last=now
