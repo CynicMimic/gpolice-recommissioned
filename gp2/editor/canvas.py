@@ -3,8 +3,8 @@ import math
 import struct
 from functools import lru_cache
 import cairo
-from media import CELL,u16,resolve
-from terrain import view_cell,display_cell,block_preview,cell_value,location,detail_key
+from media import CELL,u16
+from terrain import view_cell,display_cell,block_preview,location
 from assets import bounds
 from world_assets import COMPACT_GROUND,COMPACT_LOD
 import view_units as ui

@@ -55,6 +55,20 @@ menus or `original` for disc menus. Legacy rendering does not enable CRT.
 The contributor HUD stays on original artwork. The font helper prepares the
 settings typeface. The optional HD game font and HUD packs remain separate.
 
+*18 December 2026:* the template now sets `[HUD] Style = hd` too, and each HD
+choice needs its packs: HUD → HD needs `assets/hud/GPoliceHUD.bin`, Menus →
+HD 4:3 needs `assets/menus/GPoliceMenus.bin` and
+`assets/fonts/GPoliceMenuFonts.bin`, and Recommissioned also
+`assets/monitor/GPoliceMonitor.bin` and the OpenGL 3.0+ renderer. The steps
+below make the menu and monitor packs. The HUD pack and the menu font pack
+are made from the game's own artwork and are not in this repository, so a
+build from it greys out HUD → HD and the whole Menus row and shows the
+original HUD and menus, logging one `[presentation]` line for each, for
+example `[presentation] [Frontend] Style = recommissioned shows Original menus:
+Menu font pack missing: assets/fonts/GPoliceMenuFonts.bin`. With your own
+copies of those two packs in place, the HD HUD and the CRT room appear. The
+saved styles are never rewritten. [What each choice needs](docs/GRAPHICS-MENU.md#hd-presentation)
+
 `prepare-dev.sh` runs [the artwork build](scripts/prepare-presentation.sh).
 It uses Pillow for the [six menu images](assets/menus/README.md) and
 [monitor plate](assets/monitor/README.md), then FFmpeg and NumPy for the
@@ -72,7 +86,8 @@ ctest --test-dir build --output-on-failure -R 'native-configuration|crt-monitor-
 Repeat the CMake and CTest commands with `build32` for a configured i686
 tree. If a checksum differs, preserve any local edits and move the affected
 pack aside before rebuilding. A missing or damaged monitor pack can prevent
-CRT startup. Check the source files against their manifests and rerun the
+CRT startup *(until 18 December 2026; it now greys out Recommissioned and
+the game shows HD 4:3)*. Check the source files against their manifests and rerun the
 artwork build. Keep `build/` and `build32/` directly under `gp1/` so both
 players can find `assets/`.
 

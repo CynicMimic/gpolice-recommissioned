@@ -2,6 +2,40 @@
 
 *Public edition, 18 December 2026: the dated sections describe the editor's tools as the maintainers built them between 14 and 17 December 2026. Their notes on their own installations (build names, selector and rollback procedures) and on plans that are not published are left out, and files that are not in this repository are named in plain text instead of linked.*
 
+<a id="disc-folder-20261218"></a>
+## 18 December 2026 · G-Police's disc folder is `local/oem-disc`
+
+GPed now looks for G-Police's disc files in `local/oem-disc` under the selected port, the folder that packages and contributor checkouts use (`scripts/import_disc.py` makes it). [media.py](../editor/media.py)'s `default_pc_data()` falls back to the older checkout folder, `local/oem-v1.19.2-game-data`, only when `oem-disc` is missing and the older folder exists, so a checkout that has not made `oem-disc` yet keeps working. Before this an installed package used `oem-disc` and a checkout the older folder. `GPED_GP1_DATA` and the saved **Game libraries…** entry still take precedence. The placeholder in [libraries.py](../editor/libraries.py) and the qualification inputs in [gped-qualification.py](../verification/gped-qualification.py) name `oem-disc`.
+
+**Why.** The private and public trees now carry the same scripts, and the public ones read `local/oem-disc`. The maintainers' development checkout has that folder as 40 links to its disc data.
+
+**Checked.** The modules compile. `default_pc_data()` returns `gp1/local/oem-disc` on this checkout, and `oem-disc` for a port with neither folder, so the error names the folder a user should make. The links in `gp1/local/oem-disc` cover every file of the older folder plus `GPOLICE.EXE`. Not run: GPed's interface, because the paths it opens are the same files.
+
+<a id="tidy-20261218"></a>
+## 18 December 2026 · Unused imports removed
+
+Tidy audit findings G2P-01 to G2P-03. Behaviour, formats, tool IDs, workspace keys and the module list in [the release build](../tools/beta2/build.py) are unchanged; no module was added, renamed or removed.
+
+| Module | Names no longer imported |
+| --- | --- |
+| [block_checks.py](../editor/block_checks.py) | `library` |
+| [block_library.py](../editor/block_library.py) | `PC_DATA` |
+| [block_link.py](../editor/block_link.py) | `COMPACT_GROUND`, `COMPACT_LOD` |
+| [block_mesh.py](../editor/block_mesh.py) | `deepcopy` (whole line), `u32` |
+| [canvas.py](../editor/canvas.py) | `resolve`, `cell_value`, `detail_key` |
+| [elevation.py](../editor/elevation.py) | `detail_key` |
+| [perspective.py](../editor/perspective.py) | `first_frame`, `cell_value`, `detail_key`, `full_vertices` |
+| [recovery.py](../editor/recovery.py) | `os` (whole line) |
+| [widgets.py](../editor/widgets.py) | `kit`, `asset_ref` (whole line `from media import kit,asset_ref`) |
+| Qt: [qt_assets.py](../editor/qt_assets.py), [qt_blocks.py](../editor/qt_blocks.py), [qt_city.py](../editor/qt_city.py), [qt_panels.py](../editor/qt_panels.py), [qt_placement.py](../editor/qt_placement.py), [qt_studio.py](../editor/qt_studio.py), [qt_workspace.py](../editor/qt_workspace.py) | `QAbstractItemView`; `QApplication`; `occupied`; `statement`; `RAPID`; `RAPID`; `QEvent`, `QSizePolicy` |
+| GTK: [window.py](../editor/window.py), [workspace.py](../editor/workspace.py) | `CELL`, `resolve`, `cell_value`, `detail_index`, `space_scene`; `math` (whole line), `GLib`, `colour` (whole line `from canvas import colour`) |
+
+**Why this cannot change behaviour.** Each name appeared only in its import line; the audit's AST scan (it also counts names used inside string constants) and a word search confirmed it. No module or check takes any of these names from these modules: a search of `gp1`, `gp2`, `shared` and `tools` for `from MODULE import NAME`, `MODULE.NAME` and `patch("MODULE.NAME")` found none. Every module whose whole import line went is still loaded through other imports, so import order and the settings `media.py` reads at import time are unchanged. `window.py`'s `from widgets import *` no longer brings `kit` and `asset_ref`; `window.py` imports `kit` itself and never used `asset_ref`.
+
+**Kept on purpose, for the owner to decide.** `import cairo` in `workspace.py` (it may matter as the Pycairo load for GObject, G2P-04), `from media import u16, u32` in `mission.py` (several checks import `mission` alone and `media` reads settings at import, G2P-05), and `SimpleNamespace` and `placements` in `block_link.py` (re-exported to [gped-block-transfer.py](../verification/gped-block-transfer.py), G2P-06).
+
+**Checks.** The maintainers' desktop has no PySide6, so the Qt workspace checks ([gped-qt.py](../verification/gped-qt.py) and the others the private runner starts) were not run there; the Qt edits remove import names only. A private runner copied the baseline (`449db67`) and the edited editor sources into scratch trees with a newly built player and preview library, the checkout's PC library and the PAL SCES-01625 image, a private HOME and XDG directories, Xvfb, software GL and silent audio. In both trees `GPed --check` validated all eleven examples, and [gped-blocks.py](../verification/gped-blocks.py), [gped-block-transfer.py](../verification/gped-block-transfer.py) (10,649 linked blocks, byte-identical CSV), [gped-custom-maps.py](../verification/gped-custom-maps.py) and [gped-workspace.py](../verification/gped-workspace.py) (GTK) passed. The workspace report matched apart from its two draw timings, and its three images matched a baseline run byte for byte; one of them, `relay-gp1.png`, also differs between baseline runs (75 pixels). [Record](DEVELOPMENT.md#tidy-20261218).
+
 <a id="m65"></a>
 ## 17 December 2026 · Refinement and failure handling
 

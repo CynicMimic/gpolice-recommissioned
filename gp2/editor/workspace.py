@@ -1,13 +1,11 @@
 """GTK editor chrome, retained viewports and non-modal browser windows."""
 import json
-import math
 import os
 import tempfile
 
 import cairo
-from gi.repository import Gtk, Gdk, GLib, Pango
+from gi.repository import Gtk, Gdk, Pango
 
-from canvas import colour
 from gtk_views import Elevation, Perspective, Plan
 from libraries import xdg
 from authoring import VIEWS, TOOLS, LAYERS

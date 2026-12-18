@@ -1,5 +1,7 @@
 # CRT monitor presentation — 2026-11-03
 
+**Missing or damaged monitor pack — 18 December 2026:** Recommissioned now needs `assets/monitor/GPoliceMonitor.bin` to pass a start-up check (size, signature, dimensions and recorded checksum) as well as the OpenGL 3.0+ renderer. Without it, Graphics Setup skips Recommissioned with the line "Monitor pack missing: assets/monitor/GPoliceMonitor.bin" (or "damaged"), the game shows HD 4:3 and logs `[presentation] [Frontend] Style = recommissioned shows HD 4:3 menus: …`. A pack that passes the check but fails its pixel checksum when the renderer opens it turns the CRT off at that moment instead of stopping the game. The saved `[Frontend] Style` is kept. [HD presentation](GRAPHICS-MENU.md#hd-presentation)
+
 Pre-game menus now appear inside the supplied monitor, including mission
 information, loadout and the ordinary loading screen. At the main menu, the room image fills the
 output height, stays centred, and crops horizontally as the user's aspect ratio
@@ -208,7 +210,9 @@ with the GL context and recreates output storage when drawable size changes.
 Framebuffers and shader compile/link errors are reported explicitly. With CRT
 disabled the monitor package is not opened and no CRT shaders/glow targets
 are created. A missing or damaged enabled package fails visibly at startup,
-instead of silently accepting an incomplete presentation.
+instead of silently accepting an incomplete presentation. *(18 December 2026:
+superseded. It now greys out Recommissioned and shows HD 4:3 with a log line;
+see the note at the top.)*
 
 The ordinary native frontend first draws at output resolution into its own
 retained 4:3 source target. CRT never writes into that target. Its full-output

@@ -102,7 +102,7 @@ See the [source distribution inventory](SOURCE-DISTRIBUTION.md) for archived doc
 
 | How do I record or play a demo? | [Play Demo and Record Demo](DEMO-TOOLS.md) |
 | How do I edit ammunition or choose a campaign mission? | [Weapons editor and level selection](DEBUG-TOOLS.md) |
-| Which settings and debug keys should I use? | [Native configuration](NATIVE-CONFIG.md), [camera controls](CAMERA-TOOLS.md) |
+| Which settings and debug keys should I use? | [Native configuration](NATIVE-CONFIG.md), [camera controls](CAMERA-TOOLS.md), [diagnostic trace switches](NATIVE-CONFIG.md#trace-switches) |
 | How do I build, reproduce or test a change? | [Repository README](../README.md), [clean builds](BUILD-REPRODUCIBILITY.md), [testing](TESTING.md) |
 | Why could shadows show through untextured facades? | [World-depth correction and regression coverage](NATIVE-POLYGON-VARIANTS.md#world-depth-and-shadow-occlusion--2026-11-05) |
 | What evidence supports the current shadow renderer? | [Phase-ordered submission and receiver capture](SHADOW-GPU-20261210.md), [Batched drawing and stage 2 comparison](SHADOW-BATCHING-20261208.md), [INI coverage and distance](SHADOW-SETTINGS-20261103.md), [Offscreen orientation correction](SHADOW-ORIENTATION-20261103.md), [custom GPU widths](SHADOW-WIDTHS-20261103.md), [GPU edge feather](SHADOW-FEATHER-20261103.md), [GPU stencil implementation and measurements](SHADOW-GPU-20261102.md), [earlier receiver correction](SHADOW-RECEIVERS-20261102.md) |
@@ -254,6 +254,10 @@ policy requires these links and status notices to be maintained with changes.
 - [Restoration port matrix — Stage 3 starting inventory](RESTORATION-PORT-MATRIX.md)
 - [Original prototype controls](PROTOTYPE-CONTROLS.md)
 - [Deferred Windows port: findings only](WINDOWS-PORT-NOTES.md)
+- [Historical audio rates and source channels — 2026-11-03](AUDIO-SETTINGS-20261103.md) (superseded by [current audio settings](AUDIO-SETTINGS.md))
+- [Selective world bloom assessment — 2026-11-05](SELECTIVE-BLOOM-ASSESSMENT-20261105.md) (implemented in [selective bloom](SELECTIVE-BLOOM.md))
+- [Weapon-effects rollback — 2026-11-05](WEAPON-EFFECTS-REVERT-20261105.md) (the current effects are in [remastered effects](WEAPON-EFFECTS.md))
+- [Animated Textures options and the native capability mismatch — 2026-11-07](ANIMATED-TEXTURES-20261107.md) (repaired; see [graphics options](GRAPHICS-OPTIONS.md))
 - [Language decision: retain generated C, allow Rust at explicit interfaces](LANGUAGE.md)
 - [Native G-Police development record](DEVELOPMENT.md)
 - [G-Police Stage 3 — paused handoff, 2026-11-01](history/model-switch-renderer-checkpoint.md)

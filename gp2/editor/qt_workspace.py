@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QSize, QPoint, QByteArray, QEvent, QTimer
+from PySide6.QtCore import Qt, QSettings, QSize, QPoint, QByteArray, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QMainWindow, QMenu, QGridLayout, QSizePolicy,
+    QMainWindow, QMenu, QGridLayout,
     QSplitter,
     QStackedWidget,
     QTabBar,

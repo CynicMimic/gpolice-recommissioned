@@ -23,7 +23,7 @@ def snapshot():
            *Path("verification").glob("gped-*.py"),*Path("verification").glob("gped-*.cpp"),
            Path("build/woj-native-mission"),Path("build32/woj-native-mission"),Path("build/libwoj-mission.a"),
            Path("config/GPoliceWOJ.ini"),pc/"build/gpolice-native",pc/"local/original-v2.gpn",
-           Path("build/libgped-preview.so"),pc/"config/GPoliceNative.ini",pc/"local/oem-v1.19.2-game-data/RES.RDI"}
+           Path("build/libgped-preview.so"),pc/"config/GPoliceNative.ini",pc/"local/oem-disc/RES.RDI"}
     paths.update(Path("native/mission")/name for name in ("session.cpp","session.hpp","scenario.cpp","scenario.hpp","flight.hpp",
                  "gped_preview.cpp","graphics.cpp","graphics.hpp","render.hpp","world.hpp","world.cpp","render.cpp","hud.cpp","world_assets.py","space_assets.py","collision_assets.py",
                  "collision_debris.cpp","steering_assets.py","hierarchy_assets.py"))

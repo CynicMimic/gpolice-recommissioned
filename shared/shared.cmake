@@ -1,7 +1,9 @@
 # What both games' builds take from the top-level shared/ folder (README.md).
 # G-Police (gp1/CMakeLists.txt) and Weapons of Justice (gp2/CMakeLists.txt)
-# each include this file and nothing from the other game's folder; the one
-# exception is the sequel's use of G-Police's baked weapon-effect meshes.
+# each include this file and nothing from the other game's folder. The two
+# exceptions are uses of G-Police by the sequel: its baked weapon-effect meshes,
+# and the gamma oracle of woj-display-check (gp2/tools/build-gamma-reference.py
+# imports gp1/scripts/catalog_bloom_gamma.py).
 #
 # Sources reach the shared headers by relative paths, for example
 # "../../../shared/opengl_version.h" from gp1/src/render, so scripts that

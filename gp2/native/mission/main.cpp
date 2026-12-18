@@ -14,6 +14,7 @@
 #include "frontend_blur.hpp"
 #include "mission_loading.hpp"
 #include "loading_art.hpp"
+#include "presentation.hpp"
 #include <future>
 #include <unistd.h>
 #include <spawn.h>
@@ -36,6 +37,29 @@ using namespace woj::mission;
 namespace fs=std::filesystem;
 namespace display=woj::display;
 namespace {
+// HD presentation (docs/GRAPHICS-SETUP.md#hd-presentation). The runtime
+// settings take what this system can show; the INI keeps the player's choice.
+// parsed: the settings were just read from the INI and hold the saved choice.
+void settle_presentation(display::Settings& s,bool parsed) {
+    static display::Settings saved;
+    if(parsed)saved=s;
+    display::Settings want=s;
+    want.crt=saved.crt;want.hd_menu_fonts=saved.hd_menu_fonts;want.hd_hud_fonts=saved.hd_hud_fonts;want.hd_instruments=saved.hd_instruments;
+    static std::vector<std::string> reported;
+    const auto lines=presentation::report(want,presentation::current());
+    if(lines!=reported) {
+        for(const auto& line:lines)std::cerr<<"[presentation] "<<line<<'\n';
+        reported=lines;
+    }
+    s=presentation::shown(want,presentation::current());
+}
+// The lettering the renderer loaded beside its hud.bin.
+std::string font_problem(const Renderer& renderer,const fs::path& hud) {
+    if(renderer.has_font_pack())return {};
+    std::error_code ec;
+    return fs::exists(hud.parent_path()/"fonts.bin",ec)?"HD fonts damaged: run ./play to prepare them":
+                                                       "HD fonts missing: run ./play to prepare them";
+}
 struct SDLGuard {
     explicit SDLGuard(Uint32 flags=SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_GAMECONTROLLER) {
         // Set before SDL video initialization so GP2 groups separately from GP1.
@@ -649,6 +673,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         }
         graphics_pacing_changed|=sync_changed;
         settings=next_settings;
+        settle_presentation(settings,true);
         monitor.set_enabled(settings.crt);
         renderer.set_menu_fonts(settings.hd_menu_fonts);
         std::cerr<<"[graphics] Graphics Setup saved "<<changes.size()<<" settings; view depth "
@@ -662,7 +687,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         audio.select_remaster(remastered);
         try {display::save_text(control_config.config,old,updated);}
         catch(...) {audio.select_remaster(settings.remastered_sound);throw;}
-        settings=display::parse(updated).settings;display::apply(settings,options.overrides);
+        settings=display::parse(updated).settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
         control_config.settings=woj::controls::parse(updated).settings;controls.menu_settings(control_config.settings);
         audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     };
@@ -672,7 +697,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         const auto updated=display::apply_changes(old,{{"Display","ScreenOffsetX",std::to_string(x)},
                                                      {"Display","ScreenOffsetY",std::to_string(y)}});
         display::save_text(control_config.config,old,updated);
-        settings=display::parse(updated).settings;display::apply(settings,options.overrides);
+        settings=display::parse(updated).settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
     };
 }
 void frontend_movie(int number,const std::string& page,LaunchOptions& options,display::Settings& settings,
@@ -776,6 +801,10 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
     audio.select_remaster(settings.remastered_sound);
     audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     Renderer renderer(window.get(),empty,catalogue/"hud.bin",0,false,true);
+    presentation::current().fonts=font_problem(renderer,catalogue/"hud.bin");
+    presentation::current().menu_art=presentation::menu_art_problem(catalogue);
+    settle_presentation(settings,false);
+    monitor.set_enabled(settings.crt);
     renderer.set_menu_fonts(settings.hd_menu_fonts);
     renderer.set_presentation({settings.aspect==display::AspectRatio::automatic,settings.hud_lines==display::HudLines::scaled,
         settings.cockpit==display::Cockpit::completed,settings.fov_degrees,settings.full_detail,settings.hd_instruments,settings.phosphor_intensity});
@@ -911,7 +940,11 @@ int run(int argc,char** argv) {
     if(arg(0)=="--set-display" && args.size()==1) return set_display(options);
     if(args.size()==4 && arg(0)=="--video") {
         LaunchControls controls;
-        const auto settings=launch_settings(options,&controls,"movie cache="+fs::path(args[1]).filename().string());
+        auto settings=launch_settings(options,&controls,"movie cache="+fs::path(args[1]).filename().string());
+        // The movie window has no lettering to check; the monitor checks its OpenGL.
+        presentation::current().monitor=presentation::monitor_problem();
+        presentation::current().menu_art=presentation::menu_art_problem(options.menu_assets);
+        settle_presentation(settings,true);
         crash_activity("movie startup cache="+fs::path(args[1]).filename().string());
         crash_operation("movie");
         const int result=run_video(args[1],args[2],args[3],settings,controls.settings,options.camera);
@@ -1032,6 +1065,13 @@ int run(int argc,char** argv) {
     woj::campaign::Profile campaign=options.campaign_state.empty()?woj::campaign::Profile{}:woj::campaign::decode(options.campaign_state);
     if(loaded_save)campaign=loaded_save->effective_profile();
     if(options.campaign_state.empty() && !loaded_save)campaign.difficulty=options.difficulty;
+    {
+        auto& files=presentation::current();
+        files.opengl=query_caps().post_processing?"":"Recommissioned needs OpenGL 3.0";
+        files.monitor=presentation::monitor_problem();
+        files.menu_art=presentation::menu_art_problem(options.menu_assets);
+        settle_presentation(settings,true);
+    }
     Monitor monitor(options.camera,settings.crt);
     const bool deferred=args[1].rfind("prepare-",0)==0;
     const bool from_review=deferred && args[1]!="prepare-direct";
@@ -1082,6 +1122,9 @@ int run(int argc,char** argv) {
     std::function<void()> service;
     if(deferred)service=[&]{loading.service(11);};
     Renderer renderer(window.get(),world,assets/"hud.bin",settings.gamma,settings.hd_hud_fonts,false,service);
+    presentation::current().fonts=font_problem(renderer,assets/"hud.bin");
+    settle_presentation(settings,false);
+    monitor.set_enabled(settings.crt);
     renderer.set_menu_fonts(settings.hd_menu_fonts);
     renderer.use_monitor(monitor);
     std::cerr<<"[graphics] Gamma correction: "<<display::gamma_to_string(settings.gamma)<<" (texture palettes)\n";

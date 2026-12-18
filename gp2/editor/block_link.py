@@ -10,7 +10,7 @@ from block_library import library
 from construction import expand, recipe, snapshot, check_prefab
 from media import CELL, u16, u32, decode_texture
 from terrain import districts, district_prefix, encode_parts, location
-from world_assets import rotate, placements, COMPACT_GROUND, COMPACT_LOD
+from world_assets import rotate, placements
 
 
 class Grid(bytes):

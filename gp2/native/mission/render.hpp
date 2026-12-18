@@ -83,7 +83,8 @@ struct Panel {
     };
     std::optional<Campaign> campaign;
     struct Frontend {
-        struct Text {std::string text;float x=0,y=0;bool large=false;unsigned colour=0xffffff;bool credits=false;float clip_top=0,clip_bottom=256;fonts::Auxiliary auxiliary=fonts::Auxiliary::count;float tracking=0;};
+        struct Text {std::string text;float x=0,y=0;bool large=false;unsigned colour=0xffffff;bool credits=false;float clip_top=0,clip_bottom=256;fonts::Auxiliary auxiliary=fonts::Auxiliary::count;float tracking=0;
+                     float size=0;}; // settings pages only: 0 is 12, or 18 when large
         struct Box {float x=0,y=0,w=0,h=0;bool selected=false;};
         struct Fill {float x,y,w,h;unsigned colour;float alpha;};
         std::vector<Fill> fills;
@@ -456,7 +457,6 @@ public:
     void set_blur_intensity(int percent) {blur_intensity_=percent;}
     // Session switch, as the first game's Toggle bloom; the strength is kept.
     void set_shadows(const display::Settings&);
-    bool shadows_on() const {return shadows_ && shadows_->on();}
     std::optional<bool> toggle_shadows() {
         if(!shadows_)return {};
         const bool enabled=shadows_->toggle();
@@ -480,7 +480,6 @@ public:
     void set_effects(display::Effects effects,int gamma);
     display::Effects effects() const {
         return remaster_.medium()?display::Effects::medium:remaster_.enabled()?display::Effects::low:display::Effects::original;}
-    const RemasterEffects::Stats& effect_stats() const {return remaster_.stats();}
     // Frame interpolation: the presented moment is this many fields before the current one.
     void set_present_lag(double fields) {present_lag_=fields;}
     display::AntiAliasing antialiasing() const {return target_?target_->effective():display::AntiAliasing::off;}

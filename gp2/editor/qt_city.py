@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QBoxLayout, QHeaderView, QHBoxLayout, QAbstractIt
 from block_checks import draw, native_probes, probe_requests, stroke, structure
 from block_library import SIDES, STEP, manoeuvres
 from city_workshop import frame, world, matching_owners, part_delta, revision, seam
-from construction import (turn_group, write, footprint, recipe, occupied, position,
+from construction import (turn_group, write, footprint, recipe, position,
                           roads, expand, neighbour)
 from qt_common import Form, combo, column, label, row, scroll, spin
 from world_assets import rotate

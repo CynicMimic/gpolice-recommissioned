@@ -3,7 +3,7 @@
 from PySide6.QtCore import Qt, QSignalBlocker, QSize, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDockWidget, QHeaderView, QLabel, QLineEdit,
+    QDialog, QDockWidget, QHeaderView, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QSplitter, QStackedWidget, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout,
 )

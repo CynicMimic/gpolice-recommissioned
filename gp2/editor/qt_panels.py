@@ -25,7 +25,7 @@ from precision import EDIT
 from placement import PLACE, RAPID
 from terrain import location
 from orbital import compounds
-from mission import command_menu, statement
+from mission import command_menu
 from script_tools import index
 from qt_common import button, combo, column, row, scroll, spin, label
 from qt_views import ModelPreview, raster

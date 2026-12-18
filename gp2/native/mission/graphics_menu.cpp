@@ -123,6 +123,8 @@ bool GraphicsMenu::enabled(Row row) const {
     if(row==blur_intensity)return support.post && candidate.blur_mode==BlurMode::remastered;
     if(row==shadows || row==opacity)return support.shadows && (row==shadows || candidate.shadows!=0);
     if(row==aa)return support.post || support.msaa2 || support.msaa4;
+    // HD presentation: a row whose HD choice cannot be shown is greyed out.
+    if(row==hud || row==menus)return presentation::unavailable(support.state(),row==menus,1).empty();
     return row!=depth || !candidate.unlocked_draw_distance;
 }
 bool GraphicsMenu::available(Row row,int choice) const {
@@ -133,8 +135,17 @@ bool GraphicsMenu::available(Row row,int choice) const {
     if(row==effects && choice==2)return support.post;
     // Remastered flight blur records motion vectors: OpenGL 3.0 post-processing.
     if(row==blur && choice==2)return support.post;
-    if(row==menus && (choice==2 || (choice<0 && candidate.crt)))return support.post;
+    if(row==hud && (choice==1 || (choice<0 && candidate.hd_hud_fonts)))return support.fonts.empty();
+    if(row==menus && choice<0 && candidate.crt)return support.post && support.monitor.empty();
+    if(row==menus && choice>0)return presentation::unavailable(support.state(),true,choice).empty();
     return true;
+}
+std::string GraphicsMenu::hint(Row row) const {
+    if(row!=hud && row!=menus)return {};
+    const auto state=support.state();
+    for(int choice=1;choice<=(row==menus?2:1);++choice)
+        if(auto why=presentation::unavailable(state,row==menus,choice);!why.empty())return why;
+    return {};
 }
 int GraphicsMenu::next(Row row,int direction) const {
     if(!enabled(row) || !direction || row>=cancel)return -1;

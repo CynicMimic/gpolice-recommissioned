@@ -90,6 +90,8 @@ int gp_render_crt_configure(int enabled,const char *asset_path);
 int gp_render_crt_select(int enabled);
 void gp_render_menu_controls(int blocked);
 int gp_render_crt_enabled(void);
+/* 1 after the monitor pack failed to load and the CRT was turned off. */
+int gp_render_crt_asset_failed(void);
 void gp_render_crt_content(gp_crt_mode mode);
 int gp_render_crt_map_pointer(int x,int y,int *gx,int *gy);
 /* Presentation-only, outside the CRT; reset at every scene begin. */

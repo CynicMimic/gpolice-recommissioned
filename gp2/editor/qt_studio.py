@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 import graphics, map_library, recovery
 from authoring import Authoring, LAYERS, TOOLS, VIEWS
 from precision import EDIT
-from placement import PLACE, RAPID
+from placement import PLACE
 from qt_placement import Rapid, Settings
 from qt_precision import Precision, Options, access
 from build import linked_assets

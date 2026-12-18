@@ -1,4 +1,9 @@
 /* Generated from generate-font.py; original project vector design. */
+/* Shared since 18 December 2026 (shared/README.md): G-Police's HUD text, FPS
+ * counter, demo bar and debug tools, and Weapons of Justice's FPS counter,
+ * which wraps it in its own namespace (gp2/native/mission/fps_glyphs.hpp).
+ * Segments are x0,y0,x1,y1 in a 10x10 cell; text_glyphs covers '*' (42) to
+ * 'Z' (90). Plain C and C++: no includes, only these two tables. */
 static const unsigned char text_segments[][4] = {
     {1,2,9,8},
     {1,8,9,2},

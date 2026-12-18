@@ -11,7 +11,7 @@ from asset_browser import BrowserIndex, controller, read_lists
 from build import PlacementTerrain
 from camera_bounds import object_box
 from elevation import shape_for
-from placement import (COPY, KIND, MODES, PLACE, RAPID, check_source, defaults, destination,
+from placement import (COPY, KIND, MODES, PLACE, check_source, defaults, destination,
                        measure, propose, reason, source_key, xyz)
 from precision import nearest
 from qt_common import combo, label

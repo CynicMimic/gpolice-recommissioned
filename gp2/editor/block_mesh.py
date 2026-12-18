@@ -1,9 +1,8 @@
 """Non-destructive mesh operations. Stock vertices stay on the local disc."""
-from copy import deepcopy
 import math
 
 from assets import model
-from media import u16, u32
+from media import u16
 from world_assets import COMPACT_GROUND, full_vertices, pavement_faces
 
 

@@ -132,6 +132,15 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 * **Recordings made after a pause play.** A demo recorded after or across any number of pauses now plays to its end, and so does one with a sideways slide, which could go wrong even without a pause. New recordings are layout revision 7. Revisions 5 and 6 still play; a build older than this update does not list revision 7 ([entry](#pause-replay-20261217), [guide](DEMO-TOOLS.md#pauses-in-a-recording)).
 * **Public tree check.** A copy of exactly the files in this update was given what a contributor prepares: the public scripts made the settings faces from DejaVu Sans, the menu and monitor packs and the effects catalogue (byte for byte the maintainers' catalogue), and the lifted code, the framework, the imported disc, `.venv` and the evidence that `scripts/prepare-dev.sh` writes were supplied. Every G-Police target built on x86-64 and, on a multilib system with `cmake/linux-i686.cmake`, on i686, with only the known warnings in the framework and an unchanged test. CTest passed 147 of 147 enabled cases on each, among them `native-demo-tools`, `native-demo-tools-integration`, `native-strafe-adapter`, `surface-marks`, `standalone-gp1-tree` and the four mouse-menu tests; `menu-fonts-pack` and `hud-phosphor-art` are disabled without the optional packs made from the game's fonts and HUD. The player also built from a copy of `gp1/`, `shared/` and `tools/` with no `gp2/`, and the standalone guard failed as it should on a copy whose `CMakeLists.txt` had one added line naming `gp2`. The sequel's 110 native targets built (the player, GPed's preview library and the check and tool programs); its media-free checks passed (display 909 of 909, controls 156 of 156, saves 27, frame pacing 31 of 31, frame interpolation 36 of 36, remastered effects 50 of 50, campaign profile 90, surface marks 61 of 61), and so did the custom map check without flights, GPed's `--check-install` and `--check` on each of the 11 sample maps. No flight was flown from this tree, and GPed's window was not opened from it.
 
+<a id="beta-3-20261218b"></a>
+**18 December 2026, later · `beta-3` updated.** With every pack present the pictures are unchanged, checked by pixels; the change is what the game shows when a pack is missing. No new setting.
+
+* **HD presentation by default, greyed out where it cannot be shown.** The HD HUD, the CRT monitor and the recommissioned menu pictures remain the defaults of the template, a first run and the Low to Extreme presets, and the shipped [settings template](../config/GPoliceNative.ini) now also sets `[HUD] Style = hd`, as the maintainers' does. At start-up the game checks the four packs. A choice whose pack is missing or damaged, or Recommissioned without the OpenGL 3.0+ renderer, is greyed out with a line saying why, and the game shows the next lower style with one `[presentation]` log line; the saved choice is kept. A missing monitor or menu pack no longer stops the game, and a missing HUD pack no longer draws vector lettering over the original HUD ([entry](#hd-presentation-default-20261218), [guide](GRAPHICS-MENU.md#hd-presentation), [test](TESTING.md#hd-presentation)). *In a build from this repository* `scripts/prepare-dev.sh` makes the menu and monitor packs, but not the HUD pack or the menu font pack, which are made from the game's own artwork, so the HUD and the menus show their original styles ([build guide](../BUILDING.md#menu-artwork-and-crt)).
+* **The disc folder.** Every script and test reads the disc from `local/oem-disc`, the folder `scripts/import_disc.py` makes; three here and four in the sequel and GPed still named an older folder ([entry](#disc-folder-20261218)).
+* **Diagnostic trace switches.** `GP_CONTROLS_LOG`, `GP_HUD_LAYOUT_TRACE`, `GP_MENU_FONT_TRACE` and `GP_RESOURCE_TRACE` are documented ([entry](#trace-switches-20261218), [guide](NATIVE-CONFIG.md#trace-switches)).
+* **Source tidy.** Unused functions and imports removed; 117 standard test programs declared through `gp_test_program()`; 15 pixel fixtures that no check runs left out of the default build (build them by name) and every unrun program and script indexed ([TESTING.md](TESTING.md#unrun-20261218)); the installer's own tests in CTest as `packaging-installer`; the HUD vector glyphs moved to [shared/hud_glyphs.h](../../shared/hud_glyphs.h); `scripts/play_native.py` is executable and the installer template is not; the ignore files say which matching files the maintainers track on purpose. Nothing a player sees changes ([entry](#tidy-20261218)).
+* **Public tree check.** A copy of exactly the files of this update was built as a contributor would, in a scratch folder, on 18 December 2026. The public scripts made the settings faces from DejaVu Sans, the effects catalogue and the menu and monitor packs, each equal to the maintainers' own, and no HUD or menu font pack. G-Police built every target, the 15 fixtures by name included, on x86-64 (2 warnings, both in the framework's self-test) and as i686 with `cmake/linux-i686.cmake` in a multilib container (7 warnings, as before). CTest passed 149 of the 149 enabled cases on x86-64, `native-hd-presentation`, `packaging-installer` and `standalone-gp1-tree` among them; `menu-fonts-pack` and `hud-phosphor-art` are disabled without their packs. On i686 it passed 148 of 149: `packaging-installer` failed one of its nine tests only because the container has no `flock` or `gzip` for the test to link. A copy without `gp2` configured and built the player. The player, started from the template settings with a 1280 × 720 window, a snapshot and data view made from `local/oem-disc`, a private home, a private Xvfb display (Mesa llvmpipe, OpenGL 4.5) and silent audio, reached the main menu and flew the tracked Mission 1 route (`bench/shadow-capture-mission1.txt`, 16 ms steps) to its end with exit 0. It showed the original menus and HUD and logged `[presentation] [HUD] Style = hd shows the original HUD: HUD pack missing: assets/hud/GPoliceHUD.bin` and `[presentation] [Frontend] Style = recommissioned shows Original menus: Menu font pack missing: assets/fonts/GPoliceMenuFonts.bin`. The sequel's results are in [its record](../../gp2/docs/DEVELOPMENT.md#beta-3-20261218b).
+
 <a id="optimisation-rule"></a>
 
 **Optimisation rule.** Since 6 December 2026 every optimisation in both games follows this rule. The guides record how each change met it.
@@ -145,6 +154,169 @@ An experimental OpenGL 4 shadow submission was built and measured during this wo
 The ThinkPad T43 measures where the port is slow. Fixes must be general improvements, not T43-specific tuning.
 
 **Guides.** [Batched vehicle shadows](SHADOW-BATCHING-20261208.md) · [Fewer OpenGL calls for vehicle shadows](SHADOW-GPU-20261210.md) · [Repeatable benchmark flights](BENCH-DETERMINISM-20261209.md) · [Native model drawing path assessment](NATIVE-MODEL-PATH-ASSESSMENT-20261209.md) · [Frame-rate gap with Weapons of Justice](FRAMERATE-GAP-ASSESSMENT-20261209.md) · [Frame-rate rewrites](FRAMERATE-REWRITES.md) · [Traffic density cost](TRAFFIC-PERFORMANCE-20261209.md) · [Demo playback findings](ATTRACT-PLAYBACK-20261208.md) · [GPU-resident geometry](GPU-RESIDENT-GEOMETRY.md) · [Frame rate at 1080p and 4K](FRAMERATE-4K-1080P-20261211.md). The dated entries below are the development record for this work, newest first.
+
+<a id="hd-presentation-default-20261218"></a>
+## 18 December 2026 · HD presentation by default, greyed out where it cannot be shown
+
+**Request.** The user, on 18 December: "hd hud with the crts and backgrounds should be default unless files are missing or the ststem cant display it", and, asked whether to grey such choices out, "yes, grey it out". The same change was made in Weapons of Justice ([its record](../../gp2/docs/DEVELOPMENT.md#hd-presentation-default-20261218)).
+
+**What a player sees.** The defaults were already HD; what changes is what happens when a file is missing or the renderer cannot show the monitor room ([guide](GRAPHICS-MENU.md#hd-presentation)).
+
+| Profile or preset | `[HUD] Style` | `[Frontend] Style` |
+| --- | --- | --- |
+| Template `config/GPoliceNative.ini`, a first run (writes Medium), no `[HUD]`/`[Frontend]` keys | `hd` | `recommissioned` |
+| Low, Medium, High, Extreme | `hd` | `recommissioned`; `hd-4x3` on the legacy renderer |
+| Original, and the USB profile `config/GPoliceLegacy.ini` | `original` | `original` |
+
+The legacy renderer keeps HD 4:3 because the monitor room's shader programs are GLSL 1.30 (`#version 130`, `src/render/crt_renderer.inc`), which the fixed-function renderer cannot run; it was already so before this change.
+
+| Choice | Needs | How it is detected | Greyed line | Shown instead |
+| --- | --- | --- | --- | --- |
+| HUD → HD | `assets/hud/GPoliceHUD.bin` | `GPHUD004` header, record table and exact length; `GP_HUD_PHOSPHOR=0` | HUD pack missing/damaged: assets/hud/GPoliceHUD.bin; HUD pack switched off by GP_HUD_PHOSPHOR=0 | the original HUD, without the vector lettering |
+| Menus → HD 4:3 | `assets/menus/GPoliceMenus.bin` and `assets/fonts/GPoliceMenuFonts.bin` | `GPMENU01` and `GPFONT01` headers, tables and exact lengths; the loaders' picture checksums later | Menu pack missing/damaged: …; Menu font pack missing/damaged: … | Original menus |
+| Menus → Recommissioned | those two, `assets/monitor/GPoliceMonitor.bin` and OpenGL 3.0+ | `GPCRT01` header, 2773 × 1191, exact length and the recorded checksum; the legacy renderer, `OpenGLVersion` below 3.0 or the automatic legacy fall-back | Monitor pack missing/damaged: …; Recommissioned needs the OpenGL 3.0+ renderer | HD 4:3, or Original menus |
+
+The whole row is greyed when its first HD choice cannot be shown; otherwise Left and Right skip Recommissioned. The line is drawn in dim lettering between Cancel and OK while the row is highlighted. The saved styles are never rewritten: only the runtime switches `[HUD] Remastered`, `[Frontend] Enabled` and `[CRT] Enabled` are derived from them, and Graphics Setup saves only the rows the player changes. Each fall-back logs one `[presentation]` line.
+
+**Faults fixed.** With the HUD pack absent, `Style = hd` drew the original HUD with the HD vector lettering laid over it ([recorded 17 December (reference)](HISTORICAL-REFERENCES.md#ref-3515a436407f)). With the monitor pack absent the game stopped when the renderer opened (exit 3, "Cannot open CRT monitor asset"); with the menu pack absent it stopped at start-up (exit 64, "Cannot open native menu master pack"); with the menu font pack absent it showed the HD pictures in the monitor with the original low-resolution lettering. Each now shows a whole existing style. The front-end image load is no longer fatal, and the CRT loader turns the monitor off instead of failing the renderer.
+
+**Files.** New [presentation_packs.c](../src/presentation_packs.c) and `.h` (the start-up check) and [tests/hd_presentation.c](../tests/hd_presentation.c). Changed: `src/config.c` and `.h` (pack states, reasons, `gp_config_hud_shown`, `gp_config_menus_shown`, the schema-1 settle), `src/graphics_settings.c` and `.h` (greyed choices and the line), `src/graphics_menu.c` (drawing it), `src/main.c` (the probe, the log, loader failures, the HUD lettering condition), `src/render/crt_renderer.inc` and `native_render.h` (`gp_render_crt_asset_failed`), `CMakeLists.txt` (the source and the test). Guides: [GRAPHICS-MENU.md](GRAPHICS-MENU.md#hd-presentation), [HUD-PHOSPHOR.md](HUD-PHOSPHOR.md), [CRT-PRESENTATION.md](CRT-PRESENTATION.md), [TESTING.md](TESTING.md#hd-presentation) and the [README](../README.md). G-Police's build still names nothing in `gp2`.
+
+**Builds.** Everything ran from `.local/hd-default-20261218/` at the checkout root (ignored). `scripts/make-tree.sh` exported `25038d1` (`tree-before`) and the working tree (`tree-after`); `scripts/build.sh LABEL TREE gp1 64|32` built each inside the offline build image (`.local/build-environment`, bwrap, no network) the way the installed players are built.
+
+| `gpolice-native` | SHA-256 |
+| --- | --- |
+| kit player x86-64, `players/after/gp1-64` | `fc2fee10e3063878a04297a5fd6c1921c99fbb2e1fb94d5c9fab074f13d1fbfb` |
+| kit player i686, `players/after/gp1-32` | `36943f2ca09f2aef2dd132a2145e054d6329ce7a96b1ae429b29a53f33c744e4` |
+| `25038d1` x86-64 / i686, `players/before-25038d1` | `6093c4b3…16e8` / `21c8f93c…f582` |
+
+**CTest.** 151 cases: the 150 at `25038d1` and `native-hd-presentation`.
+Each CTest build was made from the same scratch tree by `scripts/build-ctest.sh` (`tools/build gp1`, then every target).
+- x86-64, built and run on the host with a private home, Xvfb and silent audio (`scripts/run-ctest.sh host …/ct/gp1-host64`): **151 of 151 passed**.
+- i686 built (`--compat32`) and run in the private multilib image (`.local/plain32-20261217/run.sh`, `scripts/run-ctest.sh image …/ct/gp1-imgc32`): 150 of 151. `packaging-installer` fails because the image has no `flock` or `gzip`, so a test that links them gets `None`; the unchanged `25038d1` copy of `packaging/test_installer.py` fails the same way in the image. That test was added on 18 December, after the earlier 149-case i686 runs.
+- i686 built on the host (`tools/build gp1 --compat32`) and run through `tools/with-i686` (`…/ct/gp1-hostc32`): 150 of 151. `packaging-installer` passes here; `native-mouse-original-hit-testing` fails because the host has no 32-bit C headers (`bits/libc-header-start.h`) to compile its oracle with `cc -m32`.
+- So every case passed on at least one i686 route, and `native-hd-presentation` and `standalone-gp1-tree` passed on all three.
+
+**Pictures.** Disc: the English PC OEM disc (v1.19.2), as the prepared snapshot `local/original-v2.gpn` and data view `local/data-view-v2`. Each run had a scratch game folder holding a copy of the player and links to `gp1/assets` minus the packs the case left out (the real packs were never moved), the template INI with only 1280 × 720 windowed, VSync, the frame counter and the attract log off and the case's keys changed, a private home, saves and INI, silent audio, and the NVIDIA EGL offscreen surface. `GPoliceMonitor.motion` was always left out: it moves the room on the wall clock. Scripts: `scripts/gp1_capture.py`, `gp1-matrix.sh`, `gp1-matrix2.sh`, `compare.py`; captures under the kit's `.local/gp1/`.
+
+- **Flight** (`gp1-flight-route3.txt`, fixed clock `GP_BENCH_STEP_MS=16`): Return tapped every 200 ms from boot until the game starts (skips the film, chooses New Mission, skips the briefing and cutscene), then the first frame without the world (*load*) and the city after 3 s and 3.5 s (*flight*, *flight2*). The first game frame (*intro*) differs between two runs of one player and is not used.
+- **Menus** (`gp1-menu-route.txt`, wall clock): the main menu in the monitor after 1.5 s, then Return and the next page after 3 s. The highlighted item pulses with the wall clock, so any two runs of one player differ inside the box (318, 116)–(889, 180) by up to 7 steps; every menu comparison was checked for changes outside that box.
+- **Legacy renderer and OpenGL 2.1**: the menu route in an Xvfb window with Mesa, copying the screen (`-fbdir`), because the legacy renderer's read-back fails on the offscreen surface (OpenGL error 0x502).
+
+| Comparison (before B, after A) | load, flight, flight2 | menu |
+| --- | --- | --- |
+| Defaults, B against A; A against A again; B against B again | identical | identical outside the box |
+| Original/Original, HD 4:3, HUD Original: B against A | identical | identical outside the box |
+| i686 defaults, B against A | identical | not captured |
+| HUD pack absent, A against HUD Original A (menu: against the default A) | identical | identical outside the box |
+| HUD pack absent, B against HUD Original A | 15,367 pixels differ, up to 231 steps: the vector lettering over the original HUD | — |
+| Monitor pack absent, A against HD 4:3 A | identical | identical outside the box |
+| Menu pack absent, or menu font pack absent, A against Menus Original A | identical | identical outside the box |
+| Menu font pack absent, B against Menus Original A | — | 884,368 pixels outside the box: HD pictures with original lettering in the monitor |
+| Monitor or menu pack absent, B | — | stopped: exit 3 and exit 64 |
+| Legacy renderer: B against A; Recommissioned against HD 4:3; HUD pack absent against present | — | identical outside the box |
+| `OpenGLVersion = 2.1`: B against A; against legacy HD 4:3 | — | identical outside the box |
+
+The briefing film page after Return was identical before and after in the default style. Logged lines in the after runs, for example `[presentation] [Frontend] Style = recommissioned shows HD 4:3 menus: Monitor pack missing: assets/monitor/GPoliceMonitor.bin` and `[presentation] [HUD] Style = hd shows the original HUD: HUD pack missing: assets/hud/GPoliceHUD.bin`; the legacy and 2.1 runs logged `Recommissioned needs the OpenGL 3.0+ renderer`. All 50 runs' INI hashes were the same after the run, so the game did not rewrite a saved choice. Results: `logs/compare-gp1-flight.json`, `compare-gp1-menu.json`, `compare-gp1-i686.json`.
+
+**Graphics-feature rule.** Point 2 applies: a choice the system cannot show is greyed out with its reason, the game runs with the setting a player would get there and logs why, and nothing new is drawn. The comparisons show that with every pack present the pictures are unchanged, and that each fall-back is pixel for pixel the style it falls to. No frame-time test was run.
+
+**Not done.** Not played by hand; the Graphics Setup page with a greyed row and its line was not captured, only covered by the test. i686 menus and the legacy renderer on i686 were not captured. The "loading screen" is represented by the menu in the monitor and the mission's first frame without the world. A menu or monitor picture that fails its checksum after the start-up check is handled by code that was compiled and reviewed but not exercised with a damaged file.
+
+<a id="disc-folder-20261218"></a>
+## 18 December 2026 · Every script reads the disc from `local/oem-disc`
+
+The user asked for the public and private trees to match ("fix what differs in public from private, make them match"). On 17 December thirteen scripts and tests moved to the public default, `local/oem-disc` ([that change (reference)](HISTORICAL-REFERENCES.md#ref-20fc047757d8)). Seven files, the same in both trees, still named the older checkout folder `local/oem-v1.19.2-game-data`. They now read `local/oem-disc` too:
+- `scripts/fit_weapon_fx.py`, `tests/attract_demo5_throttle.py` and `tests/audio_remaster.py` here;
+- in the sequel, `tools/asset-quality.py`, `verification/gped-qualification.py` and GPed's [media.py](../../gp2/editor/media.py) and [libraries.py](../../gp2/editor/libraries.py).
+
+GPed falls back to the older folder only when `oem-disc` is missing, so a checkout that has not made it keeps working ([GPed technical guide](../../gp2/docs/GPED-IMPLEMENTATION.md#disc-folder-20261218)). The maintainers' development checkout has `local/oem-disc` as 40 links: every file of the older folder plus `GPOLICE.EXE` ([layout (reference)](HISTORICAL-REFERENCES.md#ref-747f3fb84116)), so each script opens the same bytes as before.
+
+**Checked.** All seven compile. `ls` of both folders differs only by `GPOLICE.EXE`. GPed's `default_pc_data()` returns `oem-disc` here and for a port with neither folder. The two G-Police tests are manual, not in CTest, and were not run: they open the same files through the links. No player changed.
+
+<a id="trace-switches-20261218"></a>
+## 18 December 2026 · The four diagnostic trace switches are documented
+
+**Request.** The tidy audit found four environment switches in G-Police's source that no document named (finding G1S-07, [below](#tidy-20261218)): `GP_CONTROLS_LOG`, `GP_HUD_LAYOUT_TRACE`, `GP_MENU_FONT_TRACE` and `GP_RESOURCE_TRACE`. The look into decision 7 recommended documenting them and proposed a paragraph. Asked whether to add them to the developer documentation, the owner answered "Yes, document them".
+
+**Change.** Documentation only. [NATIVE-CONFIG.md](NATIVE-CONFIG.md#trace-switches) has a new section that says what each switch prints, when, from which function, how to turn it on and off, and where the output goes. The [documentation index](README.md) links it. No source file changed.
+
+**How it was checked.** Each statement was read from the source of 18 December 2026, not taken from the proposed paragraph: `src/controls.c:66-92,204-206,255-256`, `src/render/hud_layout.inc:48-89`, `src/render/engine_texture.c:192-228`, `src/render/native_session.c:53-60,80-85,114-124`, `src/render/oem_resources.c:29-53`, the group numbers in `src/render/native_render.h:294`, and what `scripts/play_native.py:239-244` and `scripts/bench_shadows.py` remove from the environment. That reading corrected the proposed paragraph in three places:
+
+- `GP_CONTROLS_LOG` is read only after `gp_controls_init` has loaded the imported controls profile, `.native-controls.ini` in the save folder. Without that file the function returns first and the switch does nothing. The proposal did not say so.
+- The other three switches test only whether the variable exists. The proposal said to set a non-empty value; in fact `=0` and an empty value turn them on too, and only removing the variable turns them off.
+- The failed-resource line of `GP_RESOURCE_TRACE` is printed as `[native-render] OEM acquire failed: …`, not under `[resource-trace]`.
+
+The repository's local links were checked with the audit kit's link checker; the count of broken links is unchanged.
+
+**Not done.** No flight was run, following the rule that documentation-only work does not launch gameplay. The line formats are those of the `fprintf` calls and were not compared with captured output. No test covers the switches.
+
+<a id="tidy-20261218"></a>
+## 18 December 2026 · Source tidy: nothing a player sees changes
+
+**Request.** The owner approved the 18 December tidy audit's decisions 1, 3, 4 and 5 and "all safe improvements", and asked for decision 7 to be looked into. Decisions 2 and 6, finding XG-01 and every finding the audit classed "leave" were not touched. The maintainers made one commit per finding from their baseline `449db67`, then merged them into their `beta-3`; the commit names below are theirs, and this update carries the result. Nothing was reverted. The working kit, `.local/tidy-20261218/`, is private.
+
+**What changed in G-Police and the shared folder.**
+
+| Commit | Finding | Change |
+| --- | --- | --- |
+| `2c09ff6` | DOC-01–03, XG-06 | Seven broken links repaired, five guides added to [the guide index](README.md), the shared header note corrected |
+| `1d65ff5` | G1T-05, G1T-06 | `heat_curve` (never called) and seven unused Python imports removed |
+| `aadba6f` | G1S-03–06 | Five functions no program reaches removed (`gp_config_legacy_fallback`, the binding helpers `gp_binding_unique_mouse` and `gp_binding_mouse_down`, `gp_native_faces_stats`, `gp_shadow_triangle`) and one unused variable. `row_y` was kept |
+| `9afc9f9` | G1S-01 | 117 standard test programs in [CMakeLists.txt](../CMakeLists.txt) are declared through `gp_test_program()` |
+| `62e0612` | DOC-06 | The maintainers' handoff sections from 28 November to 14 December moved word for word to an archive; neither is in this repository |
+| `9f5d660` | DOC-07 | The player guide's dated update notes moved word for word to [README-ARCHIVE-20261217.md](../README-ARCHIVE-20261217.md) (in this repository, the public guide's own notes) |
+| `8dba22b` | G1S-02, decision 4 | 15 fixtures that no check runs are left out of the default build, through a `MANUAL` option; [TESTING.md](TESTING.md#unrun-20261218) indexes every unrun program and script |
+| `dd047e8` | XG-03 | [shared/README.md](../../shared/README.md) names the sequel's second use of G-Police: its gamma oracle |
+| `cd8ae4d`, `0668478` | ART-17, ART-18 | The installer template lost its executable bit; `scripts/play_native.py`, which [FRAME-PARTS.md (reference)](HISTORICAL-REFERENCES.md#ref-7fc54c97a68b) runs directly, gained it |
+| `98b1a51` | ART-01 | The ignore files now say which matching files are tracked on purpose. Comments only; the same files are tracked and ignored as before |
+| `eadfa25` | G1S-08 | Eight build lines use `CMAKE_CURRENT_SOURCE_DIR`, and `graphics-menu-input-test` uses `GP_PCRECOMP_INCLUDES` |
+| `afa2631` | G1T-03 | CTest runs the installer's own tests as `packaging-installer` (9 tests, about 1 s) |
+| `47fcfc9` | XG-02 | The HUD vector glyphs live once, in [shared/hud_glyphs.h](../../shared/hud_glyphs.h); the sequel includes the same file inside its own namespace |
+
+The sequel's commits are in [its record](../../gp2/docs/DEVELOPMENT.md#tidy-20261218).
+
+**How each kind of change was checked.**
+
+- **Removed code.** The kit's dead-code pass builds both games at `-O0` with one section per function, re-links every program with a discard report and lists what no linked program keeps (`deadcode/build.sh`, `relink.sh`, `analyse.py gp1`). It found each removed function. A word search of `gp1`, `gp2`, `shared` and `tools` found no other use. Python imports were checked by an AST scan that also counts names used in strings.
+- **Build files.** `cfg-snapshot.sh` records the sorted compile commands, `--target help`, `ctest -N -V` and its JSON, every `link.txt` and `build.make`, and the `all` lists. Before and after `9afc9f9`, `8dba22b` and `eadfa25` everything matched except the intended change: `all` lost the 15 fixtures (139 to 124 entries). `afa2631` added only the one test.
+- **Moved documents.** Each move is word for word (the moved lines `diff` clean against the baseline). Every link that pointed at a moved heading now points into the archive. The kit's link check over all tracked Markdown found 112 broken or ignored targets before and after (missing private files, ignored `.local` paths); none is new. The anchors that moved are listed in `.local/tidy-20261218/moved-anchors.txt`.
+- **Shared glyphs.** The four players, the editor's preview library and `woj-frame-pacing-check` built from `47fcfc9` are byte for byte the builds from the commit before (`cmp`). The specimen script's `fps_sample` output is byte-identical too.
+- **Tests.** `verify.sh LABEL` runs G-Police's CTest and the sequel's 25 check programs in both widths and compares them with baseline pass `a`. It ran four times during the work (`c4` to `c7`) and once at the close. Each time G-Police matched the baseline, apart from the new `packaging-installer`, which passed: 150 of 150 on x86-64, and 149 of 150 on i686. There `native-mouse-original-hit-testing` fails as at baseline, because that desktop has no 32-bit C headers. The sequel's ten media-free checks passed and the others gave their baseline exit codes.
+- **Pictures.** `captures.sh` flies G-Police's tracked route (`bench/shadow-capture-mission1.txt`, 7 ms steps, Max, 960 × 540, three captures) and the sequel's `native-patrol.py --captures` (nine checkpoints). `compare-pictures.py` compares them with baseline flight 1. The sequel's pictures are byte-identical in every round. G-Police's differ from flight 1 in at most two pixels, by one 8-bit step: (919, 10) in `city-ahead` and (234, 10) in `city-turn`, scene edges in row 10. The baseline player does the same between its own flights: `city-turn` differed in 7 of 11 baseline flights and 5 of 10 candidate flights, `city-ahead` in 1 of 11 and 2 of 10. So it is run-to-run noise, within the optimisation rule's one-step bound, not a change.
+
+**Hand runs for the index** (the maintainers' desktop, 18 December, candidate build, private HOME, software Mesa on a private display). The results are in [TESTING.md](TESTING.md#unrun-20261218).
+- 12 of the 15 fixtures pass at 0 and 4 samples and refuse 2 (exit 77). `native-frontend-cache-pixels-test` passes at 0, 2 and 4.
+- `native-shadow-pixels-test` passes at 0 and 4 but asserts at 2, because the driver gives 4 samples when asked for 2. `graphics-renderer-update-test` fails at 0 on a texture min-filter assertion under software Mesa; its guide wants the GPU display. A build of `449db67` behaves the same in both cases. `legacy-submission-benchmark` was not run.
+- Of the unwired sources, the strafe tests, `controls_strafe_speed_differential.py`, `test_controls_import` (2), `test_controls_integration` (3), `test_world_options_integration` (7), `watcom_overlap_differential` (54 passed), `x87_precision_differential` (0 failed) and `tests/navigate_probe.py` pass. `bitmap_text_original.py` stops at its hash check of the lifted body in the untracked `generated/recomp_0045.c`, which this branch did not change.
+
+**Decision 7, looked into; nothing changed** (kit `decision-7.md`).
+- G1S-07: four live diagnostic switches nothing documents: `GP_CONTROLS_LOG`, `GP_HUD_LAYOUT_TRACE`, `GP_MENU_FONT_TRACE`, `GP_RESOURCE_TRACE`. Recommend documenting them; the proposed text is in the kit. *(Later on 18 December 2026: the owner agreed and they are documented, with three corrections to that text, [above](#trace-switches-20261218).)*
+- The legacy fallback flag is still read by `gp_config_legacy_renderer()` (`src/config.c`), so it stays.
+- `gp_native_engine_require_primitive` is the default call `scripts/integrate_native_render.py` writes for an unhandled address. Nothing defines it, so it stops such a build at link time. Leave it.
+- G1T-07's copied helpers keep each generator standalone. Leave them.
+- G1T-16, for the owner: `tools/new-workspace` still copies the old Wine-prefix path and not `gp1/local/oem-disc`, the scripts' default layout.
+
+**Not done.** `graphics-renderer-update-test` was not run on a GPU display.
+
+**Close (18 December 2026).**
+
+- **Clean builds.** `clean-builds.sh` exports a commit with `git archive`, links in the untracked build inputs (`gp1/third_party`, `gp1/generated`, `.local/toolchain`, `gp2/.local/deps`), then builds both games with `tools/build` in both widths and all 113 sequel check and GPed targets. Built this way, `449db67` reproduces the baseline exactly. On the branch every build exits 0, and the sequel's 113 targets build in both widths with no warnings. The branch's players have the same allocated sections as the incrementally built ones the tests used.
+
+| Measure | `449db67` | Branch |
+| --- | --- | --- |
+| G-Police player, x86-64 | 72,676,856 B, 10 warnings | 72,676,720 B, 10 warnings |
+| G-Police player, i686 | 75,312,380 B, 7 warnings | 75,312,264 B, 7 warnings |
+| Sequel player, x86-64 | 5,623,952 B, 52 warnings | 5,618,584 B, 51 warnings |
+| Sequel player, i686 | 5,865,220 B, 52 warnings | 5,859,928 B, 51 warnings |
+| Tracked files (`counts.py`, before this record) | 4,060 files, 1,394,872,227 B | 4,066 files, 1,394,885,081 B |
+| Source lines: gp1, gp2, shared, tools | 188,912; 131,047; 16,070; 426 | 188,255; 130,637; 16,364; 426 |
+
+The warning that went is `-Wunused-function` for `text_width`, which was removed. The six new files are the five archives and the sequel's index. `shared` grew by the glyph table, and the sequel shrank by more.
+
+- **Dead-code pass, rerun.** All 138 G-Police links and 111 sequel links re-linked without a failure (the 16 build-by-name G-Police programs were built for it). G-Police's list fell from 254 to 250 entries and the sequel's from 1,434 to 1,407. Every entry that went is code this branch removed, and no new entry appeared.
+- **Final tests and pictures.** `verify.sh final`: G-Police 150 of 150 on x86-64 and 149 of 150 on i686 (only `native-mouse-original-hit-testing`, as at baseline). The sequel's 25 check programs gave their baseline exit codes in both widths. `captures.sh final` with the clean branch players: the sequel's nine checkpoint pictures are byte-identical to the baseline's. Both G-Police flights (start counts 1644 and 1645) match baseline flight 1 except the known pixel (234, 10) in `city-turn`, by one step. Over all rounds that pixel differed in 7 of 12 candidate flights and 7 of 11 baseline flights.
+- **Kit.** `clean-builds.sh`, `counts.py`, `verify.sh`, `captures.sh`, the `deadcode/` scripts and every log are in `.local/tidy-20261218/`.
 
 <a id="pause-replay-20261217"></a>
 ## Later on 17 December 2026 · Recordings made after a pause play

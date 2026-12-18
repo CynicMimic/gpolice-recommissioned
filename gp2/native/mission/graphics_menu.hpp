@@ -1,5 +1,6 @@
 #pragma once
 #include "display.hpp"
+#include "presentation.hpp"
 #include "../../../shared/settings_layout.h"
 
 namespace woj::mission {
@@ -13,6 +14,12 @@ public:
     struct Support {
         bool post=true, shadows=true, haze=true, msaa2=true, msaa4=true;
         float anisotropy=4;
+        // HD presentation files: empty when present, otherwise the reason
+        // (presentation.hpp, docs/GRAPHICS-SETUP.md#hd-presentation).
+        std::string fonts, menu_art, monitor;
+        presentation::State state() const {
+            return {fonts,menu_art,monitor,post?"":"Recommissioned needs OpenGL 3.0"};
+        }
     };
     Support support;
     display::Settings initial, candidate;
@@ -24,6 +31,8 @@ public:
     int maximum(Row) const;
     bool enabled(Row) const;
     bool available(Row,int choice) const;
+    // Why a HUD or Menus choice is greyed out here; empty when all can be shown.
+    std::string hint(Row) const;
     bool can_step(Row,int) const;
     void step(Row,int);
     void select(Row,int);

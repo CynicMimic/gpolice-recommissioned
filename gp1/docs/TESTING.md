@@ -1,5 +1,92 @@
 # Native testing and manual handover
 
+<a id="hd-presentation"></a>
+## HD presentation defaults and fallback · 18 December 2026
+
+**New CTest case `native-hd-presentation`** ([tests/hd_presentation.c](../tests/hd_presentation.c), target `hd-presentation-test`), so G-Police has 151 CTest cases. It needs no display, disc or pack: it writes small packs into a private temporary folder, with real headers and record tables and the picture areas left as holes, which the start-up check never reads. Its two arguments are the shipped `config/GPoliceNative.ini` and `config/GPoliceLegacy.ini`. It checks:
+
+- the start-up check of each of the four packs: present (the menu pack with four or six pictures), missing, an empty file, a folder in its place, a wrong signature, an extra byte, a short file, the monitor's recorded checksum, and `GP_HUD_PHOSPHOR=0`;
+- the defaults: the template and a first run give HD and Recommissioned, the USB profile Original and Original, and every preset on the modern and the legacy renderer (Low to Extreme give HD and Recommissioned, or HD and HD 4:3 on the legacy renderer);
+- with the HUD pack missing, damaged or switched off: the HUD row greyed out with its line, the original HUD shown, `[HUD] Style = hd` kept through a preset and through `gp_config_store`, and HD shown again once the pack is back;
+- with the monitor, menu or menu font pack missing: Recommissioned skipped or the row greyed out, the line, and the style shown (HD 4:3 or Original);
+- Original chosen with every pack present: nothing greyed out and nothing changed;
+- the legacy renderer, `OpenGLVersion = 2.1` and the automatic legacy fall-back: Recommissioned skipped with "Recommissioned needs the OpenGL 3.0+ renderer", HD 4:3 shown;
+- a schema-1 profile: each switch turned off for the session, and the CRT always with the menu pictures.
+
+Run it alone with `ctest -R native-hd-presentation` in a build folder. It prints "hd presentation: probe, defaults, grey-out, hints and fallback passed". **Results with this change:** x86-64 on the maintainers' desktop with a private Xvfb display, 151 of 151. `--compat32` in the private multilib image, 150 of 151: `packaging-installer`, added on 18 December, fails there because the image has no `flock` or `gzip`, and fails the same way at `25038d1`. `--compat32` on that desktop through `tools/with-i686`, 150 of 151: `native-mouse-original-hit-testing`, as [above](#ctest-eight-20261217) (no 32-bit C library). `native-hd-presentation` and `standalone-gp1-tree` passed on all three. [What it covers](GRAPHICS-MENU.md#hd-presentation) · [Results](DEVELOPMENT.md#hd-presentation-default-20261218)
+
+*Public edition.* A build from this repository, checked on 18 December 2026, passed its 149 enabled cases on x86-64 and 148 of 149 as i686 in a multilib container, where `packaging-installer` cannot link `flock` and `gzip`; `native-hd-presentation` passed on both. `menu-fonts-pack` and `hud-phosphor-art` are disabled there, because the repository has no HUD or menu font pack ([record](DEVELOPMENT.md#beta-3-20261218b)).
+
+<a id="unrun-20261218"></a>
+## Programs and scripts that no automated check runs · 18 December 2026
+
+The tidy audit of 18 December 2026 found G-Police test programs and scripts that neither CTest nor any script in the repository runs. The owner decided to keep every one of them and list them here. Each entry says what the item checks and how to run it by hand. Results are from the maintainers' hand run on 18 December 2026. No automated check runs any of them, so a later change can break one without notice.
+
+<a id="packaging-installer"></a>
+**Now in CTest: the installer tests.** [packaging/test_installer.py](../packaging/test_installer.py) had never been run by CTest. It is now the case `packaging-installer`, so G-Police has 150 CTest cases. Its nine tests cover disc image and cue detection, destination prompts and folder boundaries, locks, the `sudo` path for the default `/Games/G-Police`, save and settings retention on uninstall and on a failed reinstall, and the shell wrapper's `--help`, unknown options and `--check` dependency report. They work in temporary folders, patch `mkdir` and `sudo`, and write nothing to the home folder. A run with an empty private `HOME` and `TMPDIR` passed and left both folders empty. Run it alone with `python3 -B packaging/test_installer.py` from `gp1/`.
+
+<a id="manual-fixtures"></a>
+### Pixel fixtures outside the default build
+
+These 15 fixtures are not in the default build since 18 December 2026; before that, every build compiled them. `gp_test_program(... MANUAL ...)` in `CMakeLists.txt` marks them. No script calls them by a build-folder path. The GPU checks (`scripts/check_*_gpu.py`), `scripts/verify_legacy_submission.py` and `scripts/build.sh` use other targets. Build one by name:
+
+```sh
+cmake --build build --target native-render-line-pixels-test
+```
+
+Most fixtures take one argument, the exact MSAA sample count (0, 2 or 4). Run them on an owned private display with [native_render_driver.py](../tests/native_render_driver.py). It starts its own Xvfb, runs the program at 0, 2 and 4 samples with software Mesa, and writes `results.json` to a new folder. Exit code 77 means the driver refused that exact sample count:
+
+```sh
+python3 tests/native_render_driver.py --xvfb /usr/bin/Xvfb --binary build/native-render-line-pixels-test --out .local/NEW-FOLDER
+```
+
+| Target | Source | What it checks | Described in | 18 December 2026 |
+| --- | --- | --- | --- | --- |
+| `native-render-pixels-test` | [native_render.c](../tests/native_render.c) | Direct OpenGL output: RGB8, depth, classified alpha, original indexed textures, cache replacement and leases, UV, tint, fog and opacity, clipped sprites | [NATIVE-RENDERER.md](NATIVE-RENDERER.md) | 0 and 4 pass; 2 refused |
+| `native-render-session-test` | [native_render_session.c](../tests/native_render_session.c) | The real GL frame and cache lifecycle with bounded mock memory; does not boot the game | [NATIVE-RENDERER.md](NATIVE-RENDERER.md) | 0 and 4 pass; 2 refused |
+| `native-render-line-pixels-test` | [native_render_line_pixels.c](../tests/native_render_line_pixels.c) | The four indexed and gradient line adapters through the GL backend | [NATIVE-LINES.md](NATIVE-LINES.md) | 0 and 4 pass; 2 refused |
+| `native-render-rect-pixels-test` | [native_render_rect_pixels.c](../tests/native_render_rect_pixels.c) | Rectangles against independently specified output, within one quantisation step | [NATIVE-RECTANGLE.md](NATIVE-RECTANGLE.md) | 0 and 4 pass; 2 refused |
+| `native-render-aux-pixels-test` | [native_render_aux_pixels.c](../tests/native_render_aux_pixels.c) | Gradient directions, cropped half alpha and the one-corner quad colour ramp | [NATIVE-AUX-PRIMITIVES.md](NATIVE-AUX-PRIMITIVES.md) | 0 and 4 pass; 2 refused |
+| `native-render-material-pixels-test` | [native_render_material_pixels.c](../tests/native_render_material_pixels.c) | Additive blending, depth-writing and non-writing blended draws, alpha compositing | [NATIVE-MATERIAL.md](NATIVE-MATERIAL.md) | 0 and 4 pass; 2 refused |
+| `native-sprite-storage-pixels-test` | [native_sprite_storage_pixels.c](../tests/native_sprite_storage_pixels.c) | Sprite storage: physical and logical sizes, six orientations, alpha, clipping and origin, the empty boot call | [NATIVE-SPRITE-STORAGE.md](NATIVE-SPRITE-STORAGE.md) | 0 and 4 pass; 2 refused |
+| `native-tinted-sprite-pixels-test` | [native_tinted_sprite_pixels.c](../tests/native_tinted_sprite_pixels.c) | Tinted sprites: non-square textures, RGBA, keyed and general alpha, clipped source and viewport origin | [NATIVE-TINTED-SPRITE.md](NATIVE-TINTED-SPRITE.md) | 0 and 4 pass; 2 refused |
+| `native-quad-family-pixels-test` | [native_quad_family_pixels.c](../tests/native_quad_family_pixels.c) | Direct and scaled quads: crop, alpha and key, scaled tint, framebuffer clipping | [NATIVE-QUAD-FAMILY.md](NATIVE-QUAD-FAMILY.md) | 0 and 4 pass; 2 refused |
+| `native-movie-pixels-test` | [native_movie_pixels.c](../tests/native_movie_pixels.c) | The framebuffer handed to SDL around films: black boot frames, movie RGB, the menu after the intro | [NATIVE-MOVIES.md](NATIVE-MOVIES.md), [Startup presentation (reference)](HISTORICAL-REFERENCES.md#ref-80a58ac5617d) | 0 and 4 pass; 2 refused |
+| `native-frontend-cache-pixels-test` | [native_frontend_cache_pixels.c](../tests/native_frontend_cache_pixels.c) | Frontend cache reuse, skipped swaps, refreshes, pulse and texture ordering | none | 0, 2 and 4 pass |
+| `fps-overlay-pixels-test` | [fps_overlay_pixels.c](../tests/fps_overlay_pixels.c) | The FPS label's pixels and position; optional `samples width height` | [NATIVE-FPS.md](NATIVE-FPS.md) | 0 and 4 pass; 2 refused |
+| `native-shadow-pixels-test` | [native_shadow_pixels.c](../tests/native_shadow_pixels.c) | Shadow darkening, depth and alpha, and that a shadow never shows through a closer surface | none | 0 and 4 pass when run directly. The runner stops at 2: the fixture asserts when the driver gives 4 samples for 2, where the others exit 77. The baseline commit `449db67` behaves the same |
+| `graphics-renderer-update-test` | [graphics_renderer_update.c](../tests/graphics_renderer_update.c) | All 48 anti-aliasing and filter transitions, twice | [Expanded graphics menu](#expanded-graphics-menu--2026-11-07) | Fails at 0 samples under software Mesa (texture minification filter assertion), as does a build of `449db67`. Its section asks for the isolated GPU display; not run there |
+| `legacy-submission-benchmark` | [legacy_submission_benchmark.c](../tests/legacy_submission_benchmark.c) | A synthetic legacy-submission benchmark that writes its 640 × 480 frame to the PPM named by its one argument; built with the legacy fixtures | [LEGACY-SUBMISSION-20261128.md (reference)](HISTORICAL-REFERENCES.md#ref-bc7df6ea1c8d), [LEGACY-HARDWARE.md (reference)](HISTORICAL-REFERENCES.md#ref-fe35ee0d8531) | Not run |
+
+<a id="unwired-tests"></a>
+### Test sources that CMake does not build
+
+These eight sources date from 1 and 7 November 2026 and were never added to CTest. The three `controls_strafe_*` files cover the C055 strafe that commit `bdda780` replaced. Run them from `gp1/`, with a private `HOME`. `GPOLICE.EXE` is the owner's verified executable; `local/oem-disc/GPOLICE.EXE` is the default layout ([the disc layout (reference)](HISTORICAL-REFERENCES.md#ref-747f3fb84116)). Use `.venv/bin/python` where a script needs Unicorn or `pefile`.
+
+| Source | What it checks | Run by hand | 18 December 2026 |
+| --- | --- | --- | --- |
+| [controls_strafe_motion.c](../tests/controls_strafe_motion.c) | Slide response, reversal, thrust and bank against rows captured from the PAL GAMEGYRO code | `cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc tests/controls_strafe_motion.c -lm -o OUT && OUT` | Passes |
+| [controls_strafe_speed.c](../tests/controls_strafe_speed.c) | Native strafe speed targets; with a file argument it writes 3,744 fixture rows | Same compile line; `OUT [FIXTURES.bin]` | Passes |
+| [controls_strafe_speed_differential.py](../tests/controls_strafe_speed_differential.py) | Those speed targets against the unchanged OEM instruction blocks | `.venv/bin/python tests/controls_strafe_speed_differential.py --exe GPOLICE.EXE --out NEW-FOLDER` | Passes |
+| [test_controls_import.py](../tests/test_controls_import.py) | Saved control settings take precedence and are narrowed once | `python3 -m unittest tests/test_controls_import.py` | 2 tests pass |
+| [test_controls_integration.py](../tests/test_controls_integration.py) | The controls integrator's hook replacements on a fixture | `python3 -m unittest tests/test_controls_integration.py` | 3 tests pass |
+| [test_world_options_integration.py](../tests/test_world_options_integration.py) | The world-options integrator's guards and aliases against original reads | `.venv/bin/python tests/test_world_options_integration.py --exe GPOLICE.EXE` | 7 tests pass |
+| [watcom_overlap_differential.py](../tests/watcom_overlap_differential.py) | The lifted Watcom `strstr`, with overlapping instruction streams, against the original bytes in Unicorn | `.venv/bin/python tests/watcom_overlap_differential.py --exe GPOLICE.EXE --out NEW-FOLDER` | 54 pass, 0 fail |
+| [x87_precision_differential.py](../tests/x87_precision_differential.py) | Synthetic x87 arithmetic, rounding and conversions, byte for byte against Unicorn | `.venv/bin/python tests/x87_precision_differential.py --out NEW-FOLDER` | 0 failures |
+
+<a id="probe-navigator"></a>
+### The probe navigator and its scenarios
+
+- [scripts/navigate_probe.py](../scripts/navigate_probe.py) steers an owned private X11 probe. It reads JSON observations and appends ordinary keyboard and mouse actions to the probe's queue; it never touches process memory. Usage: `navigate_probe.py OBSERVATIONS QUEUE --target X Y Z`. [Mission 1 acceptance](MISSION1-ACCEPTANCE.md) describes "the earlier adaptive probe" without naming a file. These are likely the same thing, but no record names it.
+- [tests/navigate_probe.py](../tests/navigate_probe.py) tests the navigator's controller and queue safety with no display or game. `python3 tests/navigate_probe.py` passed on 18 December 2026.
+- [scripts/queue_native_input.py](../scripts/queue_native_input.py) appends timed keyboard actions to the same queue: `queue_native_input.py QUEUE OBSERVATIONS ...`.
+- `tests/scenarios/mission1-controls.json` and `mission1-pause-quit.json` are timed key lists (`at`, `key`, `hold`) for the Mission 1 control run and the pause-and-quit run. The [development record](DEVELOPMENT.md) mentions them once, in its Mission 1 entry; no code reads them.
+
+<a id="bitmap-text"></a>
+### The bitmap text helper
+
+`src/render/bitmap_text.c` is compiled into the `native-render` library, but no program calls it. Only [bitmap_text_original.py](../tests/bitmap_text_original.py) uses it: it compiles the helper with the lifted original routine at `44C184` and compares the glyph requests for every byte value, scales 1 to 32 and both opacities ([NATIVE-PRESENTATION.md](NATIVE-PRESENTATION.md)). Run `.venv/bin/python tests/bitmap_text_original.py --exe GPOLICE.EXE [--sanitize]`. On 18 December 2026 it failed before compiling anything: its pinned SHA-256 of the lifted `44C184` body in `generated/recomp_0045.c` no longer matches the generated code here. The generated folder is not in Git, so this is not a change from this branch. Repairing the pin is a separate decision.
+
 <a id="ctest-eight-20261217"></a>
 ## All 149 CTest cases pass · 17 December 2026
 
@@ -497,6 +584,7 @@ two rounds, including exact hardware 2×/4× allocations. Run it and the haze
 pixel suite in the isolated GPU display; software Mesa can substitute 4× for
 2× and is not evidence for that mode. [The implementation record](GRAPHICS-MENU-20261107.md)
 contains actual screen/mission coverage and failure/cleanup evidence.
+*(18 December 2026: `graphics-renderer-update-test` and `fps-overlay-pixels-test` are no longer in the default build; build them with `--target`. [Fixtures outside the default build](#manual-fixtures).)*
 The FPS pixel target accepts optional `samples width height` arguments; test
 physical size at 640×480, 1600×1000 and 3200×2000, and test the hidden/menu paths.
 `billboard-texture` now verifies only original pixels across 25 slot/palette

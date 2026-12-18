@@ -56,6 +56,9 @@ static int choice_available(const GPConfig *c,int row,int choice){
  if(row==GP_GRAPHICS_FILTER && choice>=4)return max_anisotropy>=(choice==4?2:4);
  if(row==GP_GRAPHICS_AA && choice>=2)return choice==2?sample2:sample4;
  if(row==GP_GRAPHICS_HAZE && choice==2)return atmospheric_available(c);
+ /* HD presentation: its packs and, for Recommissioned, the OpenGL 3.0+ renderer
+  * (docs/GRAPHICS-MENU.md#hd-presentation). */
+ if(row==GP_GRAPHICS_HUD || row==GP_GRAPHICS_MENUS)return !gp_config_presentation_unavailable(c,row==GP_GRAPHICS_MENUS,choice,NULL,0);
  if(!gp_config_legacy_renderer(c))return 1;
  return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2) && !(row==GP_GRAPHICS_EFFECTS && choice==2);
 }
@@ -84,7 +87,14 @@ int gp_graphics_identify(const GPConfig *c){
   if(same)return p;
  }return -1;
 }
-int gp_graphics_disabled(const GPConfig *c,int row){return (row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_BLUR_INTENSITY&&(gp_config_legacy_renderer(c)||strcmp(gp_config_string(c,"Graphics","BlurMode"),"remastered")))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
+int gp_graphics_disabled(const GPConfig *c,int row){return ((row==GP_GRAPHICS_HUD||row==GP_GRAPHICS_MENUS)&&gp_config_presentation_unavailable(c,row==GP_GRAPHICS_MENUS,1,NULL,0))||(row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_BLUR_INTENSITY&&(gp_config_legacy_renderer(c)||strcmp(gp_config_string(c,"Graphics","BlurMode"),"remastered")))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
+int gp_graphics_hint(const GPConfig *c,int row,char *out,size_t size){
+ if(size)*out=0;
+ if(row!=GP_GRAPHICS_HUD && row!=GP_GRAPHICS_MENUS)return 0;
+ const int menus=row==GP_GRAPHICS_MENUS;
+ for(int choice=1;choice<=(menus?2:1);choice++)if(gp_config_presentation_unavailable(c,menus,choice,out,size))return 1;
+ return 0;
+}
 int gp_graphics_value_available(const GPConfig *c,int row){
  if(gp_graphics_disabled(c,row))return 0;
  const GPGraphicsOption *o=&gp_graphics_options[row];

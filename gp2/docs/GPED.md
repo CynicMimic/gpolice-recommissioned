@@ -2,6 +2,11 @@
 
 *Public edition, 18 December 2026: files that are not in this repository (verification evidence, private checks and records, plans, artwork made from the game's models) are named in plain text instead of linked. The dated sections below describe the editor's tools as the maintainers built them between 14 and 17 December 2026; each was checked with the programs in `verification/`, and none has yet had its hands-on review. The maintainers' notes on their own installations are left out.*
 
+<a id="tidy-20261218"></a>
+## 18 December 2026 · Source tidy: nothing changes for you
+
+The editor's source no longer imports names it never used. Menus, tools, shortcuts, themes, file formats, settings, examples and the desktop entries are unchanged, and no map needs converting or re-checking. Nothing needs reinstalling. [What changed and how it was checked](GPED-IMPLEMENTATION.md#tidy-20261218).
+
 <a id="m65"></a>
 ## 17 December 2026 · Editing and returning to work
 
@@ -579,7 +584,7 @@ Use **Settings → Game libraries…** in a source checkout or run `./GPed --lib
 | Input | Environment override | Default |
 | --- | --- | --- |
 | PC port checkout | `GPED_GP1_ROOT` | Sibling `gp1` folder |
-| PC media directory | `GPED_GP1_DATA` | `local/oem-v1.19.2-game-data` under the selected port or `local/oem-disc` after setup |
+| PC media directory | `GPED_GP1_DATA` | `local/oem-disc` under the selected port. A checkout without that folder falls back to the older `local/oem-v1.19.2-game-data` *(since 18 December 2026; before then a checkout used the older folder first)* |
 | PC game player and snapshot | under the port | `build/gpolice-native` and `local/original-v2.gpn` |
 | Sequel disc | `WOJ_CUE` | English European CUE under the library configured in [pal_disc.py](../pal_disc.py) |
 | Sequel player | `WOJ_NATIVE_BINARY` | `build/woj-native-mission` under this checkout |

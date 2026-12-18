@@ -8,11 +8,11 @@ import struct
 import time
 import numpy as np
 import view_units as ui
-from assets import model,first_frame
+from assets import model
 from media import CELL,resolve,u16,u32,decode_texture
 from orbital import layout, sector_at, sky_kits, sky_scene
-from terrain import display_cell,view_cell,cell_value,detail_key
-from world_assets import COMPACT_GROUND,COMPACT_LOD,full_vertices
+from terrain import display_cell,view_cell
+from world_assets import COMPACT_GROUND,COMPACT_LOD
 from space_assets import rotation
 from preview_lighting import detail_chain, lit_batches, orbital_level, sequence
 from world_assets import instance_lamps, placements, rotate

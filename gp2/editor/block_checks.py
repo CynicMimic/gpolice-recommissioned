@@ -1,7 +1,7 @@
 """Oriented seam diagnostics, physical probes and construction strokes."""
 from copy import deepcopy
 
-from block_library import edges, opposite, SIDES, STEP, manoeuvres, library
+from block_library import edges, opposite, SIDES, STEP, manoeuvres
 from construction import expand, recipe, snapshot, roads, by_square, neighbour, occupied, position
 from world_assets import rotate
 

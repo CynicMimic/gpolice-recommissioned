@@ -92,7 +92,7 @@ AREA_LIMIT,MIDDLE_LIMIT=0.08,0.12   # what --check accepts
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--data',type=Path,default=ROOT/'local/oem-v1.19.2-game-data')
+    p.add_argument('--data',type=Path,default=ROOT/'local/oem-disc')
     p.add_argument('--check',action='store_true',help='report the current values against the original frames; fit nothing')
     a=p.parse_args();resources=Resources(a.data);worst=np.zeros(3)
     for name,current in (('fireball',model.FIREBALL),('firecloud',model.FIRECLOUD)):

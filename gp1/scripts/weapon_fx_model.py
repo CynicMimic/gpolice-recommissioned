@@ -708,10 +708,6 @@ def flash():
 
 
 # --------------------------------------------------------------- fireballs --
-def heat_curve(p, stops):
-    return np.interp(p, [s[0] for s in stops], [s[1] for s in stops])
-
-
 def fibonacci(count, rng, jitter):
     i = np.arange(count) + 0.5
     polar, around = np.arccos(1 - 2 * i / count), np.pi * (1 + 5 ** 0.5) * i

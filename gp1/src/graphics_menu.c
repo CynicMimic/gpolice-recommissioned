@@ -478,7 +478,12 @@ int gp_graphics_menu_draw(int width,int height){
     gp_settings_scrollbar(TRACK_TOP,TRACK_HEIGHT,LIST_COUNT,VISIBLE_ROWS,s.first);
     gp_settings_text("Cancel",GP_CANCEL_X,GP_FOOTER_Y,12,highlighted(CANCEL_ROW)?GP_INK_HOT:GP_INK);
     gp_settings_text("OK",GP_OK_X,GP_FOOTER_Y,12,highlighted(OK_ROW)?GP_INK_HOT:GP_INK);
-    if(gp_render_is_legacy() && strcmp(gp_config_string(&s.opened,"Graphics","AntiAliasing"),gp_config_string(&s.candidate,"Graphics","AntiAliasing")))
+    /* Say why a HUD or Menus choice is greyed out while that row is highlighted
+     * (docs/GRAPHICS-MENU.md#hd-presentation). */
+    char hint[96];
+    if(gp_graphics_hint(&s.candidate,s.pointer_mode?s.hover:s.row,hint,sizeof hint))
+        gp_settings_center(hint,256,GP_FOOTER_Y,10,GP_INK_DIM);
+    else if(gp_render_is_legacy() && strcmp(gp_config_string(&s.opened,"Graphics","AntiAliasing"),gp_config_string(&s.candidate,"Graphics","AntiAliasing")))
         gp_settings_center("Restart to apply MSAA",256,GP_FOOTER_Y,10,GP_INK_DIM);
  }
  return !s.pointer_inside || !s.focus || gp_settings_cursor(s.pointer_x,s.pointer_y);

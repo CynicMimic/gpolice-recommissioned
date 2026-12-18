@@ -48,7 +48,7 @@ def configure(host=None,message=None):
     for i,(k,caption) in enumerate(FIELDS.items()):
         grid.attach(label(caption),0,i,1,1)
         field=Gtk.Entry();field.set_hexpand(True);entries[k]=field
-        auto={"gp1_root":str(DEFAULT_PC_ROOT),"gp1_data":"local/oem-v1.19.2-game-data inside the port",
+        auto={"gp1_root":str(DEFAULT_PC_ROOT),"gp1_data":"local/oem-disc inside the port",
               "gp2_cue":str(DEFAULT_CUE),"gp2_binary":str(ROOT/"build/woj-native-mission")}
         field.set_placeholder_text(auto[k]);field.set_text(paths.get(k,""));grid.attach(field,1,i,1,1)
         def browse(_w,key=k,title=caption):

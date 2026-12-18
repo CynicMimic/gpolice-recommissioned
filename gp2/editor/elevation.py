@@ -17,7 +17,7 @@ from orbital import layout
 from perspective import UNIT, batches, block_centre, block_contents
 from preview_lighting import detail_chain, lit_batches
 from space_assets import orbital_radius, rotation
-from terrain import view_cell, display_cell, cell_value, detail_key
+from terrain import view_cell, display_cell, cell_value
 from world_assets import rotate
 
 

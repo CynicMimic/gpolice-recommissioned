@@ -4,7 +4,7 @@
 #include <ctype.h>
 #include "win32hle.h"
 #include "render/native_render.h"
-#include "render/hud_glyphs.h"
+#include "../../shared/hud_glyphs.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>

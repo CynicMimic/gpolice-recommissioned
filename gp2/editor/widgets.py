@@ -4,7 +4,6 @@ gi.require_version("Gtk","3.0")
 from gi.repository import Gtk,Gdk,GLib
 from gtk_views import ModelPreview
 from model_view import HELP
-from media import kit,asset_ref
 from mission import command_menu,parse,operand_labels,statement
 from operands import special_entities
 import opcodes

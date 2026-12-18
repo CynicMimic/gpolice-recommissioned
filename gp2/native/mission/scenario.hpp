@@ -139,7 +139,6 @@ public:
         civilian_range_=range;
         civilian_order_=range.extended()?AmbientTraffic::tile_order_for(2*range.radius+1):std::vector<unsigned char>{};
     }
-    const CivilianRange& civilianRange() const { return civilian_range_; }
     // Diagnostics only (verification/native-civilian-range.py): spawns and
     // retirements, and those inside the spawn cone nearer than `sight`
     // (the view's fade start), where a car appears or vanishes in plain view.

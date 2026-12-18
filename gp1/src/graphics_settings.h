@@ -17,6 +17,9 @@ int gp_graphics_preset(GPConfig *config,int preset);
 int gp_graphics_identify(const GPConfig *config); /* -1 is Custom */
 int gp_graphics_disabled(const GPConfig *config,int row);
 int gp_graphics_value_available(const GPConfig *config,int row);
+/* Why a HUD or Menus choice is greyed out here, for example "HUD pack missing:
+ * assets/hud/GPoliceHUD.bin"; 0 and an empty string when every choice can be shown. */
+int gp_graphics_hint(const GPConfig *config,int row,char *out,size_t size);
 int gp_graphics_can_step(const GPConfig *config,int row,int direction);
 int gp_graphics_step(GPConfig *config,int row,int direction);
 void gp_graphics_label(const GPConfig *config,int row,char *out,size_t size);

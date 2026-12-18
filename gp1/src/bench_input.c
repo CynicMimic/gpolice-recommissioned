@@ -22,7 +22,7 @@ typedef struct { step_kind kind; SDL_Scancode key; unsigned ms, every, timeout; 
 static step steps[MAX_STEPS];
 static unsigned step_count;
 static FILE *frames;
-static SDL_atomic_t section_index,movie_seen,game_frames,menu_frames,window_id,started,failed;
+static SDL_atomic_t section_index,game_frames,menu_frames,window_id,started,failed;
 static SDL_atomic_t last_movie_ms,last_menu_ms;
 /* World waits (until-no-world, until-world): a game frame "draws the world"
  * when it issues at least world_threshold draw calls. The presentation side

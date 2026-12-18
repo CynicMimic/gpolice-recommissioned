@@ -11,7 +11,7 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QTabWidget,QLineEdit,QCheckBox,QTreeWidget,QTreeWidgetItem,
-    QInputDialog,QFileDialog,QMessageBox,QMenu,QAbstractItemView,QSplitter,QApplication,QPlainTextEdit)
+    QInputDialog,QFileDialog,QMessageBox,QMenu,QAbstractItemView,QSplitter,QPlainTextEdit)
 
 from block_library import Index, STEP, SIDES, edges, library
 from block_link import preview

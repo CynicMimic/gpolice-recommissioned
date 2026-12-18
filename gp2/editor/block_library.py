@@ -9,7 +9,7 @@ import re
 import struct
 import tempfile
 
-from media import Kit, kit, pc, pal, u16, u32, PC_DATA
+from media import Kit, kit, pc, pal, u16, u32
 
 SIDES = "NESW"
 STEP = ((0,-1),(1,0),(0,1),(-1,0))

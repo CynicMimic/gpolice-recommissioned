@@ -1,6 +1,5 @@
 """Keep the last committed unsaved edit per open window in the editor's state directory."""
 from desktop_io import lock_file
-import os
 from pathlib import Path
 import tempfile
 

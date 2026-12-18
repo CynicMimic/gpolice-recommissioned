@@ -298,6 +298,16 @@ SHA-256 `def21a238108d0ef51b70bef017a675d2be9cb1d602920971cf129243423756d`.
 
 SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
 
+<a id="ref-20fc047757d8"></a>
+**`docs/DEVELOPMENT.md#match-public-20261217`**
+
+SHA-256 `e02da429db31efd5dad130b86fdf84e0924b15076cd5601fe098e099d60c3cad`.
+
+<a id="ref-3515a436407f"></a>
+**`docs/DEVELOPMENT.md#match-public-ini`**
+
+SHA-256 `e02da429db31efd5dad130b86fdf84e0924b15076cd5601fe098e099d60c3cad`.
+
 <a id="ref-47411f9492fa"></a>
 **`docs/DEVELOPMENT.md#merged-20261211`**
 
@@ -408,6 +418,11 @@ SHA-256 `15c80953b7eaad343080d0d381727f687f1891c0b978443832de6d7fd200366e`.
 
 SHA-256 `ec1a8480ec0d3b4e6a6a40985ec58c2f37b8f19ca8629dab358d5470313bdf29`.
 
+<a id="ref-bc7df6ea1c8d"></a>
+**`docs/LEGACY-SUBMISSION-20261128.md`**
+
+SHA-256 `ed9f417e6aba2aedb69a86006015b69afd4875869db7a2110b1cfc0f3c4b2f3f`.
+
 <a id="ref-e35345e28bf1"></a>
 **`docs/LIFTED-REGISTERS.md`**
 
@@ -502,6 +517,16 @@ SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
 **`docs/T43-BENCHMARK.md#settings`**
 
 SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
+
+<a id="ref-747f3fb84116"></a>
+**`docs/TESTING.md#oem-disc`**
+
+SHA-256 `a045fe5504d5a4edcf44667515f0ce1afc2cb2d2c6e736be46f08eb245c2df0c`.
+
+<a id="ref-80a58ac5617d"></a>
+**`docs/TESTING.md#startup-presentation-4-december-2026`**
+
+SHA-256 `a045fe5504d5a4edcf44667515f0ce1afc2cb2d2c6e736be46f08eb245c2df0c`.
 
 <a id="ref-e99ca9805c6b"></a>
 **`evidence/animated-textures-20261107.json`**

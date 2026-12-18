@@ -15,12 +15,12 @@ import map_library
 from gi.repository import GLib
 from widgets import *
 from canvas import colour,text_at,PALETTE
-from media import ROOT, CELL, kit, resolve
+from media import ROOT, kit
 from project import load,save,entities,source,validate
 from custom_maps import custom_folder, require_games
-from terrain import cell_value,location,districts,detail_index
+from terrain import location,districts
 from mission import parse, statement
-from orbital import scene as space_scene,compounds
+from orbital import compounds
 
 from workspace import Workspace, LAYERS
 
