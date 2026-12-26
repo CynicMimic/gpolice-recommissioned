@@ -1,5 +1,8 @@
 # Code both games share
 
+<a id="presentation-20261226"></a>
+**26 December 2026.** Both players now embed the supplied [settings face](SettingsFont.bin). The production files supersede the earlier contributor font instructions. [Artwork and verification](PRESENTATION.md).
+
 This folder holds the code and data that G-Police (`gp1/`) and Weapons of Justice (`gp2/`) both use and that must stay identical in the two games. It was created on 16 December 2026 for the surface marks and completed on 17 December 2026.
 
 **26 December 2026.** [Dome range](dome_range.h) sets common fade thresholds. [Surface shading](surface_shading.h) selects the material and lighting features for each Effects level. [Fire cards](fx_card.h) and [fire artwork](fire_art.h) describe the animation and texture layout. The [artwork builder](fire_art.py) packs the project’s own drawings into [FireArt.bin](FireArt.bin).

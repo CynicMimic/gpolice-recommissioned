@@ -3,6 +3,12 @@ project(gpolice_native DESCRIPTION "G-Police: Recommissioned native port" LANGUA
 # G-Police builds from gp1/ and the top-level shared/ folder alone; it needs
 # nothing from Weapons of Justice's gp2/ (test standalone-gp1-tree).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../shared/shared.cmake")
+# Also support CMake-only rebuilds of existing contributor workspaces.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  scripts/prepare_hd_packs.py assets/hud/GPoliceHUD.bin.gz assets/fonts/GPoliceMenuFonts.bin.gz)
+execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_hd_packs.py"
+  COMMAND_ERROR_IS_FATAL ANY)
 embed_settings_face("${CMAKE_CURRENT_SOURCE_DIR}/src/SettingsTitles.bin"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/settings_title_data.h.in" settings_title_data.h)
 set_property(SOURCE src/graphics_menu.c tests/graphics_menu_input.c APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
@@ -174,7 +180,6 @@ add_executable(crash-report-harness tests/crash_harness.c src/crash.c src/crash_
 target_include_directories(crash-report-harness PRIVATE src "${PCRECOMP}/runtime/recomp32")
 target_compile_definitions(crash-report-harness PRIVATE RECOMP_STRICT_DISPATCH=1)
 target_link_libraries(crash-report-harness PRIVATE pthread)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME bench-pace-runner COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_pace_runner.py")
 set_tests_properties(bench-pace-runner PROPERTIES TIMEOUT 10)
 add_test(NAME crash-reporting COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_reporting.py" --harness $<TARGET_FILE:crash-report-harness> --temporary-output)

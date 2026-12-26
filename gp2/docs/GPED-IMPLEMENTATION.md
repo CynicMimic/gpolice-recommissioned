@@ -1,5 +1,8 @@
 # GPed implementation guide
 
+<a id="presentation-20261226"></a>
+**26 December 2026 · Public runtime data.** The [presentation inventory](../../shared/PRESENTATION.md) covers the shared typeface, [editor icon](../assets/icons/gped.png), game artwork and typefaces. The native build uses the existing campaign and Custom Player targets, preview library and route checker. Their protocols and the editor's renderer selection are unchanged. Use the [source checks](DEVELOPMENT.md#presentation-20261226) after replacing any helper.
+
 ## Build and routing · 26 December 2026
 
 Follow the [source installation](GPED.md) before checking a map. [The launcher](../GPed) probes the campaign executables, the custom executable, the preview library and the route helper. [The expansion build](../CMakeLists.txt) builds both entry points against the same mission library. [Preview dependencies](../native/mission/gped_preview.cmake) ensure the normal native target also builds the helper and shared library.

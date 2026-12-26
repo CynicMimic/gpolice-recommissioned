@@ -1,5 +1,8 @@
 # GPed handbook
 
+<a id="presentation-20261226"></a>
+**26 December 2026 · Source installation.** The editor icon and game typefaces ship with both development branches. Keep the game folders and hidden artwork together. [Prepare the game libraries](../README.md#prepare-your-game-libraries) and restart GPed after rebuilding. The Editor view remains the default. F5 uses the Custom Player and the project's play settings.
+
 ## Source installation · 26 December 2026
 
 Prepare [G-Police](../../gp1/BUILDING.md) and [Weapons of Justice](../README.md#build-the-native-player) with your own game libraries. Build the expansion with `./build.sh --native` in `gp2`. Keep `woj-native-mission`, `gped-player`, `gped-routes` and `libgped-preview.so` together in `build/`. Rebuild the whole set if a player or preview protocol is missing.

@@ -1,5 +1,23 @@
 # G-Police: Recommissioned development record
 
+<a id="presentation-20261226"></a>
+## 26 December 2026 · HD artwork on both development branches
+
+The `gped` and `beta-3` source now carries the production artwork, UI typefaces and icons. This supersedes the earlier December notes about missing packs and stand-in typefaces. Both English tracks remain included. The Beta 2 installer and its separate, optional sound packs are unchanged. The public update contains no remastered sound banks.
+
+Using the same offline Mint SDK and Release settings as the installed players, we built the public source on x86-64 and i686. The resulting executables and presentation libraries matched the installed files byte for byte. SHA-256 follows.
+
+- `gp1/build/gpolice-native` — `f16b9c612426028047b31f24e77bf2bfe597814a318102babee2e3d8bd8405c5`
+- `gp1/build32/gpolice-native` — `a03598e02552b6077e88fec7b3adee29fdaea0a07cd1904e10eaea626035dc02`
+
+Automated runs used private homes, XDG directories, configuration, cards and saves, Xvfb, Mesa software OpenGL and silent SDL audio. The clean visual export used original sound, 960 × 720 windowed, the tracked INI templates, HD instruments, Recommissioned menus and English captions enabled for the menu tests. Both game folders passed `sha256sum -c presentation.sha256` after disc preparation. The same run checked 58 unique files including the built expansion monitor. These comparisons concern the same renderer, inputs and settings. They do not cover other drivers or a full playthrough.
+
+**G-Police.** The PC OEM 1.19.2 executable had SHA-256 `7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25`. The 64-bit build reused a prepared translation. The 32-bit build used the fresh [source preparation](../BUILDING.md). The resulting startup snapshot matched. Of 191 generated inputs, 189 matched byte for byte. The billboard and bloom test headers differed in formatting, with identical array names and bytes. The first cached build ran before unpacking on a read-only mount and could not write. Running `bash scripts/prepare-presentation.sh` before mounting resolved it.
+
+The isolated build test initially copied neither the unpacker nor the two archives. After adding those to its input list, all eight [artwork and independent build checks](../BUILDING.md#menu-artwork-and-crt) passed, including `menu-fonts-pack` and `hud-phosphor-art`. A truncated archive produced no partial output. A different existing file was preserved. Restoring the input and preparing twice verified recovery and reuse.
+
+Each player ran `GP_BENCH_INPUT` with `section boot` → `menu 240000` → `sleep 500` → `section end` → `quit` against the snapshot and data view, with an explicit private INI and saves. Both exited 0, loaded 99 high-resolution text textures and 49 HUD textures and selected original sound without the optional pack.
+
 <a id="source-20261226"></a>
 ## 26 December 2026 · GPed and both native players
 

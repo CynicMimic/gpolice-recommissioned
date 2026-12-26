@@ -1,5 +1,8 @@
 # G-Police: Weapons of Justice
 
+<a id="presentation-20261226"></a>
+**26 December 2026 · HD artwork included.** [Build the native player](#build-the-native-player), [prepare your libraries](#prepare-your-game-libraries) and start `./play --menu`. The shipped settings select **Graphics Setup → HUD → HD** and **Menus → Recommissioned**. Existing choices stay in effect. The source now carries all five menu backgrounds, five loading portraits, blue emblem, dispatch-room artwork and motion, seven typefaces and application icons. Remastered sound remains a separate option as in [Beta 2](tools/beta2/INSTALL.md). The 18 December description of absent artwork below applies to the earlier checkout. [Check file versions and recover a missing file](../shared/PRESENTATION.md).
+
 ## 26 December 2026 · Graphics and subtitles
 
 In **Graphics Setup**, choose **Furthest** to fade the skyline at a distance scaled to each dome. **Further** is still the default. Disable **Unlocked Draw Distance** to use the selected view depth. In the INI these are `[Camera] ViewDepth = furthest` and `UnlockedDrawDistance = false`.
@@ -42,11 +45,10 @@ The native Linux player imports its maps, mission data and audio from your Engli
 
 ## Build the native player
 
-Run these commands from `gp2/` on a Linux development machine. The Debian/Ubuntu package names below cover the x86-64 build. The font step uses a locally installed TrueType face to create the settings atlases and fill missing contributor font files. You can supply the project's prepared faces before running it. The private monitor illustration is optional.
+Run these commands from `gp2/` on a Linux development machine with the adjacent `shared` and `gp1` folders. The package names cover Debian and Ubuntu on x86-64. The build embeds the settings typeface and makes `WOJMonitor.bin` beside the player from the included console image.
 
 ```sh
-sudo apt-get install build-essential cmake libsdl2-dev libgl-dev libfreetype-dev zlib1g-dev python3-pil python3-numpy ffmpeg fonts-dejavu-core
-python3 ../tools/prepare-contributor-fonts.py /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+sudo apt-get install build-essential cmake libsdl2-dev libgl-dev libfreetype-dev zlib1g-dev python3-pil python3-numpy ffmpeg
 ./build.sh --native
 ```
 
@@ -62,13 +64,23 @@ python3 tools/bundle-first-game-cockpit.py ../gp1/local/oem-disc ../gp1/assets/c
 python3 tools/author-corsair-cockpit.py --cue "$WOJ_CUE"
 python3 tools/author-raptor-cockpit.py --cue "$WOJ_CUE"
 python3 tools/author-rhino-cockpit.py --cue "$WOJ_CUE"
+python3 tools/import-menu-cursor.py ../gp1/local/oem-disc
+python3 tools/import-hud-police-mark.py ../gp1/local/oem-disc
+sha256sum -c presentation.sha256
 ```
 
-The audio importer expects the complete prepared pack under `assets/audio/`. If you already have the development pack, place it there. To author it locally, use FFmpeg with libsoxr and `arnndn`, NumPy and the conjoined-burgers `cb.rnnn` noise-reduction model. The authoring tool checks the model SHA-256 (`f1357c4e5be9dee8467bead486dfced2d75b640c26ad0b594fa7f102322371d9`) and needs a new output directory.
+These steps also prepare the cursor and police emblem from the supported PC data. Keep the generated files and the supplied artwork together in `.local/ui`. Both architectures use the same [artwork](presentation.sha256).
+
+**Sound in a source checkout.** The [Beta 2 installer](tools/beta2/INSTALL.md) handles its optional sound ZIPs as before. For a manual build without remastered sound, use the existing Beta 2 empty index for disc audio. The following commands preserve a prepared pack. Run them from `gp2` before first launch or testing GPed.
 
 ```sh
-python3 tools/build-audio-remaster.py --cue "$WOJ_CUE" --model /absolute/path/to/cb.rnnn --output assets/audio
+mkdir -p assets/audio
+if [ ! -e assets/audio/index.json ]; then
+    printf '%s\n' '{"format":1,"disc":"SCES-01625","archives":{}}' > assets/audio/index.json
+fi
 ```
+
+If you already have a complete prepared sound pack, keep its index and all banks together under `assets/audio/`. For offline authoring, [the existing tool](tools/build-audio-remaster.py) needs FFmpeg with libsoxr and `arnndn`, NumPy and the pinned `cb.rnnn` model. Give it a new output directory.
 
 ## Play
 

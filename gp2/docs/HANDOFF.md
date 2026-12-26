@@ -1,5 +1,8 @@
 # Public source handoff
 
+<a id="presentation-20261226"></a>
+**26 December 2026 · Presentation.** Both development branches include the artwork. Use the existing Beta 2 sound options. [Build and prepare](../README.md#build-the-native-player), check [the manifests](../../shared/PRESENTATION.md), then run `./GPed --check-install`. The old missing-artwork notes describe earlier revisions. [Checks](DEVELOPMENT.md#presentation-20261226). Further testing should cover other GPU drivers, audio devices and upgrades from user-modified installations.
+
 <a id="source-20261226"></a>
 **26 December 2026 · Combined editor and games.** Both `gped` and `beta-3` now contain the [tested source](DEVELOPMENT.md#source-20261226). Prepare [both game libraries](../README.md#prepare-your-game-libraries) and follow the [editor setup](GPED.md). Keep the two players, route checker and preview library from the same build. Repeat `./GPed --check-install` before testing Motorway workshop. Next check panel docking on a real desktop and F5 entry and return with both keyboard and controller.
 

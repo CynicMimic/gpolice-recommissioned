@@ -20,7 +20,7 @@ sha256sum gp1/.local/subtitles/gp1.en.gps gp2/.local/subtitles/gp2.en.gps
 - G-Police — `1843e58a191604dc7f4de8b978847d5fa7a2cc58a75ed969ac34e04c91c34e08`
 - Weapons of Justice — `326b249eaf336e658914818215c3bc38efa83fbd5c1d3d311415756dc16377ca`
 
-These are the only two tracked files under the games' `.local` directories. Preserve any edits before using `git restore --` with one of the two paths to recover the supplied file. The [first game](../gp1/docs/DEVELOPMENT.md) and [expansion](../gp2/docs/DEVELOPMENT.md) records describe the startup checks with `GP_SUBTITLE_TRACE=1`.
+The expansion also ships its [artwork](PRESENTATION.md) in `.local/ui/`. Preserve any edits before using `git restore --` with one of the two paths to recover the supplied file. The [first game](../gp1/docs/DEVELOPMENT.md) and [expansion](../gp2/docs/DEVELOPMENT.md) records describe the startup checks with `GP_SUBTITLE_TRACE=1`.
 
 ## Runtime format
 

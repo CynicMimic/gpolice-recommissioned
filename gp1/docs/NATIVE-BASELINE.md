@@ -1,5 +1,8 @@
 # G-Police: Recommissioned — active native baseline
 
+<a id="presentation-20261226"></a>
+**26 December 2026 · Presentation.** Rebuild with the supplied fonts and HD artwork using [the current instructions](../BUILDING.md#menu-artwork-and-crt). [Source checks](DEVELOPMENT.md#presentation-20261226). Compare custom profiles separately from the stock template.
+
 **26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
 
 **15 December 2026 · Mouse regression tests.** Both Linux builds pass the [four mouse tests](TESTING.md#mouse-gamepad), including [gamepad suppression and mouse restoration](MOUSE-MENU.md#gamepad-handoff). The tests simulate the active input device. Player controls are unchanged.

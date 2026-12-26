@@ -1,5 +1,10 @@
 # G-Police Recommissioned
 
+<a id="presentation-20261226"></a>
+**26 December 2026 · HD artwork.** Both `gped` and `beta-3` include the HUD, lettering, menus, animated CRT rooms and icons. The expansion also includes the loading portraits and emblem. Follow [G-Police setup](gp1/BUILDING.md) and [Weapons of Justice setup](gp2/README.md#build-the-native-player) with your original media. Keep the hidden `.local/ui` and `.local/subtitles` folders when copying games. Remastered sound remains a separate optional download for each game, as in [Beta 2](gp2/tools/beta2/INSTALL.md).
+
+**Updating a working copy.** Close the games and editor first. Back up any custom replacements for previously ignored files, including fonts and artwork, before pulling. If Git reports a conflict, move only the named local copies aside. Prepare the games again, rebuild and restart. Your existing choices still apply. [Included files and verification](shared/PRESENTATION.md)
+
 <a id="source-20261226"></a>
 **26 December 2026 · Development source.** The `gped` and `beta-3` branches now share the [City library, floating tools and Custom Player](gp2/docs/GPED.md). If you are updating an existing checkout, [refresh the PC data tables](gp1/BUILDING.md) and [rebuild the expansion and editor helpers](gp2/README.md#gped). Run `./GPed --check-install` from `gp2` before opening a project. The packaged release remains Beta 2.
 

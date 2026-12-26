@@ -1,5 +1,31 @@
 # Weapons of Justice public development record
 
+<a id="presentation-20261226"></a>
+## 26 December 2026 · HD artwork on both development branches
+
+The `gped` and `beta-3` source now carries the production artwork, UI typefaces and icons. This supersedes the earlier December notes about missing packs and stand-in typefaces. Both English tracks remain included. The Beta 2 installer and its separate, optional sound packs are unchanged. The public update contains no remastered sound banks.
+
+Using the same offline Mint SDK and Release settings as the installed players, we built the public source on x86-64 and i686. The resulting executables and presentation libraries matched the installed files byte for byte. SHA-256 follows.
+
+- `gp2/build/woj-native-mission` — `4b3e19652e6d0664e24961748c6297f488a5457f27324e6348c1c8c0ee54b3a8`
+- `gp2/build/WOJMonitor.bin` — `e9ad02326c3629e408f13a40d8744d58ac5094d55bf73ac1a904b7290d905290`
+- `gp2/build/gped-player` — `dee55a3c9ecee617025d3497944e403286970a2b5c6c3dd10405e5284d27cd27`
+- `gp2/build/gped-routes` — `a261929ea73bd568574d5473f5060e05b8d4ced0825b4156436abcc4fbb7696e`
+- `gp2/build/libgped-preview.so` — `144786fc3efc57e332cc438de86fe07935365b48712bd124d5bc2b4562b36991`
+- `gp2/build32/woj-native-mission` — `60bc26a6608ecbf3f1d9907318ec74080aa87d08b93c225fe50aca44c8e194ea`
+- `gp2/build32/WOJMonitor.bin` — `e9ad02326c3629e408f13a40d8744d58ac5094d55bf73ac1a904b7290d905290`
+- `gp2/build32/gped-player` — `98c8a39829404c52bb6d28657efe3666ca31b45ad6d48235eee18b115be94826`
+- `gp2/build32/gped-routes` — `0395a855cca9962b9b03fbfbf52ac8d53f7417a801906cc86ea252d1eaa85a37`
+- `gp2/build32/libgped-preview.so` — `e113e84bd3d56c85739116a74c1e0c0aa92ba18f51c9cbeb5414c1ba04a2aaa4`
+
+Automated runs used private homes, XDG directories, configuration, cards and saves, Xvfb, Mesa software OpenGL and silent SDL audio. The clean visual export used original sound, 960 × 720 windowed, the tracked INI templates, HD instruments, Recommissioned menus and English captions enabled for the menu tests. Both game folders passed `sha256sum -c presentation.sha256` after disc preparation. The same run checked 58 unique files including the built expansion monitor. These comparisons concern the same renderer, inputs and settings. They do not cover other drivers or a full playthrough.
+
+**Weapons of Justice.** We used the English European PAL SCES_016.25 disc (boot SHA-256 `8c89fea443bb78b28a403a2a88b7eb02efab3804b760fb46f7a7bb26847256cb`) and the English PC OEM 1.19.2 library. The [preparation commands](../README.md#prepare-your-game-libraries) reproduced all four cockpit descriptions, the cursor and the police mark. All twelve files in `tools/release-ui.sha256` passed. `./GPed --check-install` reported both libraries and Custom Player preview and stills support.
+
+On each architecture we ran `./play --native --menu --config "$WOJ_CONFIG" --windowed --resolution 960x720 --controls-log "$HOME/controls.csv"`, replacing `--native` with `--32` for i686. The dispatch animation loaded 384 frames at 24 Hz. After at least 40 root-menu fields, SIGTERM ended both runs with status 0.
+
+With the original template and the Beta 2 empty audio index, the same players ran `--mission 1 --replay "$HOME/flight.pad" --capture-dir "$HOME/.local/caps"` in place of the menu and control log. Replay steps were `run 20 0`, `snap start`, `run 70 1`, `snap before`, `run 45 1`, `snap middle`, `run 100 1`, `snap last`. Both reported remastered HUD lettering. SHA-256 matched the installed game for all four frames on each architecture. The [runtime guide](../../shared/PRESENTATION.md) explains placement and recovery.
+
 <a id="source-20261226"></a>
 ## 26 December 2026 · GPed, Custom Player and campaign graphics
 
