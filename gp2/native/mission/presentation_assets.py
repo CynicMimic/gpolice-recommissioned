@@ -33,6 +33,15 @@ def iso_files(image, entries, prefix=""):
 
 def decode_texture(disc, rid, group=4864, *, with_indices=False):
     descriptor = disc.resource(group, rid)
+    if getattr(disc, "project_stills", False) and descriptor[16:20] == bytes(4) and len(descriptor)==32:
+        image = disc.resource(group, struct.unpack_from("<I", descriptor, 20)[0])
+        if image[:4] == b"RGBA":
+            w,h,version = struct.unpack_from("<HHI",image,4)
+            if (version != 1 or not 0<w<=2048 or not 0<h<=2048 or len(image)!=12+4*w*h
+                    or (w,h)!=struct.unpack_from("<HH",descriptor)):
+                raise ValueError("Invalid Recommissioned still texture")
+            result = w,h,image[12:]
+            return (*result,b"\1"*(w*h)) if with_indices else result
     palette, image = [disc.resource(group, i) for i in struct.unpack_from("<II", descriptor, 16)]
     # The image header controls the uploaded texel page. Some 32x16
     # materials reference the same complete 32x32 4-bit page in nine CLUTs.

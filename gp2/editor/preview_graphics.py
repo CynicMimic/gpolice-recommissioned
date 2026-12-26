@@ -7,6 +7,23 @@ from graphics import ROWS, combined_effects, further_black
 from media import GP2_BINARY, ROOT
 
 
+def library_path():
+    from desktop_io import PREVIEW_LIBRARY as name
+    path = ROOT / "build" / name
+    return path if path.is_file() else GP2_BINARY.with_name(name)
+
+
+def check_install():
+    import os
+    routes = ROOT / "build/gped-routes"
+    if not routes.is_file() or not os.access(routes,os.X_OK):
+        raise ValueError("Missing City route checker. Install gped-routes.")
+    lib = C.CDLL(str(library_path()))
+    for name in ("open","close","begin","finish","material","samples"):
+        if not hasattr(lib,"gped_"+name):
+            raise ValueError("Incompatible GPed preview library. Rebuild the editor components.")
+
+
 class Preview:
     def __init__(self, gl):
         self.gl = gl
@@ -21,10 +38,8 @@ class Preview:
                for i in range(count.value)):
             gl.GetIntegerv(0x84FF, C.byref(count))
             self.anisotropy = count.value
-        from desktop_io import PREVIEW_LIBRARY as name
-        path = ROOT / "build" / name
         try:
-            lib = C.CDLL(str(path if path.is_file() else GP2_BINARY.with_name(name)))
+            lib = C.CDLL(str(library_path()))
             i, ptr = C.c_int, C.c_void_p
             for func, result, args in (
                 ("gped_open", ptr, [i, i, i]), ("gped_close", None, [ptr]),
@@ -111,14 +126,35 @@ def projection(values, city, pc):
     return 4/3/tangent
 
 
-def flight_range(values, pc, combined):
+def furthest_footprint(values, region):
+    # The region includes one cell beyond each playable wall, as in both games.
+    if (region and values["Camera.UnlockedDrawDistance"] == "false"
+            and values["Camera.ViewDepth"] == "furthest"
+            and 3 <= region.columns <= 64 and 3 <= region.rows <= 64):
+        return 131072 * math.sqrt(region.columns * region.rows)
+    return 0
+
+
+def flight_far_plane(black, footprint, pc):
+    if footprint:
+        return max(296736 if pc else 0, math.ceil(black) + 20000)
+    return black * 131072 / 110000
+
+
+def flight_range(values, pc, combined, region=None):
     if values["Camera.UnlockedDrawDistance"] == "true":
         black = values["Camera.UnlockedDistanceUnits"]
         return (black-20000 if pc else black*100//110), black, True
     if values["Camera.ViewDepth"] == "original":
         return (175000, 195000, True) if pc else (100000, 110000, False)
+    footprint = furthest_footprint(values, region)
+    if footprint:
+        # Match the shared dome_range.h trade D curve in the Python preview.
+        start = footprint * math.sqrt(math.log(1 / .545) / 3)
+        end = footprint * math.sqrt(math.log(1 / .34) / 3)
+        return (start, end, True) if pc else (round(start), math.ceil(end), True)
     if pc:
         black = further_black(values["Camera.FurtherScalePercent"])
         return black*175//195, black, True
-    black = combined_effects(values)[0] if combined else 276736*110000//195000
+    black = combined_effects(values)[0] if combined and values["Camera.ViewDepth"] == "further" else 276736*110000//195000
     return black*100//110, black, True

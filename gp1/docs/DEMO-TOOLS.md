@@ -1,5 +1,7 @@
 # Native recording and playback
 
+**26 December 2026 · Offline replay capture.** Normal playback needs no extra settings. The [film reader](../src/demo_film.c) accepts a `GPFILM 1` table through `GP_DEMO_FILM`. It validates the replay and the requested rows, writes emitted pictures to the named pipe `GP_DEMO_FILM_OUT` and requires a new file for `GP_DEMO_FILM_LOG`. `GP_DEMO_FILM_TRAFFIC=furthest` keeps an extended civilian population when the capture view changes. Unset these variables to resume ordinary play. The [synthetic fixture](../tests/demo_film.c) exercises both 1920 × 1080 and 3840 × 2160. Run `ctest --test-dir build -R native-demo-film --output-on-failure` after building the test target. Private journals, editing projects and finished recordings are excluded.
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 Assign **Record demo** in the Debug controls section. Press the assigned input during flight to start recording from the current moment. Press it again to stop and save. Campaign objectives, advancement and saving continue normally. Closing, restarting or switching the mission finalizes the recording automatically.

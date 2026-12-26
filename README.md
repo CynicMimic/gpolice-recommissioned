@@ -1,5 +1,10 @@
 # G-Police Recommissioned
 
+<a id="source-20261226"></a>
+**26 December 2026 · Development source.** The `gped` and `beta-3` branches now share the [City library, floating tools and Custom Player](gp2/docs/GPED.md). If you are updating an existing checkout, [refresh the PC data tables](gp1/BUILDING.md) and [rebuild the expansion and editor helpers](gp2/README.md#gped). Run `./GPed --check-install` from `gp2` before opening a project. The packaged release remains Beta 2.
+
+Both [English subtitle packs](shared/SUBTITLE-PACK.md) ship with this checkout. Keep each game’s hidden `.local/subtitles` folder when copying it. Enable captions under **Options → Game Setup**.
+
 **0.2.0 Beta 2 Debian installer.** The package builds both games for your installed x86 architecture and APT resolves their dependencies. Place your supported discs and any optional remastered sound ZIPs beside the installer. [Installation and launch commands](gp2/tools/beta2/INSTALL.md)
 
 Beta 3 development source for the native Linux ports of **G-Police** and **G-Police: Weapons of Justice**, with **GPed**, the map editor for both games. Each game has its own launcher, settings and campaign. To play from source, prepare your own supported game media and follow the guide for your game.

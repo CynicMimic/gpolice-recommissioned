@@ -78,8 +78,8 @@ def integer(x,lo,hi,label):
 
 
 def validate(p):
-    if not isinstance(p,dict) or p.get("format")!="GPed" or type(p.get("version")) is not int or p["version"] not in (1, 2, 3):
-        raise ValueError("Expected a GPed version 1, 2 or 3 project")
+    from players import target
+    target(p)
     required={"format","version","game","mission","category","title","logic","fill","briefing","script",
               "objects","props","cells","skies","gates","textures"}
     unified = p["version"] >= 2
@@ -188,8 +188,11 @@ def validate(p):
         if (not isinstance(members,list) or not members or any(not isinstance(m,str) or m not in scene_keys for m in members)
             or len(set(members))!=len(members)):raise ValueError(f"Unknown or repeated member in placement group {name!r}")
     for key,o in p["props"].items():
-        if set(o)!={"name","x","y","z","yaw","asset"}:raise ValueError(f"Invalid scenery properties on {key}")
+        if set(o)-{"paint"}!={"name","x","y","z","yaw","asset"}:raise ValueError(f"Invalid scenery properties on {key}")
         resolve(o["asset"],"SHP")
+        if "paint" in o:
+            import paint
+            paint.validate(o,p["version"])
         if location(regions,o["x"],o["z"]) is None and sector_at(k,o,p) is None:raise ValueError(f"{key} lies outside the map")
     for key,o in lamps.items():
         if location(regions,o["x"],o["z"]) is None and sector_at(k,o,p) is None:raise ValueError(f"{key} lies outside the map")
@@ -262,9 +265,19 @@ def validate(p):
 
 def load(path):
     path=Path(path)
-    if path.stat().st_size>8*1024*1024:raise ValueError("Project exceeds 8 MiB")
-    # Projects are UTF-8 regardless of the desktop locale.
-    value=json.loads(path.read_text(encoding="utf-8"))
+    from project_storage import MANIFEST,decode
+    private = path.name in ("unsaved.gped","snapshot.gped")
+    if path.parent.name=="Maps" and (path.parent.parent/MANIFEST).is_file():
+        from portable import Folder
+        folder=Folder(path.parent.parent/MANIFEST)
+        for m in folder.doc["missions"]:
+            if (folder.root/m["path"])==path.absolute():
+                return folder.load(m["id"])[0]
+    if path.stat().st_size>(100 if private else 8)<<20:raise ValueError("Project exceeds size limit")
+    value=decode(path.read_bytes())
+    if private and isinstance(value,dict) and "_stills" in value:
+        import paint
+        value=paint.thaw(value)
     validate(value)
     return value
 
@@ -280,8 +293,12 @@ def save(path,p,private=False):
     validate(p)
     path=Path(path).resolve()
     if path.suffix.lower()!=".gped":raise ValueError("Projects use the .gped extension")
+    if any(o.get("paint") for o in p["props"].values()):
+        if not private:raise ValueError("Use Save a copy as project to include project textures")
+        import paint
+        p=paint.private_data(p)
     data=json.dumps(p,indent=2,ensure_ascii=False)+"\n"
-    if len(data.encode("utf-8"))>8*1024*1024:raise ValueError("Project exceeds 8 MiB")
+    if len(data.encode("utf-8"))>(100 if private else 8)<<20:raise ValueError("Project exceeds size limit")
     try:mode=stat.S_IMODE(path.stat().st_mode)
     except FileNotFoundError:mode=0o600 if private else default_mode()
     with tempfile.NamedTemporaryFile("w",dir=path.parent,prefix=".gped-",delete=False,encoding="utf-8") as f:

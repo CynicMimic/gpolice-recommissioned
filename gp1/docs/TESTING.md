@@ -1,5 +1,7 @@
 # Native testing and manual handover
 
+**26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
+
 <a id="hd-presentation"></a>
 ## HD presentation defaults and fallback · 18 December 2026
 

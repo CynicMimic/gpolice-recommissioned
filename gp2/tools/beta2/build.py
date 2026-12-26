@@ -62,34 +62,27 @@ def overlay_custom_maps(second):
                  "verification/gped-block-render.py", "verification/gped-block-parts.py",
                  "verification/gped-block-qt.py", "verification/gped-motorway.cpp", "verification/gped-block-cities.py",
                  "verification/evidence/gped-block-transfer-20261214.tsv",
-                 "docs/GPED-BLOCKS.md", "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
+                 "docs/GPED-BLOCKS.md", "docs/GPED-STILLS.md", "docs/GPED-RENDERER-6A.md",
+                 "docs/GPED-P1.md", "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
         copy(GP2 / name, second / name)
-    modules = """
-        actors asset_browser asset_thumbnails assets authoring build canvas catalogue condition_operands custom_browser custom_maps custom_ui
-        desktop_io display_style districts elevation graphics graphics_ui gtk_assets gtk_views libraries map_library media
-        block_library block_link block_mesh block_checks construction qt_blocks city_actions city_workshop qt_city
-        model_view mission opcodes operands orbital pal_action_operands perspective play_debug playview preview_graphics
-        preview_lighting private_display project qt_assets qt_common qt_dialogs qt_panels qt_play qt_studio qt_views
-        qt_workspace qt_world qt_links qt_results qt_panes qt_commands qt_chrome qt_theme navigation camera_bounds qt_camera qt_camera_input precision qt_precision qt_handles placement qt_placement recovery script_tools shared_action_operands stock_events terrain tool_icons view_units view_colours
-        wayland_play widgets window workspace
-    """
-    for module in modules.split():
-        name = f"editor/{module}.py"
+    demo = GP2 / "examples/projects/Night Shift"
+    for path in demo.rglob("*"):
+        if path.is_file():
+            copy(path, second / path.relative_to(GP2))
+    # Keep the complete matched build graph, including the two shared
+    # dependencies allowed by the standalone GP1 rule. Only source types
+    # are eligible. Never traverse private builds, worlds or recordings.
+    copy(SHARED, second.parent / "shared")
+    for name in ("src/render/weapon_fx_assets.h", "scripts/catalog_bloom_gamma.py"):
+        copy(GP1 / name, second.parent / "gp1" / name)
+    for name in ("CMakeLists.txt", "tools/build-gamma-reference.py", "pal_disc.py"):
         copy(GP2 / name, second / name)
-    with (second / "CMakeLists.txt").open("a") as cmake:
-        cmake.write("\ninclude(native/mission/gped_preview.cmake)\n")
-    sources = """
-        mission_files.cpp mission_files.hpp scenario.cpp scenario.hpp session.cpp session.hpp
-        campaign_storage.py mission_loading.py world_assets.py collision_assets.py gped_connections.hpp steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
-        bloom_catalog.cpp bloom_catalog.hpp bloom_catalog.inc bloom_catalog.py
-        display_config.cpp display_config.hpp flight_motion.hpp frame_interpolation.cpp
-        frame_interpolation.hpp frame_pacing.cpp frame_pacing.hpp frontend_blur.cpp
-        frontend_blur.hpp graphics.cpp graphics.hpp gamma_assets.py gped_preview.cpp gped_preview.cmake graphics_menu.cpp graphics_menu.hpp
-        graphics_page.cpp projected_shadow.hpp shadows.cpp shadows.hpp shutter_shader.hpp
-        tests/display_config.cpp
-    """
-    for name in sources.split():
-        copy(GP2 / "native/mission" / name, second / "native/mission" / name)
+    for folder, extensions in (("editor", {".py"}), ("verification", {".cpp", ".hpp"}),
+                               ("native/mission", {".py", ".cpp", ".hpp", ".inc", ".cmake", ".in", ".glsl"})):
+        for path in sorted((GP2 / folder).rglob("*")):
+            rel = path.relative_to(GP2)
+            if path.suffix in extensions and not any(p.startswith(".") for p in rel.parts):
+                copy(path, second / rel)
 
 
 def copy_pc_profile(first):

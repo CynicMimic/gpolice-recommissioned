@@ -30,15 +30,19 @@ def runtime_files():
         yield ROOT / build / "woj-native-mission"
         yield ROOT / build / "WOJMonitor.bin"
         yield ROOT / build / "libgped-preview.so"
+        yield ROOT / build / "gped-routes"
+        yield ROOT / build / "gped-player"
     for relative in ("play", "pal_disc.py", "config/GPoliceWOJ.ini", "docs/AUDIO-REMASTER.md"):
         yield ROOT / relative
     for relative in ("GPed", "editor/style.css", "README.md", "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md",
+                     "docs/GPED-STILLS.md", "docs/GPED-RENDERER-6A.md", "docs/GPED-P1.md",
                      "docs/DEVELOPMENT.md", "docs/HANDOFF.md", "docs/MISSION-LOADING.md", "tools/install-app-shortcut.py", "tools/package-native-mod.py",
                      "tools/bundle-first-game-cockpit.py", "tools/import-hud-police-mark.py", "tools/import-loading-art.py",
                      "tools/import-loading-emblem.py", "tools/import-menu-art.py"):
         yield ROOT / relative
     yield from sorted((ROOT / "editor").glob("*.py"))
     yield from sorted((ROOT / "examples/gped").glob("*.gped"))
+    yield from sorted(p for p in (ROOT / "examples/projects/Night Shift").rglob("*") if p.is_file())
     for check in ("language","command-matrix","iteration","display","workspace","package","custom-maps","graphics","map-library","gate-watch","orbital-demo"):
         yield ROOT / "verification" / f"gped-{check}.py"
     for evidence in sorted((ROOT / "verification/evidence").glob("*-gped*.json")):

@@ -1,4 +1,5 @@
 #include "video.hpp"
+#include "subtitle_clock.hpp"
 #include "crash_log.hpp"
 #include "crt/monitor.hpp"
 #include "video_audio.hpp"
@@ -42,6 +43,7 @@ class Video {
     std::vector<unsigned char> pixels_;
     std::vector<std::int16_t> samples_;
     AudioGuard device_;
+    SubtitleClock subtitles_;
     TextureGuard texture_;
     std::uint64_t drawn_=~std::uint64_t(0);
 public:
@@ -55,6 +57,21 @@ public:
            std::filesystem::file_size(directory/"video.rgb")!=frames_*width_*height_*3 ||
            std::filesystem::file_size(directory/"audio.pcm")!=audio_frames_*4 || !video_ || !audio_)
             throw std::runtime_error("Invalid native movie cache");
+        if(s1_enabled() && width_==320 && height_==192 && audio_frames_==frames_*rate_/fps_) {
+            // Bind only the importer's released PAL cut. A file name or
+            // decoded (untrimmed) picture count alone is not its identity.
+            std::ifstream source(directory/"source.json");
+            const bool intro=frames_==5641;
+            const char* key=intro?"INTA":"OUTA";
+            const char* digest=intro?"40726d3aae255f29d0bc77c55b4a5466bc91b8efccbf7f2f79edde966da9a4d0":
+                                     "613b66ba82ef84734b07cc5f905d12cb39ce5edcc66927d07c777a0eb61ec7f3";
+            bool file=false,original=false;
+            for(std::string line;std::getline(source,line);) {
+                if(line==std::string("  \"file\": \"")+key+".STR\",")file=true;
+                if(line==std::string("  \"raw_sha256\": \"")+digest+"\",")original=true;
+            }
+            if((intro || frames_==7039) && file && original)subtitles_.replace(key);
+        }
         pixels_.resize(width_*height_*3);samples_.resize(rate_/50*2);
         SDL_AudioSpec wanted{};wanted.freq=rate_;wanted.format=AUDIO_S16SYS;wanted.channels=2;wanted.samples=1024;
         device_.id=SDL_OpenAudioDevice(nullptr,0,&wanted,nullptr,0);
@@ -70,12 +87,17 @@ public:
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGB8,texture_width_,texture_height_,0,GL_RGB,GL_UNSIGNED_BYTE,nullptr);
         SDL_PauseAudioDevice(device_.id,0);
     }
+    ~Video() {if(s1_enabled())subtitles_.replace();}
     bool skipped() const{return skipped_;}
     bool finished() const{return finished_ && SDL_GetQueuedAudioSize(device_.id)==0;}
     void field(unsigned pad) {
         if(!paused_ && !finished_ && elapsed_%25==0)crash_activity("movie field="+std::to_string(elapsed_)+" frame="+std::to_string(elapsed_*fps_/50)+" total_frames="+std::to_string(frames_));
         const auto pressed=pad&~previous_;previous_=pad;
-        if(pressed&1) {skipped_=true;finished_=true;SDL_ClearQueuedAudio(device_.id);return;}
+        if(pressed&1) {
+            skipped_=true;finished_=true;SDL_ClearQueuedAudio(device_.id);
+            if(s1_enabled())subtitles_.replace();
+            return;
+        }
         if(pressed&8) {paused_=!paused_;SDL_PauseAudioDevice(device_.id,paused_);}
         if(paused_ || finished_)return;
         const auto start=elapsed_*(rate_/50);
@@ -87,8 +109,13 @@ public:
 #endif
             const int level=pal_movie_volume(elapsed_*fps_/50,frames_);
             for(std::size_t i=0;i<count*2;++i)samples_[i]=pal_movie_sample(samples_[i],level);
-            if(SDL_GetQueuedAudioSize(device_.id)<unsigned(rate_) && SDL_QueueAudio(device_.id,samples_.data(),count*4))
+            const bool accepted=SDL_GetQueuedAudioSize(device_.id)<unsigned(rate_);
+            if(accepted && SDL_QueueAudio(device_.id,samples_.data(),count*4))
                 throw std::runtime_error(SDL_GetError());
+            if(subtitles_.active()) {
+                const unsigned frames=accepted?unsigned(count):0;
+                subtitles_.submit(frames,frames,1000.*start/rate_,1000./rate_,start+count==audio_frames_);
+            }
         }
         ++elapsed_;
         finished_=elapsed_*fps_>=frames_*50 && elapsed_*rate_>=audio_frames_*50;
@@ -102,6 +129,7 @@ public:
         const auto frame=std::min(frames_-1,elapsed_*fps_/50);
         if(monitor_.active() && frame==drawn_ && w==last_w_ && h==last_h_) {
             monitor_.compose(false);
+            subtitles_.present(device_.id,window);
             return;
         }
         last_w_=w;last_h_=h;
@@ -138,6 +166,7 @@ public:
         glTexCoord2f(0,0);glVertex2f(left,top);glTexCoord2f(u,0);glVertex2f(left+dw,top);
         glTexCoord2f(u,v);glVertex2f(left+dw,top+dh);glTexCoord2f(0,v);glVertex2f(left,top+dh);glEnd();
         monitor_.compose();
+        subtitles_.present(device_.id,window);
     }
     void capture(SDL_Window* window,const std::filesystem::path& path) {
         draw(window);int w,h;SDL_GL_GetDrawableSize(window,&w,&h);

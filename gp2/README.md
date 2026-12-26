@@ -1,5 +1,17 @@
 # G-Police: Weapons of Justice
 
+## 26 December 2026 · Graphics and subtitles
+
+In **Graphics Setup**, choose **Furthest** to fade the skyline at a distance scaled to each dome. **Further** is still the default. Disable **Unlocked Draw Distance** to use the selected view depth. In the INI these are `[Camera] ViewDepth = furthest` and `UnlockedDrawDistance = false`.
+
+**Effects** now offers Original, Low, Medium and High. Original keeps the original presentation. Low adds remastered weapon and engine effects and lights streets and walls from nearby lamps. Medium, the default, also casts light from weapon effects. High softens smoke against surfaces and holds lamp light to individual texels. Medium and High require OpenGL 3.0. Unsupported choices are greyed out and use Low. Try Medium first if dense smoke is slow at high resolutions.
+
+The [English track](.local/subtitles/gp2.en.gps) is included. Turn it on in **Options → Game Setup → Subtitles → Show subtitles**. The `[Subtitles]` defaults are `Enabled = false`, `Size = medium`, `Background = 75` and `Speakers = true`. Sizes are small, medium and large. Background opacity accepts 0, 50, 75 and 100 percent. See the [pack format](../shared/SUBTITLE-PACK.md).
+
+Run `./play --native` from `gp2`. Settings live in `~/.config/gpolice-woj/GPoliceWOJ.ini` unless you choose `WOJ_CONFIG` or pass `--config /absolute/path/to/file.ini`, which takes precedence.
+
+**GPed.** Rebuild with `./build.sh --native`, then run `./GPed --check-install`. Start `./GPed --ui qt` to use the [City library](docs/GPED.md#city-library-grid), [street fitting](docs/GPED.md#street-fit), [project folders](docs/GPED.md#p1) and [still textures](docs/GPED.md#stills). The [native preview](docs/GPED.md#live-6b) shares the Custom Player renderer. F5 selects the appropriate player for the map.
+
 **HD presentation that never appears half loaded · 18 December 2026.** HD instruments and lettering, the remastered menu pictures and the dispatch-console monitor stay the defaults (**Options → Graphics Setup → HUD → HD** and **Menus → Recommissioned**, and every preset but Original). Each needs files: the HD HUD needs `fonts.bin`, which `./play` prepares; HD 4:3 menus need it and the five menu pictures in `.local/ui/menu-scenes-v1`; Recommissioned needs those, `WOJMonitor.bin` beside the player and OpenGL 3.0. When one is missing or damaged, or OpenGL 3.0 is missing, the choice that needs it is greyed out with a line saying why, the game shows the next lower style and logs one `[presentation]` line. A missing monitor pack no longer stops the game. Your saved choice stays in `GPoliceWOJ.ini` and returns with the file. In a build from this repository the monitor pack, whose master picture is private artwork, is absent, so **Menus** shows HD 4:3 when the menu pictures are present and the original menus when they are not. [What each choice needs](docs/DEVELOPMENT.md#hd-presentation-default-20261218)
 
 **Missile scorches · 17 December 2026.** With **Options → Graphics Setup → Effects** at Low or Medium, a missile or seeker that hits a wall or street leaves a scorch: smaller and plainer than a bomb's, a dark heart with rays, about as wide as its fireball first is. The blast's glow hangs just above the scorch and cools into it. It stays two minutes, and up to eight are kept at once, apart from the bombs' six, so a salvo never wipes out a bomb's scorch. Missiles that hit craft leave none, nor does one that hits before it has armed. There is no separate setting, and Original draws none. Checked with unit checks and still pictures; no flight has yet put a missile on a wall. The rules are in [`shared/`](../shared/README.md), and the first game follows them too.
@@ -85,7 +97,7 @@ Build the player and matching preview library above, then prepare both game libr
 
 `./GPed` prefers Qt and falls back to GTK 3 when the Qt imports are missing. Use `--ui gtk` for the earlier workspace. Both open the same maps. See [Setup and configuration](docs/GPED.md#installation-libraries-and-configuration).
 
-Keep the four views or enlarge one. Use **Settings → Graphics…** for your local profile. Press F7 to check the draft and F5 to fly in the 3D pane. Ctrl+Esc returns to editing. For another mission choose **File → Custom maps… → Open and play**. Try [Relay shift](examples/gped/relay-shift.gped) for a vehicle handover or [Outer beacon](examples/gped/outer-beacon.gped) for an orbital flight.
+Keep the four views or enlarge one. Use **Settings → Graphics…** for your local profile. Press F7 to check the draft and F5 to fly in the 3D pane. Shift+F5 returns to editing. For another mission choose **File → Custom maps… → Open and play**. Try [Relay shift](examples/gped/relay-shift.gped) for a vehicle handover or [Outer beacon](examples/gped/outer-beacon.gped) for an orbital flight.
 
 Ctrl+O opens an existing project or a [campaign slot](docs/GPED.md#opening-an-original-game-map). Saving an installed slot changes what the next game process loads. Use **Save as…** for a separate copy or **Restore retail mission** to revert a slot.
 

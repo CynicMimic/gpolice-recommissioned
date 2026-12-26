@@ -511,10 +511,10 @@ DebugTools::FieldResult DebugTools::field(Controls& c,FieldInput& in,const Contr
         return r;
     }
     const auto screen=s_.panel.screen;
-    if(!s_.scenario.cinematic && screen==Screen::briefing && in.load_game) {
+    if(host_.kind!="custom" && !s_.scenario.cinematic && screen==Screen::briefing && in.load_game) {
         open_list(List::load);p={};in.quit=false;return r;
     }
-    if(campaign_save_available(s_,host_.kind,host_.number)) {
+    if(host_.kind!="custom" && campaign_save_available(s_,host_.kind,host_.number)) {
         if(in.save_game) {open_list(List::save);p={};in.quit=false;return r;}
         if(p.confirm && host_.number<=30 && (host_.continue_campaign || host_.launch_mission)) {
             try {finish();if(host_.continue_campaign)host_.continue_campaign();else if(host_.number==30)host_.launch_mission({"menu",31,"Credits"});else host_.launch_mission(mission_choices().at(std::size_t(host_.number)));}
@@ -543,7 +543,7 @@ DebugTools::FieldResult DebugTools::field(Controls& c,FieldInput& in,const Contr
     }
     if(screen==Screen::pause && c.pressed(DemoBrowser)) {open_list(List::browser);p={};in.quit=false;return r;}
     if(screen==Screen::pause && c.pressed(Weapons)) {open_list(List::weapons);p={};in.quit=false;return r;}
-    if((screen==Screen::pause || screen==Screen::briefing) && settings_.level_selection && c.pressed(Levels)) {
+    if(host_.kind!="custom" && (screen==Screen::pause || screen==Screen::briefing) && settings_.level_selection && c.pressed(Levels)) {
         open_list(List::levels);p={};in.quit=false;return r;
     }
     // Leaving: Quit on the pause panel, Back on the briefing or result panel.

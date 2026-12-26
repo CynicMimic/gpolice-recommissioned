@@ -208,12 +208,16 @@ def prepare(version, folder, pc, pal, jobs, editor=None):
         for craft in ("corsair", "raptor", "rhino"):
             run(gp2, sys.executable, f"tools/author-{craft}-cockpit.py", "--cue", cue)
         compile_game(gp2, "woj-native-mission")
+        for name in ("woj-native-mission", "gped-player", "gped-routes", "libgped-preview.so"):
+            if not (gp2 / "build" / name).is_file():
+                raise ValueError(f"Incomplete native editor installation. Missing {name}")
         shutil.copy2(LIB / "WOJMonitor.bin", gp2 / "build/WOJMonitor.bin")
         run(gp2, "sha256sum", "-c", "tools/release-ui.sha256")
     (version / "installed.json").write_text(json.dumps(dict(version=RELEASE, beta=2, gp1=True,
                                                         gp2=bool(pal), editor=editor, sounds=sounds)))
     env = dict(os.environ, GPED_NO_SETTINGS="1", GPED_GP1_ROOT=str(gp1),
                GPED_GP1_DATA=str(gp1/"local/oem-disc"), WOJ_CUE=str(version/"media/Weapons of Justice.cue"),
+               GPED_PLAYER=str(gp2/"build/gped-player"),
                WOJ_NATIVE_BINARY=str(gp2/"build/woj-native-mission"))
     if pal:
         subprocess.run([sys.executable, "GPed", "--check-install"], cwd=gp2, env=env, check=True)

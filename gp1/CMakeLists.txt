@@ -15,6 +15,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(PCRECOMP "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pcrecomp" CACHE PATH "Pinned pcrecomp checkout")
 file(GLOB HLE CONFIGURE_DEPENDS "${PCRECOMP}/runtime/win32hle/*.c")
 list(FILTER HLE EXCLUDE REGEX "_selftest\\.c$")
+# Read-only play cursor access, keeping the pinned mixer unchanged.
+list(REMOVE_ITEM HLE "${PCRECOMP}/runtime/win32hle/dsound.c")
+list(APPEND HLE src/dsound_clock.c)
 file(GLOB LIFT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_*.c")
 # Native callbacks and dispatch own the global register ABI. Only the
 # numbered lifted translation units have entry locals and exit write-backs.
@@ -24,14 +27,19 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4)
   set_property(SOURCE ${LIFTED_BODIES} APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_FLAT_MEMORY)
 endif()
 find_package(ZLIB REQUIRED)
-add_library(hle STATIC ${HLE})
+add_library(hle STATIC ${HLE} src/demo_film.c)
 target_compile_definitions(hle PUBLIC RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
 target_include_directories(hle PUBLIC "${PCRECOMP}/runtime/win32hle" "${PCRECOMP}/runtime/recomp32"
   "/usr/include/SDL2")
 target_compile_options(hle PRIVATE -Wno-incompatible-pointer-types)
 target_link_libraries(hle PUBLIC ZLIB::ZLIB -l:libSDL2-2.0.so.0 -l:libSDL2_ttf-2.0.so.0 pthread m)
 add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/native_faces.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/render/resident_world.c
-    src/render/resident_world_draw.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/presentation_packs.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
+    src/render/resident_world_draw.c src/render/surface_lamps.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/presentation_packs.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
+# Observe light selection and clip interpolation at the lifted call
+# boundaries. Leave the generated OEM sources and register ABI untouched.
+target_link_options(gpolice-native PRIVATE
+  "LINKER:--wrap=sub_004BEE54" "LINKER:--wrap=sub_004C0ED8" "LINKER:--wrap=sub_00491EF0"
+  "LINKER:--wrap=sub_0048C264" "LINKER:--wrap=sub_004C2EA4")
 # Native i386 Linux can place a PIE at the fixed address of the OEM image.
 # Give the host executable a separate range in the flat 32-bit address space.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
@@ -64,6 +72,12 @@ target_link_libraries(gpolice-native PRIVATE native-render hle)
 target_sources(gpolice-native PRIVATE src/cockpit_extension.c src/loadout_spin.c src/debug_tools.c src/debug_tools_draw.c src/demo_tools.c src/demo_bar.c)
 target_sources(gpolice-native PRIVATE src/resource_overrides.c src/resource_overrides_runtime.c)
 target_sources(gpolice-native PRIVATE src/audio_remaster.c src/sound_menu.c)
+target_sources(gpolice-native PRIVATE "${GP_SHARED_DIR}/subtitle_s1.cpp")
+set_property(SOURCE "${GP_SHARED_DIR}/subtitle_s1.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
+target_sources(gpolice-native PRIVATE src/subtitle_pc.c)
+target_link_options(gpolice-native PRIVATE "LINKER:--wrap=hle_com_vtable"
+  "LINKER:--wrap=sub_004D8780" "LINKER:--wrap=sub_004EA298")
+target_link_libraries(gpolice-native PRIVATE -l:libGL.so.1)
 target_compile_definitions(gpolice-native PRIVATE _GNU_SOURCE)
 target_compile_options(gpolice-native PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_funcs.h -Wno-overflow -Wno-unused-label)
 add_executable(hle-host-test "${PCRECOMP}/runtime/win32hle/host_selftest.c")
@@ -433,6 +447,8 @@ add_test(NAME native-debug-tools-integration COMMAND "${Python3_EXECUTABLE}" "${
 
 add_test(NAME native-campaign-selection-original COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/campaign_selection_original.py")
 
+gp_test_program(demo-film-test TEST native-demo-film SOURCES tests/demo_film.c INCLUDE src LINK hle)
+set_tests_properties(native-demo-film PROPERTIES TIMEOUT 10)
 add_executable(demo-tools-test tests/demo_tools.c src/demo_tools.c)
 target_include_directories(demo-tools-test PRIVATE src)
 target_link_libraries(demo-tools-test PRIVATE hle)
@@ -476,9 +492,20 @@ gp_test_program(bloom-pixels-test SOURCES tests/bloom_pixels.c INCLUDE src/rende
 
 gp_test_program(bloom-catalog-test TEST selective-bloom-catalog SOURCES tests/bloom_catalog.c INCLUDE src/render LINK m)
 add_test(NAME native-bloom-gamma-catalog-integrity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bloom_gamma_integrity.py")
+# Surface shading, stage 0 (docs/SURFACE-SHADING.md#tests): the shared header in C and C++, the
+# generated class table, and the catalogue against the disc (skipped without it).
+gp_test_program(surface-classes-test TEST native-surface-classes SOURCES tests/surface_classes.c tests/surface_shading_cxx.cpp
+  INCLUDE src/render)
+add_test(NAME native-surface-catalog COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/catalog_surfaces.py" --check)
+set_tests_properties(native-surface-catalog PROPERTIES SKIP_RETURN_CODE 77)
+# Surface shading, stage 1 (docs/SURFACE-SHADING.md#tests): the map light's rules (the centre and
+# origin tests, shared corners, the soft top three, clip interpolation).
+gp_test_program(surface-lamps-test TEST native-surface-lamps SOURCES tests/surface_lamps.c INCLUDE src/render LINK m)
 
 gp_test_program(native-haze-test TEST native-haze-model-scene SOURCES tests/native_haze.c src/render/native_haze.c INCLUDE src/render LINK m)
 gp_test_program(haze-pixels-test TEST native-haze-pixels SOURCES tests/haze_pixels.c ${GP_RENDERER_SOURCES} INCLUDE src/render LINK hle)
+# The dome lattice's reveal and pulse, over packets and fans alike.
+gp_test_program(dome-lattice-pixels-test TEST native-dome-lattice-pixels SOURCES tests/dome_lattice_pixels.c ${GP_RENDERER_SOURCES} INCLUDE src/render LINK hle)
 
 add_test(NAME native-haze-source-integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_haze_integration.py)
 add_test(NAME native-graphics-capabilities-original COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin/python" "${CMAKE_CURRENT_SOURCE_DIR}/tests/graphics_capabilities_original.py")
@@ -530,6 +557,18 @@ set_tests_properties(native-batch-pixels-gpu-frames PROPERTIES ENVIRONMENT
 add_test(NAME legacy-render-pixels-gpu-frames COMMAND legacy-render-test)
 set_tests_properties(legacy-render-pixels-gpu-frames PROPERTIES ENVIRONMENT
     "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;MESA_GL_VERSION_OVERRIDE=1.4;GP_RENDER_THREAD=on;GP_GPU_FRAMES=1;GP_GPU_FRAMES_STATS=1")
+# The surface program (GP_SURFACE=none) must leave the batch fixture's pixels as they are, with
+# the GPU timers on, called directly and through the render thread; the log must show both built.
+foreach(mode off on)
+    add_test(NAME native-batch-pixels-hold-thread-${mode} COMMAND native-batch-pixels-test)
+    set_tests_properties(native-batch-pixels-hold-thread-${mode} PROPERTIES ENVIRONMENT
+        "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;GP_RENDER_THREAD=${mode};GP_SURFACE=hold")
+    add_test(NAME native-batch-pixels-surface-thread-${mode} COMMAND sh -c
+        "out=$(\"$0\" 2>&1); s=$?; printf '%s\\n' \"$out\"; [ $s -eq 0 ] && printf '%s' \"$out\" | grep -q 'Surface program on' && printf '%s' \"$out\" | grep -q 'surface-timers. on'"
+        $<TARGET_FILE:native-batch-pixels-test>)
+    set_tests_properties(native-batch-pixels-surface-thread-${mode} PROPERTIES ENVIRONMENT
+        "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1;GP_RENDER_THREAD=${mode};GP_SURFACE=none;GP_SURFACE_TIMERS=1")
+endforeach()
 add_test(NAME render-queue-generated COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_render_queue.py --check)
 # Private renderer A/B fixtures: explicit output directories; no player state.
 gp_test_program(legacy-submission-test SOURCES tests/legacy_submission.c LINK native-render)

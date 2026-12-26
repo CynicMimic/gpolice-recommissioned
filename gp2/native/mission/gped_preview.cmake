@@ -7,3 +7,8 @@ target_compile_options(gped-preview PRIVATE -Wall -Wextra -fvisibility=hidden -f
 target_link_options(gped-preview PRIVATE -Wl,--gc-sections -Wl,-z,defs)
 target_link_libraries(gped-preview PRIVATE SDL2::SDL2 OpenGL::GL)
 add_dependencies(woj-native-mission gped-preview)
+
+# GPed City routes use the same road controller and world collision as Play.
+add_executable(gped-routes native/mission/gped_routes.cpp)
+target_link_libraries(gped-routes PRIVATE woj-mission)
+add_dependencies(woj-native-mission gped-routes)

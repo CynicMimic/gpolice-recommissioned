@@ -44,6 +44,10 @@ constexpr Key keys[]={
     {"Graphics","BlurIntensity",Kind::integer,min_blur_intensity,max_blur_intensity,"","100"},
     {"Gameplay","CivilianShipCollisions",Kind::boolean,0,1,"","true"},
     {"Game","CommsText",Kind::boolean,0,1,"","true"},
+    {"Subtitles","Enabled",Kind::boolean,0,1,"","false"},
+    {"Subtitles","Size",Kind::choice,0,0,"small|medium|large","medium"},
+    {"Subtitles","Background",Kind::choice,0,0,"0|50|75|100","75"},
+    {"Subtitles","Speakers",Kind::boolean,0,1,"","true"},
     {"Display","ScreenOffsetX",Kind::integer,-10,10,"","0"},
     {"Display","ScreenOffsetY",Kind::integer,-10,10,"","0"},
     {"Config","Version",Kind::integer,1,999,"","version 1"},
@@ -58,7 +62,7 @@ constexpr Key keys[]={
     {"Display","GameplayView",Kind::choice,0,0,"auto|4:3","auto"},
     {"Display","Cockpit",Kind::choice,0,0,"completed|original","completed"},
     {"Camera","FOVDegrees",Kind::fov,min_fov,max_fov,"","80"},
-    {"Camera","ViewDepth",Kind::choice,0,0,"original|further","further"},
+    {"Camera","ViewDepth",Kind::choice,0,0,"original|further|furthest","further"},
     {"Camera","UnlockedDrawDistance",Kind::boolean,0,1,"","false"},
     {"Camera","UnlockedDistanceUnits",Kind::integer,min_unlocked_distance,max_unlocked_distance,"","8388608"},
     {"Camera","ExtendCivilianRange",Kind::boolean,0,1,"","true"},
@@ -74,7 +78,7 @@ constexpr Key keys[]={
     {"Graphics","FullDetail",Kind::boolean,0,1,"","true"},
     {"Graphics","TrafficDensity",Kind::choice,0,0,"low|medium|high","high"},
     {"Graphics","Haze",Kind::choice,0,0,"off|original|atmospheric","original"},
-    {"Graphics","Effects",Kind::choice,0,0,"original|low|medium","medium"},
+    {"Graphics","Effects",Kind::choice,0,0,"original|low|medium|high","medium"},
     {"Graphics","GammaCorrection",Kind::choice,0,0,"-4|-3|-2|-1|normal|+1|+2|+3|+4|+5|+6|+7|+8|+9|+10","normal"},
     {"Graphics","HazeStrength",Kind::integer,min_haze_strength,max_haze_strength,"","213"},
     {"Graphics","HDMenuFonts",Kind::boolean,0,1,"","true"},
@@ -94,11 +98,11 @@ constexpr Key keys[]={
 constexpr const char* blur_names[]={"off","original","remastered"};
 constexpr const char* antialiasing_names[]={"off","smaa","msaa2","msaa4"};
 constexpr const char* filtering_names[]={"nearest","bilinear-original","bilinear-sharp","trilinear","anisotropic2","anisotropic4"};
-constexpr const char* view_depth_names[]={"original","further"};
+constexpr const char* view_depth_names[]={"original","further","furthest"};
 constexpr const char* traffic_density_names[]={"low","medium","high"};
 constexpr const char* gamma_names[]={"-4","-3","-2","-1","normal","+1","+2","+3","+4","+5","+6","+7","+8","+9","+10"};
 constexpr const char* haze_names[]={"off","original","atmospheric"};
-constexpr const char* effects_names[]={"original","low","medium"};
+constexpr const char* effects_names[]={"original","low","medium","high"};
 // The first game's original PC depths. The PAL sequel has a single original
 // depth, so a value copied from that game's INI reads as `original`.
 bool first_game_depth(std::string_view value) {
@@ -229,7 +233,9 @@ std::vector<IniEntry> ini_entries(std::string_view text) {
 }
 
 bool Settings::operator==(const Settings& o) const {
-    return remastered_sound==o.remastered_sound && music_volume==o.music_volume && sfx_volume==o.sfx_volume && speech_volume==o.speech_volume && sound_mode==o.sound_mode && crt==o.crt && hd_menu_fonts==o.hd_menu_fonts && hd_hud_fonts==o.hd_hud_fonts && blur_mode==o.blur_mode && blur_intensity==o.blur_intensity && comms_text==o.comms_text && civilian_ship_collisions==o.civilian_ship_collisions && screen_x==o.screen_x && screen_y==o.screen_y && resolution==o.resolution && width==o.width && height==o.height && fullscreen==o.fullscreen &&
+    return subtitles==o.subtitles && subtitle_speakers==o.subtitle_speakers &&
+           subtitle_size==o.subtitle_size && subtitle_background==o.subtitle_background &&
+           remastered_sound==o.remastered_sound && music_volume==o.music_volume && sfx_volume==o.sfx_volume && speech_volume==o.speech_volume && sound_mode==o.sound_mode && crt==o.crt && hd_menu_fonts==o.hd_menu_fonts && hd_hud_fonts==o.hd_hud_fonts && blur_mode==o.blur_mode && blur_intensity==o.blur_intensity && comms_text==o.comms_text && civilian_ship_collisions==o.civilian_ship_collisions && screen_x==o.screen_x && screen_y==o.screen_y && resolution==o.resolution && width==o.width && height==o.height && fullscreen==o.fullscreen &&
            aspect==o.aspect && monitor==o.monitor && hud_lines==o.hud_lines &&
            hd_instruments==o.hd_instruments && phosphor_intensity==o.phosphor_intensity &&
            gameplay_view==o.gameplay_view && cockpit==o.cockpit && fov_degrees==o.fov_degrees &&
@@ -313,6 +319,17 @@ Parsed parse(std::string_view text) {
             if(const auto v=parse_bool(value))s.civilian_ship_collisions=*v;else invalid();
         } else if(id=="Game.CommsText") {
             if(const auto v=parse_bool(value))s.comms_text=*v;else invalid();
+        } else if(id=="Subtitles.Enabled" || id=="Subtitles.Speakers") {
+            if(const auto v=parse_bool(value))(id=="Subtitles.Enabled"?s.subtitles:s.subtitle_speakers)=*v;
+            else invalid();
+        } else if(id=="Subtitles.Size") {
+            if(const auto v=named<int>(value,subtitle_sizes))s.subtitle_size=*v;
+            else invalid();
+        } else if(id=="Subtitles.Background") {
+            const auto v=parse_int(value,0,100);
+            if(v && std::find(std::begin(subtitle_backgrounds),std::end(subtitle_backgrounds),*v)!=std::end(subtitle_backgrounds))
+                s.subtitle_background=*v;
+            else invalid();
         } else if(id=="Config.Version") {
             if(const auto v=parse_int(value,1,999))out.version=*v;
             else invalid();
@@ -595,7 +612,7 @@ std::optional<std::string> parse_show_fps(std::string_view text,Overrides& o) {
 }
 std::optional<std::string> parse_view_depth(std::string_view text,Overrides& o) {
     const auto v=named<ViewDepth>(trim(text),view_depth_names);
-    if(!v)return "view depth must be 'original' or 'further', not '"+std::string(text)+"'";
+    if(!v)return "view depth must be 'original', 'further' or 'furthest', not '"+std::string(text)+"'";
     o.view_depth=*v;
     return std::nullopt;
 }
@@ -632,7 +649,7 @@ std::optional<std::string> parse_traffic_density(std::string_view text,Overrides
 }
 std::optional<std::string> parse_effects(std::string_view text,Overrides& o) {
     const auto v=named<Effects>(trim(text),effects_names);
-    if(!v)return "effects must be 'original', 'low' or 'medium', not '"+std::string(text)+"'";
+    if(!v)return "effects must be 'original', 'low', 'medium' or 'high', not '"+std::string(text)+"'";
     o.effects=*v;
     return std::nullopt;
 }
@@ -844,7 +861,9 @@ std::string describe(const Settings& s) {
        <<", bloom "<<(s.bloom?std::to_string(s.bloom_strength):std::string("off"))
        <<", blur "<<to_string(s.blur_mode)<<(s.blur_mode==BlurMode::remastered?" "+std::to_string(s.blur_intensity)+"%":std::string())
        <<", CRT "<<(s.crt?"on":"off")
-       <<", FPS counter "<<(s.show_fps?"on":"off");
+       <<", FPS counter "<<(s.show_fps?"on":"off")
+       <<", subtitles "<<(s.subtitles?"on":"off")<<" ("<<subtitle_sizes[s.subtitle_size]
+       <<", background "<<s.subtitle_background<<"%, speakers "<<(s.subtitle_speakers?"on":"off")<<")";
     if(s.resolution==ResolutionMode::desktop)out<<" (last fixed size "<<s.width<<"x"<<s.height<<")";
     return out.str();
 }

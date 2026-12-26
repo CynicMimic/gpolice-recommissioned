@@ -1,5 +1,8 @@
 #include "session.hpp"
 #include "gped_connections.hpp"
+#include "gped_session.hpp"
+#include "gped_profile.hpp"
+#include "player_entry.hpp"
 #include "crash_log.hpp"
 #include "video.hpp"
 #include "display.hpp"
@@ -10,6 +13,7 @@
 #include "controls.hpp"
 #include "debug_tools.hpp"
 #include "main_menu.hpp"
+#include "../../../shared/subtitle_s1.h"
 #include "crt/monitor.hpp"
 #include "frontend_blur.hpp"
 #include "mission_loading.hpp"
@@ -279,6 +283,9 @@ LaunchControls read_controls(const display::Loaded& loaded) {
     out.controller_db=loaded.path.parent_path()/"gamecontrollerdb.txt";
     return out;
 }
+void configure_subtitles(const display::Settings& s) {
+    s2_configure("gp2",s.subtitles,s.subtitle_size,s.subtitle_background,s.subtitle_speakers);
+}
 // Settings for a game or movie launch: the INI (created from the template
 // when the default file is missing), then session overrides.
 display::Settings launch_settings(const LaunchOptions& o,LaunchControls* controls,const std::string& mode) {
@@ -289,6 +296,7 @@ display::Settings launch_settings(const LaunchOptions& o,LaunchControls* control
     report_problems(loaded);
     auto settings=loaded.settings;
     display::apply(settings,o.overrides);
+    configure_subtitles(settings);
     install_crash_log(loaded.path.empty()?fs::path{}:loaded.path.parent_path()/(loaded.path.filename().string()+".crash.log"));
     crash_launch(mode+" route="+(o.save_route.empty()?"unspecified":o.save_route)+" config="+(loaded.path.empty()?"built-in":loaded.path.filename().string())
                  +" load_save="+(o.load_save?"yes":"no")+"\nsettings="+display::describe(settings));
@@ -510,7 +518,7 @@ void mission_activity(const Session& s,const std::string& mode,unsigned pad) {
         <<" pad=0x"<<std::hex<<pad;
     crash_activity(text.str());
 }
-void replay(const fs::path& path,const fs::path& captures,Session& s,Renderer& renderer,display::Window& window,const display::Settings& settings) {
+void replay(const fs::path& path,const fs::path& captures,Session& s,Renderer& renderer,display::Window& window,const display::Settings& settings,MissionAudio& audio) {
     woj::frontend::Blur feedback;
     FrameInterpolation blend;
     auto last_screen=s.panel.screen;int last_view=s.flight.view_mode;
@@ -522,6 +530,7 @@ void replay(const fs::path& path,const fs::path& captures,Session& s,Renderer& r
         blend.draw(s,renderer,settings.blur_mode,alpha);s.panel.radio=radio;
         const auto rect=renderer.layout_for(s.scenario.cinematic).output;
         feedback.composite(rect.x,rect.y,rect.w,rect.h,s.fields,settings.blur_mode==display::BlurMode::original && s.panel.screen==Screen::flight && !s.scenario.cinematic,s.panel.camera_shake.blur_shock);
+        audio.draw_subtitles(window.get());
     };
     // `blend NAME ALPHA` draws the frame between the last two fields that
     // [Graphics] FrameRate would show (docs/FRAME-RATE.md). Capturing never
@@ -639,6 +648,8 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         if(!a.crt && b.crt)monitor.prepare_resources();
         if(((!a.hd_menu_fonts && b.hd_menu_fonts) || (!a.hd_hud_fonts && b.hd_hud_fonts)) && !renderer.has_font_pack())
             throw std::runtime_error("HD fonts unavailable. Run ./play to prepare the font cache.");
+        if(a.view_depth!=b.view_depth && b.view_depth==display::ViewDepth::furthest && !caps.atmosphere_shaders)
+            throw std::runtime_error("Furthest needs the atmospheric shader.");
         if(a.haze!=b.haze && b.haze==display::Haze::atmospheric && !caps.atmosphere_shaders)
             throw std::runtime_error(caps.scene_shaders?"Atmospheric haze needs 512 native fragment instructions.":"Atmospheric haze needs scene shaders.");
         if(a.filtering!=b.filtering && sampling_for(b.filtering).anisotropy>caps.max_anisotropy)
@@ -673,6 +684,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         }
         graphics_pacing_changed|=sync_changed;
         settings=next_settings;
+        configure_subtitles(settings);
         settle_presentation(settings,true);
         monitor.set_enabled(settings.crt);
         renderer.set_menu_fonts(settings.hd_menu_fonts);
@@ -683,11 +695,24 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         if(control_config.config.empty())throw std::runtime_error("Settings need a configuration file");
         const auto old=display::read_text(control_config.config);
         const auto updated=display::apply_changes(old,{{section,key,value}});
-        const bool remastered=display::parse(updated).settings.remastered_sound;
+        const auto parsed=display::parse(updated);
+        if(!parsed.supported)throw std::runtime_error("Unsupported configuration version.");
+        if(section=="Subtitles") {
+            // A reading preference never switches audio editions or rebuilds the mixer.
+            display::save_text(control_config.config,old,updated);
+            settings.subtitles=parsed.settings.subtitles;
+            settings.subtitle_size=parsed.settings.subtitle_size;
+            settings.subtitle_background=parsed.settings.subtitle_background;
+            settings.subtitle_speakers=parsed.settings.subtitle_speakers;
+            configure_subtitles(settings);
+            return;
+        }
+        const bool remastered=parsed.settings.remastered_sound;
         audio.select_remaster(remastered);
         try {display::save_text(control_config.config,old,updated);}
         catch(...) {audio.select_remaster(settings.remastered_sound);throw;}
-        settings=display::parse(updated).settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
+        settings=parsed.settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
+        configure_subtitles(settings);
         control_config.settings=woj::controls::parse(updated).settings;controls.menu_settings(control_config.settings);
         audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     };
@@ -698,6 +723,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
                                                      {"Display","ScreenOffsetY",std::to_string(y)}});
         display::save_text(control_config.config,old,updated);
         settings=display::parse(updated).settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
+        configure_subtitles(settings);
     };
 }
 void frontend_movie(int number,const std::string& page,LaunchOptions& options,display::Settings& settings,
@@ -843,6 +869,7 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
         const auto name=category+"-"+std::to_string(index)+".txt";
         auto text=display::read_text(catalogue/"briefings"/name);
         voice=file.extension()==".pcm"?file:fs::path{};
+        if(s1_enabled())audio.subtitle_story(category=="story"?index:0);
         menu->begin(text,category,index);kind=category;number=index;
         music=-999;
         loading.finish();
@@ -897,6 +924,7 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
             renderer.menu_frame(panel,in.pointer?&cursor:nullptr);
             if(!monitor.active() && in.pointer)renderer.pointer(cursor.x,cursor.y);
         }
+        audio.draw_subtitles(window.get());
         SDL_GL_SwapWindow(window.get());
         if(trace) {
             const auto& t=controls.trace();
@@ -911,6 +939,8 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
     }
     return world;
 }
+
+int run_flight(LaunchOptions&,std::vector<std::string>&,const std::string&);
 
 int run(int argc,char** argv) {
     LaunchOptions options;
@@ -998,12 +1028,18 @@ int run(int argc,char** argv) {
         return 0;
     }
     if (args.size()!=4) throw std::runtime_error("Use ./play --native [--first-mission | --replay INPUT]");
+    return run_flight(options,args,{});
+}
+
+// The campaign dispatcher above is never entered by gped-player.
+int run_flight(LaunchOptions& options,std::vector<std::string>& args,const std::string& custom_world) {
+    const bool custom=!custom_world.empty();
     fs::path assets=args[0];
     std::optional<woj::debug::SavedGame> loaded_save;
     LaunchControls control_config;
     auto settings=launch_settings(options,&control_config,args[1]+" assets="+assets.filename().string());
     crash_activity("launch mode="+args[1]+" route="+options.save_route+" assets="+assets.filename().string());
-    if(options.load_save) {
+    if(!custom && options.load_save) {
         if(!args[2].empty())throw std::runtime_error("Load game cannot be combined with a verification replay");
         loaded_save=woj::debug::read_save(*options.load_save);
     }
@@ -1098,6 +1134,8 @@ int run(int argc,char** argv) {
         while(pending.wait_for(std::chrono::milliseconds(12))!=std::future_status::ready)loading.service(9);
         return pending.get();
     }();
+    if(custom && custom_world!=(world.sky.stars.empty()?"City":"Orbital"))
+        throw std::runtime_error("GPed world does not match its session. Rebuild the map.");
     loading.service(10);
     crash_activity("loading mission audio assets="+assets.filename().string());
     crash_operation("mission audio loading");
@@ -1105,19 +1143,9 @@ int run(int argc,char** argv) {
     audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     // GPed writes these per-run preferences beside the compiled combined map.
     // Never apply them to a campaign, or read them from portable map JSON.
-    auto range_for_play=view_range(settings);
-    int animation_step=1, flare=0;
-    if(fs::exists(assets/"custom-map.txt") && fs::exists(assets/"custom-graphics.txt")) {
-        std::ifstream profile(assets/"custom-graphics.txt");
-        int distance=0;
-        if(!(profile>>distance>>animation_step>>flare) || (distance && (distance<50000 || distance>8388608)) ||
-           (animation_step!=1 && animation_step!=2 && animation_step!=4 && animation_step!=0) ||
-           (flare!=0 && flare!=1))
-            throw std::runtime_error("Invalid GPed graphics settings");
-        if(distance && !range_for_play.unlocked)range_for_play=view_range(distance);
-        std::cerr<<"[graphics] GPed animation step "<<animation_step<<", lens flare "<<flare<<'\n';
-    }
-    const auto civilians=civilian_range(range_for_play,settings.extend_civilian_range);
+    const auto map=map_profile(assets,settings);
+    auto range_for_play=map.range;
+    const int animation_step=map.step,flare=map.flare;
     loading.service(11);
     std::function<void()> service;
     if(deferred)service=[&]{loading.service(11);};
@@ -1133,7 +1161,11 @@ int run(int argc,char** argv) {
     loading.service(12);
     if(deferred)service=[&]{loading.service(12);};
     renderer.set_graphics(settings.antialiasing,settings.filtering,range_for_play,settings.haze,settings.bloom || flare,
-                          settings.bloom?settings.bloom_strength:0,service);
+                          settings.bloom?settings.bloom_strength:0,service,settings.effects);
+    // The simulation takes a single range at mission load. Cover every
+    // dome without changing the traffic population on a gate crossing.
+    range_for_play=renderer.view_range();
+    const auto civilians=civilian_range(range_for_play,settings.extend_civilian_range);
     renderer.set_map_effects(animation_step,flare!=0);
     if(flare && !renderer.bloom())std::cerr<<"[graphics] Lens flare unavailable without the emission buffer\n";
     renderer.set_haze_strength(settings.haze_strength);
@@ -1141,7 +1173,7 @@ int run(int argc,char** argv) {
     // arrays, available at every OpenGL level the game runs on.
     renderer.set_effects(settings.effects,settings.gamma);
     std::cerr<<"[graphics] Effects: "<<display::to_string(renderer.effects())
-             <<(renderer.effects()==display::Effects::medium?" (the first game's remastered weapon effects, glare and cast light; bullet holes and burn marks)":
+             <<(renderer.effects()>=display::Effects::medium?" (the first game's remastered weapon effects, glare and cast light; bullet holes and burn marks)":
                 renderer.effects()==display::Effects::low?" (the first game's remastered weapon effects; bullet holes and burn marks)":" (the PlayStation's weapon shapes)")<<'\n';
     for(const auto& note:renderer.graphics_notes())std::cerr<<"[graphics] "<<note<<'\n';
     {
@@ -1209,6 +1241,10 @@ int run(int argc,char** argv) {
         session=pending.get();
     } else session=create_session();
     auto& s=*session;
+    if(custom) {
+        if(s.scenario.custom_required<0)throw std::runtime_error("Missing GPed mission rules");
+        std::cerr<<"[gped-player] ready "<<custom_world<<" primary\n";
+    }
     mission_activity(s,"mission ready",0);
     // Historical pad routes were recorded with the original PAL contact rules.
     s.set_civilian_collisions(settings.civilian_ship_collisions && args[2].empty() && !mission_input && !s.scenario.cinematic);
@@ -1255,7 +1291,7 @@ int run(int argc,char** argv) {
     if (!args[2].empty()) {
         renderer.set_screen_offset(settings.screen_x,settings.screen_y);
         crash_operation("replay");
-        replay(args[2],args[3],s,renderer,window,settings);
+        replay(args[2],args[3],s,renderer,window,settings,audio);
         if(!options.replay_to_menu)return 0;
         s.set_civilian_collisions(settings.civilian_ship_collisions && !s.scenario.cinematic);
         log_civilian_collisions();
@@ -1263,9 +1299,10 @@ int run(int argc,char** argv) {
     }
     woj::debug::DebugTools::Host debug_host;
     debug_host.assets=assets;
-    debug_host.current_profile=[&]{return campaign;};
+    if(!custom)debug_host.current_profile=[&]{return campaign;};
     debug_host.kind="unknown";
-    if(loaded_save && !deferred) {debug_host.kind=loaded_save->next_mission()==31?"menu":"story";debug_host.number=loaded_save->next_mission();}
+    if(custom)debug_host.kind="custom";
+    else if(loaded_save && !deferred) {debug_host.kind=loaded_save->next_mission()==31?"menu":"story";debug_host.number=loaded_save->next_mission();}
     else if(!options.save_route.empty()) {
         const auto colon=options.save_route.find(':');
         debug_host.kind=options.save_route.substr(0,colon);
@@ -1312,7 +1349,7 @@ int run(int argc,char** argv) {
     };
     update_hints(s.panel);
     // The first game's debug tools (docs/DEBUG-TOOLS.md).
-    debug_host.launch_save=[&](const fs::path& path) {
+    if(!custom)debug_host.launch_save=[&](const fs::path& path) {
         controls.rumble(0,0);
         std::error_code ec;
         const auto executable=fs::read_symlink("/proc/self/exe",ec);
@@ -1353,7 +1390,7 @@ int run(int argc,char** argv) {
         std::cerr<<"[bloom] selective bloom "<<(renderer.bloom_on()?"on":"off")<<" (strength "<<renderer.bloom_strength()<<", session only)\n";
         return renderer.bloom_on();
     };
-    debug_host.launch_mission=[&](const woj::debug::MissionChoice& m) {
+    if(!custom)debug_host.launch_mission=[&](const woj::debug::MissionChoice& m) {
         controls.rumble(0,0);
         if(controls_log)controls_log->flush();
         launch_route(options,control_config.config,campaign,m.kind,m.number,std::string_view(m.kind)=="menu"?"credits":"root");
@@ -1369,6 +1406,7 @@ int run(int argc,char** argv) {
         char prefix[40];std::snprintf(prefix,sizeof prefix,"%s-%02d-",debug_host.kind.c_str(),debug_host.number);
         renderer.set_blur_intensity(settings.blur_intensity);
         blend.draw(s,renderer,settings.blur_mode,1);
+        audio.draw_subtitles(window.get());
         renderer.capture(*options.mission_captures/(std::string(prefix)+name+".ppm"));
     };
     auto start_flight=[&] {
@@ -1386,6 +1424,9 @@ int run(int argc,char** argv) {
     std::unique_ptr<MainMenu> menu;
     int menu_music=-999;unsigned menu_music_revision=0;
     MainMenu::Host menu_host;
+    std::string graphics_ini;
+    bool graphics_pacing_changed=false;
+    if(!custom) {
     menu_host.sound=[&](const std::string& name){audio.play("menu-"+name,1);};
     menu_host.launch=[&](const std::string& kind,int number,const std::string& page) {
         controls.rumble(0,0);
@@ -1397,14 +1438,13 @@ int run(int argc,char** argv) {
         if(controls_log)controls_log->flush();
         launch_route(options,control_config.config,campaign,kind,number,page);
     };
-    std::string graphics_ini;
-    bool graphics_pacing_changed=false;
     bind_menu_settings(menu_host,options,control_config,settings,window,monitor,renderer,controls,audio,graphics_ini,graphics_pacing_changed);
     if(!options.menu_assets.empty() && (!deferred || !options.return_menu.empty())) {
         menu=std::make_unique<MainMenu>(options.menu_assets,campaign,settings,control_config.settings,menu_host);
         audio.menu_sounds(options.menu_assets/"audio");
         if(!options.menu_page.empty()) {menu->open(options.menu_page);audio.silence();}
         else if(!options.return_menu.empty() && !s.scenario.cinematic && args[1]=="briefing")menu->begin(s,debug_host.kind,debug_host.number);
+    }
     }
     auto intermediate_movie=[&](int number) {
         std::error_code ec;const auto executable=fs::read_symlink("/proc/self/exe",ec);
@@ -1613,7 +1653,7 @@ int run(int argc,char** argv) {
                         }
                         quit=true;break;
                     }
-                    if(!campaign_completed && s.panel.screen==Screen::result && s.scenario.result==MissionResult::success && !s.scenario.cinematic) {
+                    if(!custom && !campaign_completed && s.panel.screen==Screen::result && s.scenario.result==MissionResult::success && !s.scenario.cinematic) {
                         if(debug_host.kind=="story") {campaign.record_story(debug_host.number,s.performance());campaign.complete_story(debug_host.number,s.scenario.flag(33));}
                         else if(debug_host.kind=="bonus")campaign.complete_bonus(debug_host.number);
                         campaign_completed=true;
@@ -1705,6 +1745,8 @@ int run(int argc,char** argv) {
             alpha=std::clamp(1-(seconds(next)-shown)/std::chrono::duration<double>(step).count(),0.0,1.0);
         }
         const SDL_Point cursor{pointer_x,pointer_y};
+        // WOJ_SURFACE_ALTERNATE counts presented game frames (docs/SURFACE-SHADING.md#alternate).
+        if(s.panel.screen==Screen::flight && !s.scenario.cinematic && !(menu && menu->active()))renderer.surface_next_frame();
         crash_operation("mission rendering");
         blended=blend.draw(s,renderer,tools.time_stopped()?display::BlurMode::off:settings.blur_mode,alpha,
                                   !moving && pointer_visible?&cursor:nullptr);
@@ -1716,6 +1758,7 @@ int run(int argc,char** argv) {
         const bool counted=s.panel.screen==Screen::flight && !s.scenario.cinematic && !(menu && menu->active());
         if(settings.show_fps && counted && !tools.hud_hidden())renderer.fps_counter(fps.label());
         if(!monitor.active() && pointer_visible && (s.panel.screen!=Screen::flight || tools.owns_pointer()))renderer.pointer(pointer_x,pointer_y);
+        audio.draw_subtitles(window.get());
         if(play_entry && !captured_entry && options.mission_captures && s.scenario.entry==Scenario::Entry::none &&
            s.panel.screen==Screen::flight && !s.scenario.scriptedView() && s.flight.view_mode==2) {
             fs::create_directories(*options.mission_captures);
@@ -1763,10 +1806,17 @@ int run(int argc,char** argv) {
             row.shadow_casters=shadow.casters;row.shadow_groups=shadow.groups;row.shadow_receivers=shadow.receivers;
             row.shadow_draws=shadow.draws;row.shadow_culled=shadow.culled;
             row.parts=frame_parts::take();
+            row.surface_state=renderer.surface_state();
+            renderer.take_world_gpu(row.world_gpu_ms,row.world_gpu_state);
             frame_log->write(row);
         }
         ++frames;
-        if(frame_interval>Clock::duration::zero())next_frame=std::max(next_frame+frame_interval,now);
+        // A tutorial, menu or pause redraws at field rate. At a lower
+        // flight cap, carrying those deadlines into flight can suppress
+        // every swap for the whole opening call. Rebase only the pilot's
+        // presentation deadline. Leave next (simulation) and audio intact.
+        if(!moving && s1_enabled())next_frame=now;
+        else if(frame_interval>Clock::duration::zero())next_frame=std::max(next_frame+frame_interval,now);
     }
     const double total=std::chrono::duration<double>(Clock::now()-started).count();
     if(total>0)std::cerr<<"[frame-rate] "<<frames<<" frames and "<<fields_run-frontend_ticks<<" fields in "<<total<<" s: "
@@ -1790,17 +1840,57 @@ int run(int argc,char** argv) {
     s.report(std::cout);return 0;
 }
 }
-int main(int argc,char** argv) {
-    if(argc==2 && std::string_view(argv[1])=="--gped-graphics-version") {std::cout<<"1\n";return 0;}
+namespace {
+bool player_query(int argc,char** argv,bool custom) {
+    if(argc==2 && std::string_view(argv[1])=="--gped-capabilities") {
+        player_capabilities(custom);
+        return true;
+    }
+    if(argc==2 && std::string_view(argv[1])=="--gped-graphics-version") {std::cout<<"1\n";return true;}
     // Construction projects are lowered into the existing world, road and sector
     // streams by the matched importer. Older toolchains must reject v3 at load.
-    if(argc==2 && std::string_view(argv[1])=="--gped-terrain-version") {std::cout<<"3\n";return 0;}
+    if(argc==2 && std::string_view(argv[1])=="--gped-terrain-version") {std::cout<<"3\n";return true;}
     if(argc==2 && std::string_view(argv[1])=="--custom-map-version") {
         std::cout<<"2\n";
-        return 0;
+        return true;
     }
+    return false;
+}
+}
+
+int woj::mission::custom_entry(int argc,char** argv) {
+    if(player_query(argc,argv,true))return 0;
     try {
         if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(argv[2]);
+        if(argc>1 && std::string_view(argv[1])=="--gped-preview")return live_preview(argc,argv);
+        // Only the private launch shape and bounded verification options.
+        // Check the raw arguments before the general parser can interpret them.
+        int i=1;
+        while(i<argc-4) {
+            const std::string_view flag(argv[i++]);
+            if(flag=="--windowed")continue;
+            if(flag=="--config" || flag=="--resolution" || flag=="--blur-mode" ||
+               flag=="--controls-log" || flag=="--frame-log") {++i;continue;}
+            throw std::runtime_error("Unsupported GPed option. Use F5 in GPed.");
+        }
+        if(i!=argc-4 || std::string_view(argv[i+1])!="flight" || argv[i][0]!='/')
+            throw std::runtime_error("Use F5 in GPed to start a custom mission.");
+        LaunchOptions options;
+        auto args=parse_options(argc,argv,options);
+        if(!options.config || args.size()!=4)throw std::runtime_error("Missing private GPed configuration");
+        const auto kind=check_gped_session(args[0],*options.config);
+        frame_parts::configure();
+        return run_flight(options,args,kind);
+    }
+    catch(const WindowClosed&) {return 0;}
+    catch(const std::exception& error) {std::cerr<<"GPed Custom Player: "<<error.what()<<"\n";return 1;}
+}
+
+int woj::mission::campaign_entry(int argc,char** argv) {
+    if(player_query(argc,argv,false))return 0;
+    try {
+        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(argv[2]);
+        s1_init();
         return run(argc,argv);
     }
     catch (const WindowClosed&) {return 0;}

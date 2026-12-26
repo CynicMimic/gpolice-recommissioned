@@ -1,5 +1,7 @@
 # G-Police: Recommissioned — active native baseline
 
+**26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
+
 **15 December 2026 · Mouse regression tests.** Both Linux builds pass the [four mouse tests](TESTING.md#mouse-gamepad), including [gamepad suppression and mouse restoration](MOUSE-MENU.md#gamepad-handoff). The tests simulate the active input device. Player controls are unchanged.
 
 **15 December 2026 · Queued texture allocation.** The renderer now refills only the free slots when a group of textures is requested. Flight blur keeps its usual settings. [Implementation](RENDER-THREAD.md#texture-name-pool) · [Checks](TESTING.md#texture-name-pool).

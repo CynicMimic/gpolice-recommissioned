@@ -35,10 +35,13 @@ add_library(woj-mission STATIC
     native/mission/collision.cpp native/mission/collision_debris.cpp native/mission/asteroid.cpp native/mission/sky.cpp
     native/mission/vehicle.cpp native/mission/vehicle_road.cpp native/mission/vehicle_raptor.cpp
     native/mission/armament.cpp
-    native/mission/flight.cpp native/mission/flight_combat.cpp native/mission/remaster_effects.cpp native/mission/surface_marks.cpp
-    native/mission/crash_log.cpp native/mission/display_config.cpp native/mission/display.cpp native/mission/graphics.cpp native/mission/palette_gamma.cpp native/mission/shadows.cpp native/mission/bloom_catalog.cpp
+    native/mission/flight.cpp native/mission/flight_combat.cpp native/mission/remaster_effects.cpp native/mission/fire_cards.cpp native/mission/wave_shells.cpp native/mission/jet_cards.cpp native/mission/hit_parts.cpp native/mission/surface_marks.cpp
+    native/mission/crash_log.cpp native/mission/display_config.cpp native/mission/display.cpp native/mission/graphics.cpp native/mission/palette_gamma.cpp native/mission/shadows.cpp native/mission/bloom_catalog.cpp native/mission/surface.cpp
     native/mission/frame_interpolation.cpp native/mission/frame_pacing.cpp native/mission/fps_counter.cpp
     native/mission/frame_queue.cpp native/mission/controls_config.cpp native/mission/controls.cpp native/mission/debug_tools.cpp native/mission/save_game.cpp)
+target_sources(woj-mission PRIVATE "${GP_SHARED_DIR}/subtitle_s1.cpp")
+set_property(SOURCE "${GP_SHARED_DIR}/subtitle_s1.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
+set_property(SOURCE native/mission/fire_cards.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 target_compile_features(woj-mission PUBLIC cxx_std_17)
 target_compile_options(woj-mission PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(woj-mission PUBLIC native/mission)
@@ -97,19 +100,29 @@ woj_check(woj-controls-check native/mission/tests/controls.cpp)
 woj_check(woj-hover-down-check native/mission/tests/hover_down.cpp)
 woj_check(woj-frame-interpolation-check native/mission/tests/frame_interpolation.cpp)
 woj_check(woj-remaster-effects-check native/mission/tests/remaster_effects.cpp)
+# The engine jets' checks read the palettes of the same shared header (21 December 2026).
+set_property(SOURCE native/mission/tests/remaster_effects.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../gp1/src/render")
+woj_check(woj-restored-effects-check native/mission/tests/restored_effects.cpp)
+woj_check(woj-face-culling-check native/mission/tests/face_culling.cpp)
 woj_check(woj-surface-marks-check native/mission/tests/surface_marks.cpp)
 woj_check(woj-frame-pacing-check native/mission/tests/frame_pacing.cpp)
+woj_check(woj-surface-check native/mission/tests/surface.cpp)
 woj_check(woj-depth-precision-check verification/native-depth-precision.cpp)
 woj_check(woj-civilian-contact-check native/mission/tests/civilian_contacts.cpp)
 woj_check(woj-civilian-destruction-check verification/native-civilian-destruction.cpp)
 woj_check(woj-wide-breakup-check verification/native-wide-breakup.cpp)
 woj_check(woj-wide-gameplay-check verification/native-wide-gameplay.cpp)
 target_link_libraries(woj-mission PUBLIC SDL2::SDL2 OpenGL::GL PRIVATE Freetype::Freetype ZLIB::ZLIB)
-add_executable(woj-native-mission native/mission/mission_loading.cpp native/mission/main.cpp native/mission/video.cpp)
+target_sources(woj-mission PRIVATE native/mission/mission_loading.cpp native/mission/gped_live.cpp native/mission/main.cpp native/mission/video.cpp)
+add_executable(woj-native-mission native/mission/campaign_main.cpp)
+add_executable(gped-player native/mission/gped_main.cpp)
+target_link_libraries(gped-player PRIVATE woj-mission)
 if(EXISTS "${monitor_master}")
     add_dependencies(woj-native-mission woj-monitor-pack)
 endif()
 include(native/mission/gped_preview.cmake)
+add_dependencies(woj-native-mission gped-player)
 target_compile_options(woj-native-mission PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(woj-native-mission PRIVATE woj-mission)
 woj_check(woj-patrol-pilot verification/native-patrol-pilot.cpp)

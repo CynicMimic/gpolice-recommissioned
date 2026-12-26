@@ -1,5 +1,25 @@
 # Weapons of Justice public development record
 
+<a id="source-20261226"></a>
+## 26 December 2026 · GPed, Custom Player and campaign graphics
+
+Both `gped` and `beta-3` carry the City library, floating tools, camera gestures, native preview and portable missions. See the [handbook](GPED.md) and [implementation guide](GPED-IMPLEMENTATION.md). The campaign player also includes the four effects levels, extended dome view and optional subtitle playback.
+
+We built x86-64 Release with the [contributor fonts](../README.md#build-the-native-player) and `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` from `gp2`. We ran `cmake --build build --parallel 5 --target woj-native-mission` with all ten check targets. The following SHA-256 values identify this source build.
+
+- `woj-native-mission` — `a15ad1d6170bb4d442b5ec0764d564bae6bf5aa58f7127ace8a3d5673a288ac1`
+- `libgped-preview.so` — `19f9cdffdc8ca971a5a8880741e66e8d479a1af9e9831f5babed3b7204a242b9`
+- `gped-player` — `262a6d38ece0397a69c3af452b2629f26623ff75ed018694afd12e57cc8ae3c5`
+- `gped-routes` — `cc3e4dc91fe3cb7bf7f91bc3c82e96f6a30dfd5dbfe8c91460f7156ee7aefa6d`
+
+All ten `woj-…-check` programs passed. The targets cover display, controls, save, frame pacing, frame interpolation, remaster effects, campaign profile, surface marks, presentation and surface. Display and presentation used separate temporary directories. Surface marks used `--golden ../shared/marks-golden.txt`.
+
+The editor check used private home and configuration directories, Xvfb, dummy audio, the European PAL SCES_016.25 disc (boot SHA-256 `8c89fea443bb78b28a403a2a88b7eb02efab3804b760fb46f7a7bb26847256cb`) and English OEM 1.19.2 data with `gpolice-native` SHA-256 `178b152b564630e41964780cb9cace7eef8316ae15221f0f167b613be64d1fcb`. The first check detected the missing Havoc cockpit description. After supplying [locally prepared assets](../README.md#prepare-your-game-libraries), `./GPed --check-install` reported both libraries and preview and stills support in the Custom Player. Running `./GPed --check` on each of the eleven `examples/gped/*.gped` maps and the Night Shift project validated all eleven maps and both project missions. Both players passed `--gped-capabilities` and the campaign player accepted the private template with `--check-config`.
+
+A separate `python3 -B verification/gped-custom-maps.py --flight` run exercised the x86-64 Custom Player in a private offscreen session with software rendering and dummy audio. Relay, orbital, walker, timer and Venom all passed at 640 × 480, windowed with blur disabled. Each replay sampled the start after 20 steps at input 0 and three more states after 70, 45 and 100 additional steps at input 1. These tests did not cover an interactive F5 session or a campaign flight.
+
+Both public x86-64 players also ran with `GP_SUBTITLE_TRACE=1`, no pack override, a 960 × 720 window and `[Subtitles] Enabled = true` in private copies of their templates. GP1 (`178b152b564630e41964780cb9cace7eef8316ae15221f0f167b613be64d1fcb`) ran the benchmark input `section boot` → `menu 240000` → `sleep 500` → `section end` → `quit`. GP2 (`a15ad1d6170bb4d442b5ec0764d564bae6bf5aa58f7127ace8a3d5673a288ac1`) used `./play --native --menu --menu-page subtitles --config "$WOJ_CONFIG" --windowed --resolution 960x720` and received SIGTERM three seconds after startup reported enabled captions. Both exited with status 0. The [supplied English tracks](../../shared/SUBTITLE-PACK.md) loaded with 682 and 723 recordings respectively, Medium size, 75% opacity and speaker labels. This verified discovery and settings. Dialogue timing and complete campaign coverage were outside this check.
+
 <a id="beta-3-20261218b"></a>
 <a id="hd-presentation-default-20261218"></a>
 <a id="disc-folder-20261218"></a>

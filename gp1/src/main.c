@@ -5,6 +5,7 @@
 #endif
 #include "host.h"
 #include "audio_remaster.h"
+#include "subtitle_pc.h"
 #include "sound_menu.h"
 #include "win32hle.h"
 #include "movie_kernel.h"
@@ -41,6 +42,7 @@ void gp_render_ground_textures(int enabled);
 #include "render/fps_overlay.h"
 #include "render/shadows/native_shadow_live.h"
 #include "render/weapon_fx.h"
+#include "render/surface_lamps.h"
 #include "resource_overrides.h"
 #include "presentation_packs.h"
 #include <SDL2/SDL.h>
@@ -144,6 +146,24 @@ static int native_graphics_prepare(void) {
     gp_crash_context_failure(gp_render_error());
     fprintf(stderr,"[native-render] %s\n",gp_render_error());return -1;
 }
+/* hle_screen_open has already established the renderer at startup.
+ * Apply the same capability check to saved choices and live edits. */
+static int configure_world(const GPConfig *c,int atmosphere_shaders) {
+    const char *mode=gp_config_string(c,"Camera","DrawDistanceMode");
+    GPWorldOptions world={
+        !strcmp(mode,"atmosphere")?GP_WORLD_ATMOSPHERE:!strcmp(mode,"unlimited")?GP_WORLD_UNLIMITED:
+        !strcmp(mode,"percent")?GP_WORLD_PERCENT:GP_WORLD_ORIGINAL,
+        gp_config_int(c,"Camera","DrawDistancePercent"),gp_config_int(c,"Camera","DrawDistanceUnits"),
+        gp_config_int(c,"Camera","DrawDistanceScalePercent"),gp_config_int(c,"Camera","ExtendCivilianRange"),
+        gp_config_int(c,"Graphics","FullDetail"),
+        gp_config_int(c,"Native","ConfigVersion")>=2 && !gp_config_int(c,"Camera","UnlockedDrawDistance") &&
+        !strcmp(gp_config_string(c,"Camera","ViewDepth"),"furthest")};
+    if(world.haze_matched && !atmosphere_shaders){
+        fprintf(stderr,"[world] Furthest needs the atmospheric shader; using Further for this driver\n");
+        world.draw_mode=GP_WORLD_ATMOSPHERE;world.haze_matched=0;
+    }
+    return gp_world_options_configure(&world);
+}
 static int native_graphics_open(void *window) {
     if(gp_render_open(window)){
         if(gp_render_crt_asset_failed()&&gp_config_pack(GP_PACK_MONITOR)==GP_PACK_PRESENT)presentation_failed(&config,GP_PACK_MONITOR);
@@ -182,18 +202,19 @@ static void mouse_settings_applied(const GPConfig *accepted,void *context) {
     gp_keyboard_configure(&config);gp_keyboard_config_loaded();
 }
 /* [Graphics] Effects as the level the effects module runs at: 0 original,
- * 1 low, 2 medium. Medium needs the full renderer; on the legacy renderer the
- * menu greys it out and a saved medium runs as low, with the reason logged
- * once per change (docs/WEAPON-EFFECTS.md#setting). */
+ * 1 low, 2 medium, 3 high. Medium and High need the full renderer; on the
+ * legacy renderer the menu greys them out and a saved medium or high runs as
+ * low, with the reason logged once per change (docs/WEAPON-EFFECTS.md#setting).
+ * High differs from Medium only in the surface elements it holds
+ * (shared/surface_shading.h); the weapon effects draw the same at both. */
 static int effects_level(const GPConfig *c) {
     static int reported=-1;
     const char *value=gp_config_string(c,"Graphics","Effects");
-    int level=!strcmp(value,"medium")?2:!strcmp(value,"low")?1:0;
-    const int legacy=gp_render_is_legacy();
-    if(level==2&&legacy)level=1;
-    const int state=legacy&&!strcmp(value,"medium");
+    int level=!strcmp(value,"high")?3:!strcmp(value,"medium")?2:!strcmp(value,"low")?1:0;
+    const int state=gp_render_is_legacy()&&level>1?level:0;
+    if(state)level=1;
     if(state!=reported){
-        if(state)fprintf(stderr,"[effects] Effects = medium needs the full renderer; the legacy renderer runs low\n");
+        if(state)fprintf(stderr,"[effects] Effects = %s needs the full renderer; the legacy renderer runs low\n",value);
         reported=state;
     }
     return level;
@@ -240,17 +261,16 @@ static int graphics_settings_apply(const GPConfig *requested,char *error,size_t 
     gp_projection_configure_degrees(gp_config_int(next,"Camera","FOVDegrees"));
     const char *mode=gp_config_string(next,"Camera","DrawDistanceMode");
     if(legacy)gp_render_legacy_effects_configure(!strcmp(haze,"atmospheric") || strcmp(mode,"original"));
-    GPWorldOptions world={!strcmp(mode,"atmosphere")?GP_WORLD_ATMOSPHERE:!strcmp(mode,"unlimited")?GP_WORLD_UNLIMITED:!strcmp(mode,"percent")?GP_WORLD_PERCENT:GP_WORLD_ORIGINAL,
-      gp_config_int(next,"Camera","DrawDistancePercent"),gp_config_int(next,"Camera","DrawDistanceUnits"),gp_config_int(next,"Camera","DrawDistanceScalePercent"),gp_config_int(next,"Camera","ExtendCivilianRange"),gp_config_int(next,"Graphics","FullDetail")};
     {const char *g=gp_config_string(next,"Graphics","GroundDetail");int mode=!strcmp(g,"sharp")?1:!strcmp(g,"fast")?2:0;gp_world_ground_detail(mode);gp_render_ground_textures(mode!=0&&gp_config_int(next,"Graphics","FullDetail"));}
-    if(!gp_world_options_configure(&world)||!gp_native_shadow_live_configure(gp_config_int(next,"Shadows","Setting"),gp_config_int(next,"Shadows","DrawDistancePercent"),
+    if(!configure_world(next,gp_render_atmosphere_shaders())||!gp_native_shadow_live_configure(gp_config_int(next,"Shadows","Setting"),gp_config_int(next,"Shadows","DrawDistancePercent"),
        gp_config_int(next,"Shadows","Setting")==1?255:(gp_config_int(next,"Shadows","OpacityPercent")*255+50)/100))return 0;
     if(!gp_native_session_resize(gp_config_int(next,"Display","Width"),gp_config_int(next,"Display","Height")))return 0;
     /* Schema 2: the HD HUD is the artwork pack; without it the HUD is wholly original. */
     gp_hud_text_configure(gp_config_int(next,"Native","ConfigVersion")<2&&!gp_hud_art_enabled()&&gp_config_int(next,"HUD","VectorText"),gp_config_int(next,"HUD","TextStrokePercent"));
     gp_map_text_configure(gp_config_int(next,"HUD","Remastered")&&gp_config_int(next,"HUD","ScaleMap"));
     gp_fps_overlay_configure(gp_config_int(next,"Overlay","ShowFPS"),100,1);
-    gp_weapon_fx_configure(effects_level(next));
+    {const int level=effects_level(next);gp_weapon_fx_configure(level);gp_render_surface_level(level);}
+    gp_surface_lamps_ground_enabled(gp_config_int(next,"Graphics","GroundLighting"));
     config=*next;resources_dirty=0;presentation_report(&config);if(size)*error=0;return 1;
 }
 static void add_controller_mappings(const char *file,int optional) {
@@ -405,6 +425,7 @@ static int run_game(int argc, char **argv) {
     if (!strcmp(data,save)) { fprintf(stderr,"Save directory must differ from original data\n"); return 1; }
     /* Relative resource names resolve in the installation. The HLE overlay
      * redirects writes to save and reads its overrides before original data. */
+    gp_subtitle_pc_init(&config);
     gp_audio_remaster_configure(argv[0]);
     gp_sound_menu_configure(native_config_file, &config);
     gp_diagnostics_configure(config.loaded&&gp_config_int(&config,"Diagnostics","MemoryLog"));
@@ -519,7 +540,8 @@ static int run_game(int argc, char **argv) {
             gp_config_int(&config,"Shadows","Setting")==1?255:(unsigned)(gp_config_int(&config,"Shadows","OpacityPercent")*255+50)/100)){
             fprintf(stderr,"[native-shadow] Invalid native shadow settings\n");return 64;
         }
-        gp_weapon_fx_configure(effects_level(&config));
+        {const int level=effects_level(&config);gp_weapon_fx_configure(level);gp_render_surface_level(level);}
+        gp_surface_lamps_ground_enabled(gp_config_int(&config,"Graphics","GroundLighting"));
         if(!gp_frontend_images_attach(&memory)){fprintf(stderr,"[native-frontend] Cannot attach native image resources\n");return 3;}
         if(!gp_native_movie_attach(&memory,gp_config_int(&config,"Movies","ScaleToHeight"))){fprintf(stderr,"[native-movie] Cannot attach native movie output\n");return 3;}
         if(!gp_fps_overlay_configure(gp_config_int(&config,"Overlay","ShowFPS"),100,1))return 64;
@@ -546,12 +568,7 @@ static int run_game(int argc, char **argv) {
             gp_gameplay_menu_configure(native_config_file,&config);
             gp_graphics_menu_configure(native_config_file,&config,graphics_settings_apply);
         }
-        const char *draw_mode=gp_config_string(&config,"Camera","DrawDistanceMode");
-        GPWorldOptions world={
-            !strcmp(draw_mode,"atmosphere")?GP_WORLD_ATMOSPHERE:!strcmp(draw_mode,"unlimited")?GP_WORLD_UNLIMITED:!strcmp(draw_mode,"percent")?GP_WORLD_PERCENT:GP_WORLD_ORIGINAL,
-            gp_config_int(&config,"Camera","DrawDistancePercent"),gp_config_int(&config,"Camera","DrawDistanceUnits"),
-            gp_config_int(&config,"Camera","DrawDistanceScalePercent"),gp_config_int(&config,"Camera","ExtendCivilianRange"),gp_config_int(&config,"Graphics","FullDetail")};
-        if(!gp_world_options_configure(&world)){fprintf(stderr,"[world] Invalid native world settings\n");return 64;}
+        if(!configure_world(&config,native_renderer && gp_render_atmosphere_shaders())){fprintf(stderr,"[world] Invalid native world settings\n");return 64;}
         {const char *g=gp_config_string(&config,"Graphics","GroundDetail");int mode=!strcmp(g,"sharp")?1:!strcmp(g,"fast")?2:0;gp_world_ground_detail(mode);gp_render_ground_textures(mode!=0&&gp_config_int(&config,"Graphics","FullDetail"));}
         gp_camera_tools_configure(gp_config_int(&config,"FreeCamera","Enabled"),
             gp_config_int(&config,"FreeCamera","Speed"),gp_config_int(&config,"FreeCamera","Sensitivity"),

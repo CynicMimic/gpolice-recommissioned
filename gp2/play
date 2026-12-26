@@ -198,9 +198,9 @@ def main():
                           help="dispatch console and movie CRT on OpenGL 3.2+ ([CRT] Enabled)")
     graphics.add_argument("--show-fps", choices=("false", "true"),
                           help="the first game's FPS counter at the top right during flight ([Overlay] ShowFPS)")
-    graphics.add_argument("--view-depth", choices=("original", "further"),
+    graphics.add_argument("--view-depth", choices=("original", "further", "furthest"),
                           help="how far you see in the city: further (default) reaches about 42%% farther than the "
-                               "PlayStation and fades by distance from your craft; original is the PlayStation range "
+                               "PlayStation and fades by distance from your craft; furthest scales to the dome; original is the PlayStation range "
                                "(see docs/VIEW-DEPTH.md)")
     graphics.add_argument("--unlocked-draw-distance", choices=("false", "true"),
                           help="replace the view depth with --unlocked-distance-units (the first game's "
@@ -220,10 +220,11 @@ def main():
     graphics.add_argument("--haze-strength", type=int, choices=range(50, 401), metavar="50..400",
                           help="atmospheric haze colour, percent of the dome's stored colour (213, the default, "
                                "matches the first game; 100 is the colour as stored)")
-    graphics.add_argument("--effects", choices=("original", "low", "medium"),
+    graphics.add_argument("--effects", choices=("original", "low", "medium", "high"),
                           help="weapon effects: medium (default) is low with the first game's glare and light cast "
-                               "on the world (OpenGL 3.0; low without it); low draws the first game's remastered "
-                               "fire, sparks and embers; original the PlayStation's shapes (see docs/WEAPON-EFFECTS.md)")
+                               "on the world (OpenGL 3.0; low without it); high adds soft smoke edges and lamp light held to each texel; low draws the first game's remastered "
+                               "fire, sparks and embers; low and higher also spread the light of the city's lamps; original the PlayStation's "
+                               "shapes and flat light (see docs/WEAPON-EFFECTS.md, docs/SURFACE-SHADING.md)")
     graphics.add_argument("--shadows", type=int, choices=range(0, 6), metavar="0..5",
                           help="[Shadows] Setting; see docs/SHADOWS.md")
     graphics.add_argument("--shadow-distance", type=int, choices=range(0, 101), metavar="0..100",

@@ -37,6 +37,7 @@ PC_ROOT=Path(os.environ.get("GPED_GP1_ROOT") or prefs.get("gp1_root") or DEFAULT
 PC_DATA=Path(os.environ.get("GPED_GP1_DATA") or prefs.get("gp1_data") or default_pc_data(PC_ROOT)).resolve()
 CUE=Path(os.environ.get("WOJ_CUE") or prefs.get("gp2_cue") or DEFAULT_CUE).resolve()
 GP2_BINARY=Path(os.environ.get("WOJ_NATIVE_BINARY") or prefs.get("gp2_binary") or executable(ROOT,"woj-native-mission")).resolve()
+CUSTOM_BINARY=Path(os.environ.get("GPED_PLAYER") or prefs.get("custom_binary") or executable(ROOT,"gped-player")).absolute()
 CELL = 131072
 
 

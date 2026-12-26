@@ -1,5 +1,16 @@
 # G-Police: Recommissioned development record
 
+<a id="source-20261226"></a>
+## 26 December 2026 · GPed and both native players
+
+The `gped` and `beta-3` branches now share the editor and game changes. These include the fourth effects level, dome view distance, surface lighting, optional subtitles and the offline replay camera. Follow [the build guide](../BUILDING.md) for the required inputs.
+
+The x86-64 source check used the English 1.19.2 OEM data (GPOLICE.EXE SHA-256 `7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25`), a previously prepared lift and the pinned runtime. Running `python3 scripts/catalog_weapon_fx.py --data local/oem-disc` and `python3 scripts/catalog_surfaces.py --data local/oem-disc` from `gp1` reproduced both reference headers byte for byte. The run reused prepared inputs and did not exercise a fresh disc import.
+
+From `gp1`, run `cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo`, `cmake --build build --parallel 6` and `ctest --test-dir build --output-on-failure -j4 --timeout 240`. The first run placed the scratch tree inside the expansion directory. That absolute prefix appeared in every compile command and tripped `standalone-gp1-tree`. Rebuilding with only `gp1`, `shared` and `tools` in a separate directory produced `gpolice-native` SHA-256 `bb039f615098d6c4f71909b7bd752c530948cf3fb3f519213f0dbe19ffe3a854`. All 158 enabled tests passed. The two disabled artwork tests were `menu-fonts-pack` and `hud-phosphor-art`. These automated tests used a private home, configuration, Xvfb and silent audio. No live campaign or capture session was part of this public build check.
+
+Both public x86-64 players also ran with `GP_SUBTITLE_TRACE=1`, no pack override, a 960 × 720 window and `[Subtitles] Enabled = true` in private copies of their templates. GP1 (`178b152b564630e41964780cb9cace7eef8316ae15221f0f167b613be64d1fcb`) ran the benchmark input `section boot` → `menu 240000` → `sleep 500` → `section end` → `quit`. GP2 (`a15ad1d6170bb4d442b5ec0764d564bae6bf5aa58f7127ace8a3d5673a288ac1`) used `./play --native --menu --menu-page subtitles --config "$WOJ_CONFIG" --windowed --resolution 960x720` and received SIGTERM three seconds after startup reported enabled captions. Both exited with status 0. The [supplied English tracks](../../shared/SUBTITLE-PACK.md) loaded with 682 and 723 recordings respectively, Medium size, 75% opacity and speaker labels. This verified discovery and settings. Dialogue timing and complete campaign coverage were outside this check.
+
 <a id="mouse-gamepad-20261215"></a>
 ## 15 December 2026 · Mouse menu regression checks
 

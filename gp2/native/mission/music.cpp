@@ -1,5 +1,6 @@
 #include "music.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace woj::mission {
@@ -72,7 +73,8 @@ void MissionMusic::reset() {
     wait_ = 200/clock_rate;
 }
 
-void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_active) {
+void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_active, CutSpan* cut) {
+    if(cut)*cut={};
     const int requested=mood;
     if (!tracks_.count(requested)) throw std::runtime_error("Missing requested PAL soundtrack mood " + std::to_string(mood));
     if (radio_active) {
@@ -87,6 +89,13 @@ void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_act
         // patrol trace, including the original XA distributor and seek delay.
         wait_ = .65;
     }
+    // Only a stock Database/story one-shot with the expected XA length
+    // can drive a film caption. The ordinary song mixer has no observer.
+    static constexpr unsigned lengths[]={1368864,1614816,2604672,1788192,1294272,1919232,1520064,1766016};
+    if(cut && (requested<19 || requested>26 || tracks_.at(requested).frames!=lengths[requested-19]))
+        cut=nullptr;
+    const double before=cut?tracks_.at(requested).position:0;
+    unsigned leading=0;
     Track *track=&tracks_.at(current_);
     for (unsigned i=0;i<frames;++i) {
         if (current_ != requested && level_ <= 0) {
@@ -94,12 +103,21 @@ void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_act
             track=&tracks_.at(current_);
             wait_ = 200/clock_rate;
         }
-        if (wait_ > 0) { wait_ -= dt; continue; }
+        if (wait_ > 0) { wait_ -= dt; leading=i+1; continue; }
         const auto v = track->sample();
         if (current_ != requested) level_ = std::max(0.0,level_-dt*clock_rate/1000);
         else level_ = std::min(1.0,level_+dt*clock_rate/300);
         stereo[2*i] += v[0]*level_*default_gain;
         stereo[2*i+1] += v[1]*level_*default_gain;
+    }
+    if(cut) {
+        const auto& source=tracks_.at(requested);
+        // sample() stops advancing at EOF. The real advance thus excludes
+        // both an initial wait and a partially filled final field.
+        cut->offset=leading;
+        cut->start_ms=before*1000/input_rate;
+        cut->count=unsigned(std::llround((source.position-before)*output_rate/input_rate));
+        cut->ended=source.position>=source.frames;
     }
 }
 
