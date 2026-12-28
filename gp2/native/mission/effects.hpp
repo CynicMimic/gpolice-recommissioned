@@ -88,7 +88,7 @@ struct MeshEffect {
     std::array<int,3> velocity{},fraction{};
     unsigned last=0;
     bool gravity=false,budgeted=false;
-    std::vector<int> frames;
+    std::vector<int> frames{};
     unsigned cycles=1;
     bool alpha=false;
     bool solid=false;       // an opaque model (a shell casing), not a sheet of light or smoke
@@ -102,7 +102,7 @@ struct MeshEffect {
     int orbit_actor=-1,orbit_radius=0;
     std::array<int,3> orbit_angles{},orbit_rates{};
     unsigned orbit_last=0;
-    std::vector<int> orbit_frames;
+    std::vector<int> orbit_frames{};
     int orbit_period=0,orbit_blank=0;
     int longitudinal_scale=0; // mode0x04000000 keeps its forward extent as width expands
     // Presentation only (Effects = low): which weapon emitted it and a serial

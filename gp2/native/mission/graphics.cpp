@@ -1,6 +1,7 @@
 #include "shutter_shader.hpp"
 #define GL_GLEXT_PROTOTYPES
 #include "graphics.hpp"
+#include "city_depth.hpp"
 #include "crash_log.hpp"
 #include "../../../shared/opengl_version.h"
 #include "surface.hpp" // first route to shared/surface_shading.h (WOJ_SURFACE_MAP_LIGHT)
@@ -669,7 +670,8 @@ PhosphorPass phosphor_pass=PhosphorPass::none;
 const char* scene_vertex=
     "#version 130\n"
     "out vec3 eye_position;\n"
-    "void main(){gl_Position=ftransform();gl_FrontColor=gl_Color;"
+    WOJ_CITY_CLIP_GLSL
+    "void main(){gl_Position=sceneClip();gl_FrontColor=gl_Color;"
     "gl_TexCoord[0]=gl_TextureMatrix[0]*gl_MultiTexCoord0;"
     "vec4 e=gl_ModelViewMatrix*gl_Vertex;eye_position=e.xyz;"
     "gl_FogFragCoord=abs(e.z);}\n";
@@ -708,12 +710,11 @@ const char* scene_fragment_haze=
     "uniform int haze;uniform int sky;uniform int additive;uniform vec3 haze_colour;uniform vec3 haze_up;\n"
     "uniform float haze_camera_y;uniform float haze_base;uniform float haze_span;uniform float haze_density;uniform float haze_radius;\n"
     "#ifdef FURTHEST\n"
-    "uniform vec3 axis_x,axis_z,reveal; uniform vec4 walls; uniform float roof,veil;\n"
+    "uniform vec3 axis_x,axis_z,reveal; uniform vec4 walls; uniform float roof,sky_roof,veil;\n"
     "float plane_exit(float gap,float d){return gap>0.0?gap/max(d,1e-6):1e30;}\n"
     "vec3 world_vector(vec3 v){return vec3(dot(axis_x,v),dot(haze_up,v),dot(axis_z,v));}\n"
-    "float dome_exit(vec3 d){vec3 w=world_vector(d);\n"
-    " return min(min(plane_exit(w.x<0.0?-walls.x:walls.y,abs(w.x)),plane_exit(w.z<0.0?-walls.z:walls.w,abs(w.z))),\n"
-    "            w.y>0.0?plane_exit(roof,w.y):1e30);}\n"
+    "float wall_exit(vec3 w){return min(plane_exit(w.x<0.0?-walls.x:walls.y,abs(w.x)),\n"
+    "                                  plane_exit(w.z<0.0?-walls.z:walls.w,abs(w.z)));}\n"
     "#endif\n"
     "in vec3 eye_position;\n"
     "float address(float c,int edge){return edge!=0?clamp(c,0.0,1.0):fract(c);}\n"
@@ -729,17 +730,32 @@ const char* scene_fragment_haze=
     "#endif\n"
     // Where the ray leaves the sphere of the view range around the anchor.
     "float horizon(vec3 d){float b=dot(d,anchor),c=dot(anchor,anchor)-haze_radius*haze_radius,q=b*b-c;\n"
-    " float h=q<0.0?0.0:max(0.0,b+sqrt(q));\n"
+    " return q<0.0?0.0:max(0.0,b+sqrt(q));}\n"
     "#ifdef FURTHEST\n"
-    " return min(h,dome_exit(d));}\n"
-    "#else\n"
-    " return h;}\n"
+    // Keep the physical ray for surface transmission. Only the sky (including
+    // the background of fading surfaces) gets extra air at grazing angles.
+    // Above 80% of dome height the upward density profile is already flat.
+    "float sky_haze(vec3 d,out float end_ray){\n"
+    " vec3 w=world_vector(d);float limit=min(horizon(d),wall_exit(w));\n"
+    " end_ray=w.y>0.0?min(limit,max(roof,0.0)/max(w.y,1e-6)):limit;\n"
+    " float back=1.0-exp(-optical(d,end_ray));\n"
+    " const float edge=0.1045284633; // sin(6 degrees) above the world horizon\n"
+    " if(sky_roof>0.0 && end_ray<limit && w.y<edge){\n"
+    "  float len=min(limit,sky_roof/max(w.y,1e-6)),u=veil*len;\n"
+    "  float soft=1.0-exp(-(haze_density*len+u*u));\n"
+    "  back=mix(soft,back,smoothstep(0.0,edge,w.y));}\n"
+    " return back;}\n"
     "#endif\n"
     // Static sub-code-value dither against RGB8 banding (as the first game).
     "float dither(){return (fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0;}\n"
     "void main(){\n"
     " if(sky!=0){vec3 d=normalize(eye_position);\n"
-    "  gl_FragColor=vec4(haze_colour*(1.0-exp(-optical(d,horizon(d))))+dither(),1.0);return;}\n"
+    "#ifdef FURTHEST\n"
+    "  float end_ray;float back=sky_haze(d,end_ray);\n"
+    "#else\n"
+    "  float back=1.0-exp(-optical(d,horizon(d)));\n"
+    "#endif\n"
+    "  gl_FragColor=vec4(haze_colour*back+dither(),1.0);return;}\n"
     " vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;\n"
     // Derivatives first, in uniform control flow (as C046 does).
     " vec2 dx=dFdx(uv),dy=dFdy(uv);\n"
@@ -767,7 +783,7 @@ const char* scene_fragment_haze=
     "#endif\n"
     "  if(haze!=0){float len=length(eye_position);vec3 r=eye_position/max(len,0.001);\n"
     "#ifdef FURTHEST\n"
-    "   float end_ray=horizon(r);float t=exp(-optical(r,min(len,end_ray))),back=1.0-exp(-optical(r,end_ray));\n"
+    "   float end_ray;float back=sky_haze(r,end_ray);float t=exp(-optical(r,min(len,end_ray)));\n"
     "#else\n"
     "   float t=exp(-optical(r,len)),back=1.0-exp(-optical(r,max(len,horizon(r))));\n"
     "#endif\n"
@@ -789,8 +805,8 @@ static std::string bloom_fragment() {
     };
     rep("uniform float haze_radius;\n",
         "uniform float haze_radius;\nuniform float emission_gain;uniform int emission_masked;uniform sampler2D emission_mask;uniform int ui_emission;\n");
-    rep("  gl_FragColor=vec4(haze_colour*(1.0-exp(-optical(d,horizon(d))))+dither(),1.0);return;}\n",
-        "  gl_FragData[0]=vec4(haze_colour*(1.0-exp(-optical(d,horizon(d))))+dither(),1.0);gl_FragData[1]=vec4(0.0,0.0,0.0,1.0);return;}\n");
+    rep("  gl_FragColor=vec4(haze_colour*back+dither(),1.0);return;}\n",
+        "  gl_FragData[0]=vec4(haze_colour*back+dither(),1.0);gl_FragData[1]=vec4(0.0,0.0,0.0,1.0);return;}\n");
     rep(" vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;\n"," vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;float peak=1.0,texel_alpha=1.0;\n");
     rep("  c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);\n",
         "  peak=max(t.r,max(t.g,t.b));texel_alpha=t.a;c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);\n");
@@ -946,12 +962,13 @@ struct SceneShader::Impl {
     PFNGLUNIFORM3FPROC Uniform3f=nullptr;
     PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv=nullptr;
     PFNGLDISABLEIPROC Disablei=nullptr;
+    GLint city_depth=-1;
     GLint motion_matrix=-1,motion_mode=-1,sky_projection=-1;
     int motion=0;
     std::array<float,16> last_motion{};
     GLuint program=0;
     GLint textured=-1, scale=-1, fog=-1, clamp_uv=-1, anchor=-1, additive=-1;
-    GLint axis_x=-1,axis_z=-1,walls=-1,roof=-1,veil=-1,reveal=-1;
+    GLint axis_x=-1,axis_z=-1,walls=-1,roof=-1,sky_roof=-1,veil=-1,reveal=-1;
     GLint haze=-1, sky=-1, haze_colour=-1, haze_up=-1, haze_camera_y=-1, haze_base=-1, haze_span=-1, haze_density=-1, haze_radius=-1;
     GLint emission_gain=-1, emission_masked=-1, ui_emission=-1;
     bool ui=false, ui_emitted=false; float ui_gain=0;   // interface bloom pass
@@ -1057,11 +1074,12 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     m.Uniform1i(m.GetUniformLocation(m.program,"radial"),features.radial?1:0);
     m.textured=m.GetUniformLocation(m.program,"textured");m.scale=m.GetUniformLocation(m.program,"rgb_scale");
     m.fog=m.GetUniformLocation(m.program,"fog");m.clamp_uv=m.GetUniformLocation(m.program,"clamp_uv");
+    m.city_depth=m.GetUniformLocation(m.program,"cityDepth");
     m.anchor=m.GetUniformLocation(m.program,"anchor");
     m.Uniform3f(m.anchor,0,0,0);
     m.additive=m.GetUniformLocation(m.program,"additive");
 #define FIND(name) m.name=m.GetUniformLocation(m.program,#name);
-    FIND(axis_x) FIND(axis_z) FIND(walls) FIND(roof) FIND(veil) FIND(reveal)
+    FIND(axis_x) FIND(axis_z) FIND(walls) FIND(roof) FIND(sky_roof) FIND(veil) FIND(reveal)
     FIND(haze) FIND(sky) FIND(haze_colour) FIND(haze_up) FIND(haze_camera_y) FIND(haze_base) FIND(haze_span) FIND(haze_density) FIND(haze_radius)
 #undef FIND
     m.Uniform1i(m.haze,0);m.Uniform1i(m.sky,0);
@@ -1169,7 +1187,7 @@ void SceneShader::haze(const Haze* h) {
     m.Uniform1f(m.haze_camera_y,h->camera_y);m.Uniform1f(m.haze_base,h->base);m.Uniform1f(m.haze_span,h->span);
     m.Uniform1f(m.haze_density,h->density);m.Uniform1f(m.haze_radius,h->radius);
 }
-void SceneShader::dome(const double view[16],const float walls[4],float roof,float veil) {
+void SceneShader::dome(const double view[16],const float walls[4],float roof,float height,float veil) {
     if(active_scene!=this || !features_.furthest)return;
     auto& m=*impl_;
     m.Uniform3f(m.axis_x,view[0],view[1],view[2]);
@@ -1177,10 +1195,21 @@ void SceneShader::dome(const double view[16],const float walls[4],float roof,flo
     m.Uniform3f(m.axis_z,view[8],view[9],view[10]);
     m.Uniform4f(m.walls,walls[0],walls[1],walls[2],walls[3]);
     m.Uniform1f(m.roof,roof);m.Uniform1f(m.veil,veil);
+    // Smooth floor on the sky's reference clearance. Match the real gap
+    // and its slope at 80% altitude, reaching a constant 15% at 90%.
+    float reference=0;
+    if(height>0 && roof<.2f*height) {
+        const float u=std::max(0.f,10.f*roof/height-1.f);
+        reference=height*(.15f+.05f*u*u);
+    }
+    m.Uniform1f(m.sky_roof,reference);
 }
 void SceneShader::lattice(const float reveal[3]) {
     if(active_scene==this && features_.furthest)
         impl_->Uniform3f(impl_->reveal,reveal[0],reveal[1],reveal[2]);
+}
+void SceneShader::city_depth(bool on) {
+    if(active_scene==this)impl_->Uniform1i(impl_->city_depth,on);
 }
 void SceneShader::sky(bool on) {
     if(active_scene==this && features_.haze)impl_->Uniform1i(impl_->sky,on?1:0);

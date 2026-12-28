@@ -1,5 +1,7 @@
 # G-Police: Recommissioned — active native baseline
 
+**29 December 2026 · Linux source.** Check your [configuration](NATIVE-CONFIG.md#launcher-validation) after rebuilding. Try the [fullscreen preview](GRAPHICS-MENU.md#desktop-safe) and follow the [stick instructions](FORCE-FEEDBACK.md) with a compatible device. The [source checks](DEVELOPMENT.md#source-20261229) use simulated output. Physical direction and driver support still need testing.
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · Presentation.** Rebuild with the supplied fonts and HD artwork using [the current instructions](../BUILDING.md#menu-artwork-and-crt). [Source checks](DEVELOPMENT.md#presentation-20261226). Compare custom profiles separately from the stock template.
 

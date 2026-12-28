@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include "world.hpp"
 #include "city_visibility.hpp"
+#include "gate_view.hpp"
 #include "asteroid.hpp"
 #include "scenario.hpp"
 #include "effects.hpp"
@@ -43,12 +44,18 @@ enum class Screen { briefing, flight, training, pause, result };
 struct Explosion { Vec3 origin; double radius; unsigned start; unsigned duration_ms=640, delay_ms=0; };
 struct Panel {
     static constexpr float menu_opacity=.25f;
+    static constexpr float radio_opacity=.60f;
     Screen screen = Screen::flight;
     std::string title, briefing, radio, tutorial;
+    // MAING 800aa118. Open horizontally, then vertically, on the menu clock.
+    // A directly constructed preview shows the completed panel.
+    static constexpr int tutorial_stage=500;
+    int tutorial_clock=2*tutorial_stage;
+    bool tutorial_ready() const {return tutorial_clock>=2*tutorial_stage;}
     // Panel instructions. Replays keep the PAL pad wording; live play shows
     // the configured keys or controller buttons (docs/CONTROLS.md).
     struct Hints {
-        std::string briefing="X / Enter   Start mission", training="X   Continue",
+        std::string briefing="X / Enter   Start mission", training="X   Continue    Triangle   Skip hints for craft",
                     pause="Enter   Resume     R   Restart",
                     result="R   Fly again     Esc   Exit", movie_result="R   Play again     Esc   Exit";
     } hints;
@@ -366,6 +373,9 @@ class Renderer {
         std::vector<unsigned char> group_current;
         std::size_t stale_groups=0;
         std::vector<std::array<float,3>> colours;
+        // Retain the unmixed lighting until the deferred city draws finish.
+        std::vector<CityVertexRange> mixed;
+        std::vector<std::array<float,3>> original;
         // The map light only (lit_lamps_): per group, the lamps each corner
         // takes before flicker, worked out once (ground with both slots free
         // of moving lights; placed pieces always), the flicker channels they
@@ -380,6 +390,9 @@ class Renderer {
         std::vector<CornerGroup> corner_groups;
         std::vector<std::uint64_t> gain_key;
     };
+    mutable GateView gate_{};
+    mutable std::map<std::pair<int,int>,GateLighting> gate_lighting_;
+    void light_passage(LitMesh&,const std::vector<CityVertexRange>*) const;
     mutable std::map<const WorldMesh*,LitMesh> lit_city_;
     // The map light's own caches, so WOJ_SURFACE_ALTERNATE's state 0 keeps
     // today's (lit_city_) exactly and neither state relights the other's.
@@ -410,7 +423,12 @@ class Renderer {
     mutable bool city_visibility_reported_=false;
     mutable CityFrameStats city_stats_{};
     struct FaceRun { unsigned first,end;bool translucent; };
-    std::map<const WorldMesh*,std::vector<FaceRun>> region_faces_;
+    struct CityFaces {
+        std::vector<FaceRun> runs;
+        std::vector<CityVertexRange> pairs;
+        std::vector<CityVertexRange> partial;
+    };
+    std::map<const WorldMesh*,CityFaces> region_faces_;
     std::map<const WorldMesh*,GLuint> region_buffers_;
     std::vector<GLushort> legacy_indices_;
     PFNGLDRAWRANGEELEMENTSPROC draw_range_=nullptr;
@@ -448,6 +466,12 @@ class Renderer {
     float label_advance(unsigned char) const;
     float label_width(std::string_view) const;
     void label(const std::string&,float x,float y) const;
+    struct WrappedParagraph {
+        std::vector<std::string> rows;
+        float width=0;
+    };
+    WrappedParagraph wrap_paragraph(const std::string&,float width) const;
+    float draw_rows(const WrappedParagraph&,float x,float y) const;
     float paragraph(const std::string&, float x,float y,float width) const;
     mutable std::array<std::string,9> button_names_{"","X","S","Z","C","D","A","E","Q"}; // from Panel, for paragraph()
     // text_gain: the interface bloom gain of the text that follows (graphics.hpp).
@@ -490,7 +514,7 @@ public:
     void space_environment(Vec3 eye, double yaw, double pitch, double roll,
                            const std::vector<DebrisSlot>* debris=nullptr,
                            const std::vector<Asteroid>* asteroids=nullptr,const steering::Matrix* basis=nullptr,
-                           const SpaceDust* dust=nullptr) const;
+                           const SpaceDust* dust=nullptr,const Scenario* scenario=nullptr) const;
     void use_monitor(Monitor& monitor) {monitor_=&monitor;}
     void menu_frame(const Panel&,const SDL_Point* cursor=nullptr);
     CockpitPose cockpit_pose(const Flight&) const;
@@ -600,6 +624,7 @@ public:
     display::TextureFiltering filtering() const {return filtering_;}
     // True when the anisotropic modes use the crisp per-fragment rule.
     bool crisp_sampling() const {return scene_shader_ && scene_shader_->features().crisp;}
+    bool uses_scene_shader() const;
     const ViewRange& view_range() const {return view_range_;}
     // True when the fade is measured from the player (needs the scene shader).
     bool radial_distance() const {return scene_shader_ && scene_shader_->features().radial;}

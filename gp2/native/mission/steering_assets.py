@@ -22,33 +22,22 @@ def export_steering(disc, stage, mission=None):
         if mission.grid_id is not None:
             export_roads(disc, stage, mission)
         script = disc.resource(mission.group, mission.script_id)
-        from vehicle_assets import PLAYER_MOUNTS, deployment, export_raptor_gait, export_weapons
-        model=player_model=deployment(script)[1]
-        export_weapons(disc,mission.group,model,stage / "player-weapons.bin")
-        if model==3483:
-            export_raptor_gait(disc,stage / "raptor-gait.bin")
-        count, = struct.unpack_from("<H",script)
-        entity, = struct.unpack_from("<I",script,8)
+        from vehicle_assets import deployment, export_raptor_gait, export_weapons, handover_models, placed_models
+        initial=deployment(script)[1]
+        for model in [initial, *handover_models(script,initial)]:
+            name="player-weapons.bin" if model==initial else f"player-weapons-{model}.bin"
+            export_weapons(disc,mission.group,model,stage / name)
+            if model==3483:
+                export_raptor_gait(disc,stage / "raptor-gait.bin")
         roads = {}
-        for _ in range(count):
-            nxt, kind = struct.unpack_from("<Ii",script,entity)
-            if kind >= 0 and script[entity+9] in (0, 14):
-                # Story 7 hands the player over to a second class-0 record (the
-                # Rhino); export its own mounts as player-weapons-MODEL.bin.
-                other, = struct.unpack_from("<I",script,entity+12)
-                if other != player_model and other in PLAYER_MOUNTS:
-                    if other==3483:
-                        export_raptor_gait(disc,stage / "raptor-gait.bin")
-                    export_weapons(disc,mission.group,other,stage / f"player-weapons-{other}.bin")
-            if kind >= 0 and script[entity+9] in (4, 5):
-                model, = struct.unpack_from("<I",script,entity+12)
+        for role, model in placed_models(script):
+            if role in (4, 5):
                 shape = disc.resource(mission.group, model)
                 if len(shape) >= 32:
                     scale, = struct.unpack_from("<H",shape,2)
                     lower_y, = struct.unpack_from("<h",shape,30)
                     clearance = int((-lower_y*scale) / 256)
-                    roads[model] = 100 if script[entity+9] == 4 and clearance < 10 else clearance
-            entity = nxt
+                    roads[model] = 100 if role == 4 and clearance < 10 else clearance
         with (stage / "road-models.bin").open("wb") as out:
             out.write(b"WOJROD1\0")
             for model,clearance in sorted(roads.items()):

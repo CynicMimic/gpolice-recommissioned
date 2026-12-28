@@ -14,6 +14,12 @@
 namespace woj::mission {
 namespace {
 constexpr unsigned white=0xffffff,red=0xff3030,gold=0xffb52b,dim=0x454545,green=0x00b000;
+constexpr int meter_max=8,screen_limit=10;
+int meter_step(int value,int delta) {
+    // Graphics Setup can leave gamma outside the shorter Game Setup meter.
+    if((delta<0 && value<=0) || (delta>0 && value>=meter_max))return value;
+    return std::clamp(value+delta,0,meter_max);
+}
 const char* categories[]={"Movies","Music","Missions","Artwork 1","Artwork 2","Artwork 3","Artwork 4","Artwork 5"};
 const char* options[]={"SOUND SETUP","CONTROLS","GAME SETUP","SCREEN ADJUST","GRAPHICS SETUP","PASSWORD"};
 }
@@ -123,13 +129,18 @@ void MainMenu::adjust(int delta) {
             if(profile_.selected_story<=profile_.story_limit[candidate])profile_.difficulty=candidate;
         }
     } else if(page_=="sound") {
-        int* v=selected_==0?&settings_.music_volume:selected_==1?&settings_.sfx_volume:&settings_.speech_volume;
-        if(selected_<3)change("Audio",selected_==0?"MusicVolume":selected_==1?"SfxVolume":"SpeechVolume",std::to_string(std::clamp(*v+delta,0,8)));
-        else if(selected_==4)change("Audio","RemasteredSound",settings_.remastered_sound?"false":"true");
+        if(selected_<3) {
+            const int value=selected_==0?settings_.music_volume:selected_==1?settings_.sfx_volume:settings_.speech_volume;
+            const int next=meter_step(value,delta);
+            if(next!=value)change("Audio",selected_==0?"MusicVolume":selected_==1?"SfxVolume":"SpeechVolume",std::to_string(next));
+        } else if(selected_==4)change("Audio","RemasteredSound",settings_.remastered_sound?"false":"true");
         else {const char* modes[]={"mono","stereo","dolby"};change("Audio","SoundMode",modes[(settings_.sound_mode+delta+3)%3]);}
     } else if(page_=="game") {
         if(selected_==0)change("Game","CommsText",settings_.comms_text?"false":"true");
-        else if(selected_==1)change("Graphics","GammaCorrection",display::gamma_to_string(std::clamp(settings_.gamma+delta,0,8)));
+        else if(selected_==1) {
+            const int next=meter_step(settings_.gamma,delta);
+            if(next!=settings_.gamma)change("Graphics","GammaCorrection",display::gamma_to_string(next));
+        }
         else if(selected_==2)change("Gameplay","CivilianShipCollisions",settings_.civilian_ship_collisions?"false":"true");
         else if(delta>0)open("subtitles");
     } else if(page_=="subtitles") {
@@ -341,13 +352,14 @@ bool MainMenu::field(const controls::FieldInput& in,const controls::Controls::Na
             if(idle_>auto_start && (idle_-auto_start)%6==0)
                 briefing_line_=std::min(briefing_line_+1,scroll_limit());
         } else if(page_=="screen") {
-            if(nav.adjust)settings_.screen_x=std::clamp(settings_.screen_x+nav.adjust,-10,10);
-            if(nav.step)settings_.screen_y=std::clamp(settings_.screen_y+nav.step,-10,10);
+            if(nav.adjust)settings_.screen_x=std::clamp(settings_.screen_x+nav.adjust,-screen_limit,screen_limit);
+            if(nav.step)settings_.screen_y=std::clamp(settings_.screen_y+nav.step,-screen_limit,screen_limit);
         } else {
             int step=nav.step-nav.wheel;
             if(page_=="password")step*=9;
             if(step) {if(host_.sound)host_.sound("move");selected_=(selected_+step%count()+count())%count();idle_=0;}
-            if(nav.home)selected_=0;if(nav.end)selected_=count()-1;
+            if(nav.home)selected_=0;
+            if(nav.end)selected_=count()-1;
             if(page_=="database") {if(db_items_)db_selected_=selected_;else category_=selected_;}
             if(nav.adjust) {if(host_.sound)host_.sound("move");adjust(nav.adjust);idle_=0;}
         }
@@ -375,8 +387,8 @@ bool MainMenu::field(const controls::FieldInput& in,const controls::Controls::Na
                 else if(page_=="newgame" && hit>=100) {if(profile_.selected_story<=profile_.story_limit[hit-100])profile_.difficulty=hit-100;selected_=1;}
                 else if(page_=="newgame" && (hit==10 || hit==11)) {selected_=0;adjust(hit==10?-1:1);}
                 else if(page_=="screen" && hit>=10) {
-                    if(hit<12)settings_.screen_x=std::clamp(settings_.screen_x+(hit==10?-1:1),-10,10);
-                    else settings_.screen_y=std::clamp(settings_.screen_y+(hit==12?-1:1),-10,10);
+                    if(hit<12)settings_.screen_x=std::clamp(settings_.screen_x+(hit==10?-1:1),-screen_limit,screen_limit);
+                    else settings_.screen_y=std::clamp(settings_.screen_y+(hit==12?-1:1),-screen_limit,screen_limit);
                 }
                 else if(page_=="artwork")adjust(1);
                 else if(page_=="database" && hit>=100){db_items_=true;activate(hit-100);}
@@ -399,7 +411,11 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
     auto hit=[&](int id,float x,float y,float w,float h){p.hits.push_back({id,x,y,w,h});};
     auto heading=[&](const std::string& title){text(title,-1,48,true);};
     auto row=[&](int i,const std::string& label,float x,float y,bool large=false){text(label,x,y,large,i==selected_?(large?gold:red):white);hit(i,x<0?100:x,y, x<0?312:340,large?22:15);};
-    auto arrows=[&](int i,float left,float right,float y){text("<",left,y);text(">",right,y);hit(1000+i*2,left-5,y-4,20,22);hit(1001+i*2,right-5,y-4,20,22);};
+    auto arrows=[&](int i,float left,float right,float y,std::optional<int> level={}) {
+        text("<",left,y,false,level && meter_step(*level,-1)==*level?dim:white);
+        text(">",right,y,false,level && meter_step(*level,1)==*level?dim:white);
+        hit(1000+i*2,left-5,y-4,20,22);hit(1001+i*2,right-5,y-4,20,22);
+    };
     if(page_=="controls") {control_editor_.view(p,input);return p;}
     if(page_=="graphics" || page_=="keep-display") {graphics_view(p);return p;}
     if(page_=="boot") {p.image=7;p.prompts=false;return p;}
@@ -478,7 +494,9 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
         const auto name=story_.find(profile_.selected_story);if(name!=story_.end())text(name->second,180,126);else if(profile_.selected_story==31)text("Credits",180,126);
         row(1,"Difficulty",120,156);
         for(int i=0;i<3;++i) {text(campaign::difficulty_name(i),120+60.f*i,176,false,profile_.selected_story>profile_.story_limit[i]?dim:i==profile_.difficulty?red:white);hit(100+i,116+60.f*i,172,58,20);}
-        text("<",100,106);text(">",310,106);hit(10,90,100,25,23);hit(11,305,100,25,23);
+        text("<",100,106,false,profile_.selected_story>1?white:dim);
+        text(">",310,106,false,profile_.selected_story<profile_.mission_limit()?white:dim);
+        hit(10,90,100,25,23);hit(11,305,100,25,23);
     } else if(page_=="database") {
         heading("DATABASE");p.boxes.push_back({108,80,91,135,false});p.boxes.push_back({208,80,222,135,false});
         for(int i=0;i<8;++i) {
@@ -515,7 +533,12 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
         constexpr float label_x=250, meter_x=365, right_arrow_x=444;
         heading("SOUND SETUP");const char* names[]={"bgm volume","sfx volume","speech volume","sound mode"};
         const int values[]={settings_.music_volume,settings_.sfx_volume,settings_.speech_volume};
-        for(int i=0;i<3;++i) {row(i,names[i],label_x,92+21.f*i);for(int j=0;j<9;++j)text("I",meter_x+8.f*j,92+21.f*i,false,j<=values[i]?red:white);arrows(i,348,right_arrow_x,92+21.f*i);}
+        for(int i=0;i<3;++i) {
+            const float y=92+21.f*i;
+            row(i,names[i],label_x,y);
+            for(int j=0;j<=meter_max;++j)text("I",meter_x+8.f*j,y,false,j<=values[i]?red:white);
+            arrows(i,348,right_arrow_x,y,values[i]);
+        }
         row(3,names[3],label_x,168);const char* modes[]={"mono","stereo","dolby"};
         const float mode_x[]={label_x,315,390};
         for(int i=0;i<3;++i) {
@@ -529,8 +552,8 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
     } else if(page_=="game") {
         heading("GAME SETUP");row(0,"Comms Text",220,98);text(settings_.comms_text?"On":"Off",370,98,false,red);
         row(1,"Gamma Correction",220,132);
-        for(int i=0;i<9;++i)text("I",270+8.f*i,153,false,i<=settings_.gamma?red:white);
-        arrows(0,350,405,98);arrows(1,250,345,153);
+        for(int i=0;i<=meter_max;++i)text("I",270+8.f*i,153,false,i<=settings_.gamma?red:white);
+        arrows(0,350,405,98);arrows(1,250,345,153,settings_.gamma);
         row(2,"Civilian Vehicle Collisions",190,186);
         text(settings_.civilian_ship_collisions?"On":"Off",402,186,false,red);arrows(2,380,441,186);
         row(3,"Subtitles",190,205);text(">",441,205,false,selected_==3?gold:white);
@@ -556,7 +579,10 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
         }
     } else if(page_=="screen") {
         heading("SCREEN ADJUST");text("Use directional buttons to",-1,110);text("Centre Screen",-1,130);
-        text("<",100,128);text(">",400,128);text("^",250,94);text("v",250,164);
+        text("<",100,128,false,settings_.screen_x>-screen_limit?white:dim);
+        text(">",400,128,false,settings_.screen_x<screen_limit?white:dim);
+        text("^",250,94,false,settings_.screen_y>-screen_limit?white:dim);
+        text("v",250,164,false,settings_.screen_y<screen_limit?white:dim);
         hit(10,80,110,60,45);hit(11,380,110,60,45);hit(12,220,75,70,40);hit(13,220,155,70,45);
     } else if(page_=="password") {
         heading("PASSWORD");text(password_+"_",-1,90,false,red);

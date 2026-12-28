@@ -27,6 +27,22 @@ def deployment(data):
     return placed, model
 
 
+def placed_models(script):
+    """Walk the PAL entity list, including players created after deployment."""
+    count, = struct.unpack_from("<H", script)
+    entity = word(script, 8)
+    for _ in range(count):
+        nxt, kind = struct.unpack_from("<Ii", script, entity)
+        if kind >= 0:
+            yield script[entity+9], word(script, entity+12)
+        entity = nxt
+
+
+def handover_models(script, initial):
+    return sorted({model for role, model in placed_models(script)
+                   if role in (0, 14) and model != initial and model in PLAYER_MOUNTS})
+
+
 @lru_cache(maxsize=8)
 def weapon_names(disc, model):
     _, _, file, base, table, start, count, stride = FAMILIES[model]

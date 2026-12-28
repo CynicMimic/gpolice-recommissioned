@@ -20,13 +20,11 @@ private:
     bool pad_=false,capture_=false,capture_ready_=false,consumed_=false,drag_=false,delete_=false;
     bool escape_=false,enter_=false;
     int row_=0,top_=0,column_=0;
-    std::string device_label_;
     void tab(bool gamepad);
     void preview(controls::Controls&);
     void defaults();
     void assign(int column,int code);
     void adjust(int option,int direction,controls::Controls&);
-    std::string option_value(int option) const;
     int footer() const {return 2+int(items_.size());}
 };
 }

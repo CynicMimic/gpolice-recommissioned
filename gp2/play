@@ -27,92 +27,51 @@ LEGACY_PRESENTATION = REPLAY_PRESENTATION[4:]  # Keep the chosen window mode and
 LEGACY_PRESENTATION += ["--frame-queue", "driver", "--unlocked-draw-distance", "false"]
 
 
+def integer_range(low, high):
+    """Use a compact range in help and errors, even for millions of valid distances."""
+    def parse(value):
+        try:
+            number = int(value)
+        except ValueError:
+            number = None
+        if number is None or not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"expected an integer from {low} to {high}")
+        return number
+
+    return {"type": parse, "metavar": f"{low}..{high}"}
+
+
+def config_arguments(args):
+    if args.config:
+        return ["--config", str(args.config.expanduser().resolve())]
+    return ["--no-config"] if args.no_config else []
+
+
 def display_arguments(args):
-    """Display options for the native executable, in the order given. See docs/DISPLAY.md."""
+    """Forward the preset first so explicit launch settings take precedence."""
     out = list(LEGACY_PRESENTATION) if args.legacy else []
     if args.pal_loading or args.legacy:
         out.append("--pal-loading")
-    if args.no_config:
-        out.append("--no-config")
-    if args.config:
-        out += ["--config", str(args.config.expanduser().resolve())]
+    out += config_arguments(args)
     if args.resolution:
         out += ["--resolution", args.resolution]
     if args.window_mode:
         out.append(args.window_mode)
-    if args.aspect:
-        out += ["--aspect", args.aspect]
-    if args.hd_instruments:
-        out += ["--hd-instruments", args.hd_instruments]
-    if args.phosphor_intensity is not None:
-        out += ["--phosphor-intensity", str(args.phosphor_intensity)]
-    if args.hud_lines:
-        out += ["--hud-lines", args.hud_lines]
-    if args.monitor is not None:
-        out += ["--monitor", str(args.monitor)]
-    if args.gameplay_view:
-        out += ["--gameplay-view", args.gameplay_view]
-    if args.cockpit:
-        out += ["--cockpit", args.cockpit]
-    if args.fov:
-        out += ["--fov", args.fov]
-    if args.vsync:
-        out += ["--vsync", args.vsync]
-    if args.anti_aliasing:
-        out += ["--anti-aliasing", args.anti_aliasing]
-    if args.texture_filtering:
-        out += ["--texture-filtering", args.texture_filtering]
-    if args.frame_rate:
-        out += ["--frame-rate", args.frame_rate]
-    if args.frame_queue:
-        out += ["--frame-queue", args.frame_queue]
-    if args.crt:
-        out += ["--crt", args.crt]
-    if args.show_fps:
-        out += ["--show-fps", args.show_fps]
-    if args.view_depth:
-        out += ["--view-depth", args.view_depth]
-    if args.unlocked_draw_distance:
-        out += ["--unlocked-draw-distance", args.unlocked_draw_distance]
-    if args.unlocked_distance_units is not None:
-        out += ["--unlocked-distance-units", str(args.unlocked_distance_units)]
-    if args.extend_civilian_range:
-        out += ["--extend-civilian-range", args.extend_civilian_range]
-    if args.full_detail:
-        out += ["--full-detail", args.full_detail]
-    if args.traffic_density:
-        out += ["--traffic-density", args.traffic_density]
-    if args.gamma is not None:
-        out += ["--gamma", args.gamma]
-    if args.haze:
-        out += ["--haze", args.haze]
-    if args.haze_strength is not None:
-        out += ["--haze-strength", str(args.haze_strength)]
-    if args.effects:
-        out += ["--effects", args.effects]
-    if args.shadows is not None:
-        out += ["--shadows", str(args.shadows)]
-    if args.shadow_distance is not None:
-        out += ["--shadow-distance", str(args.shadow_distance)]
-    if args.shadow_opacity is not None:
-        out += ["--shadow-opacity", str(args.shadow_opacity)]
-    if args.shadow_softness is not None:
-        out += ["--shadow-softness", str(args.shadow_softness)]
-    if args.blur_mode:
-        out += ["--blur-mode", args.blur_mode]
-    if args.blur_intensity is not None:
-        out += ["--blur-intensity", str(args.blur_intensity)]
-    if args.bloom:
-        out += ["--bloom", args.bloom]
-    if args.bloom_strength is not None:
-        out += ["--bloom-strength", str(args.bloom_strength)]
-    if args.frame_log:
-        out += ["--frame-log", str(args.frame_log.expanduser().resolve())]
-    if getattr(args, "controls_log", None):
-        out += ["--controls-log", str(args.controls_log.expanduser().resolve())]
-    for option in ("mission_inputs", "mission_captures", "virtual_controller"):
-        if getattr(args, option, None):
-            out += ["--" + option.replace("_", "-"), str(getattr(args, option).expanduser().resolve())]
+    # argparse stores --foo-bar as foo_bar. Zero is a valid explicit setting.
+    for name in (
+        "aspect", "hd_instruments", "phosphor_intensity", "hud_lines", "monitor",
+        "gameplay_view", "cockpit", "fov", "vsync", "anti_aliasing", "texture_filtering",
+        "frame_rate", "frame_queue", "crt", "show_fps", "view_depth", "unlocked_draw_distance",
+        "unlocked_distance_units", "extend_civilian_range", "full_detail", "traffic_density",
+        "gamma", "haze", "haze_strength", "effects", "shadows", "shadow_distance",
+        "shadow_opacity", "shadow_softness", "blur_mode", "blur_intensity", "bloom", "bloom_strength",
+        "frame_log", "controls_log", "mission_inputs", "mission_captures", "virtual_controller",
+    ):
+        value = getattr(args, name)
+        if value is not None:
+            if isinstance(value, Path):
+                value = value.expanduser().resolve()
+            out += ["--" + name.replace("_", "-"), str(value)]
     return out
 
 
@@ -122,10 +81,10 @@ def main():
     parser.add_argument("--check-save", action="store_true", help="validate --load and its imported assets without starting a game")
     route.add_argument("--load", metavar="SLOT_OR_FILE", help="load native PC slot 1..4 or a .wojsave file (5 reads a legacy fifth slot)")
     route.add_argument("--first-mission", action="store_true", help="start Back on Patrol directly")
-    route.add_argument("--mission", type=int, choices=range(1,31), metavar="1..30", help="select a story mission")
-    route.add_argument("--bonus", type=int, choices=range(1,16), metavar="1..15", help="select a Database bonus mission")
+    route.add_argument("--mission", **integer_range(1, 30), help="select a story mission")
+    route.add_argument("--bonus", **integer_range(1, 15), help="select a Database bonus mission")
     route.add_argument("--prepare-movie", type=int, choices=(0, 9, 10, 11, 12), help=argparse.SUPPRESS)
-    route.add_argument("--movie", type=int, choices=range(13), metavar="0..12", help="play The Aftermath (0), a scripted movie preview (1..8), the ending video (9), or launch logos (10..12)")
+    route.add_argument("--movie", **integer_range(0, 12), help="play The Aftermath (0), a scripted movie preview (1..8), the ending video (9), or launch logos (10..12)")
     parser.add_argument("--replay", type=Path, help="run a pad script and exit")
     parser.add_argument("--capture-dir", type=Path, help="output directory for replay snapshots")
     parser.add_argument("--briefing",action="store_true",help="start the selected native mission at its briefing")
@@ -160,10 +119,10 @@ def main():
                       help="resizable window for this launch")
     settings.add_argument("--aspect", choices=("auto", "4:3"), help="auto: widescreen Hor+; 4:3: original frame")
     settings.add_argument("--hd-instruments", choices=("on", "off"), help="enable or disable the HD gameplay HUD")
-    settings.add_argument("--phosphor-intensity", type=int, choices=range(101), metavar="0..100",
+    settings.add_argument("--phosphor-intensity", **integer_range(0, 100),
                           help="local HD instrument glow, from clean (0) to strongest (100); default 75")
     settings.add_argument("--hud-lines", choices=("scaled", "thin"), help="HUD line width for this launch")
-    settings.add_argument("--monitor", type=int, choices=range(16), metavar="0..15", help="monitor index for this launch")
+    settings.add_argument("--monitor", **integer_range(0, 15), help="monitor index for this launch")
     settings.add_argument("--gameplay-view", choices=("auto", "4:3"),
                           help="auto: AI, targeting, asteroid fragments and civilian spawns follow the widescreen view; "
                                "4:3: the original PAL view")
@@ -177,7 +136,7 @@ def main():
                           help="horizontal field of view in degrees across the 4:3 picture, as in the first game "
                                "(original: the PlayStation view, about 65 degrees in the city)")
     settings.add_argument("--blur-mode", choices=("off","original","remastered","false","true"), help="flight blur mode for this launch")
-    settings.add_argument("--blur-intensity", type=int, choices=range(10, 101), metavar="10..100",
+    settings.add_argument("--blur-intensity", **integer_range(10, 100),
                           help="Remastered blur trail length in percent (100, the default, is the strongest; 50 is the 10 December 2026 blur)")
     graphics = parser.add_argument_group("graphics settings (native game; see docs/GRAPHICS.md)")
     graphics.add_argument("--vsync", choices=("off", "on"), help="synchronise frames with the display refresh")
@@ -205,8 +164,8 @@ def main():
     graphics.add_argument("--unlocked-draw-distance", choices=("false", "true"),
                           help="replace the view depth with --unlocked-distance-units (the first game's "
                                "'not recommended' option)")
-    graphics.add_argument("--unlocked-distance-units", type=int, choices=range(1048576, 8388609),
-                          metavar="1048576..8388608", help="range in world units while the draw distance is unlocked")
+    graphics.add_argument("--unlocked-distance-units", **integer_range(1048576, 8388608),
+                          help="range in world units while the draw distance is unlocked")
     graphics.add_argument("--full-detail", choices=("false", "true"),
                           help="space scenery keeps its most detailed model at every distance (true, the default)")
     graphics.add_argument("--traffic-density", choices=("low", "medium", "high"),
@@ -217,7 +176,7 @@ def main():
     graphics.add_argument("--haze", choices=("off", "original", "atmospheric"),
                           help="the dome sky: original (default) is the PlayStation's gradient, off a black sky, "
                                "atmospheric the first game's haze in each dome's colour")
-    graphics.add_argument("--haze-strength", type=int, choices=range(50, 401), metavar="50..400",
+    graphics.add_argument("--haze-strength", **integer_range(50, 400),
                           help="atmospheric haze colour, percent of the dome's stored colour (213, the default, "
                                "matches the first game; 100 is the colour as stored)")
     graphics.add_argument("--effects", choices=("original", "low", "medium", "high"),
@@ -225,21 +184,21 @@ def main():
                                "on the world (OpenGL 3.0; low without it); high adds soft smoke edges and lamp light held to each texel; low draws the first game's remastered "
                                "fire, sparks and embers; low and higher also spread the light of the city's lamps; original the PlayStation's "
                                "shapes and flat light (see docs/WEAPON-EFFECTS.md, docs/SURFACE-SHADING.md)")
-    graphics.add_argument("--shadows", type=int, choices=range(0, 6), metavar="0..5",
+    graphics.add_argument("--shadows", **integer_range(0, 5),
                           help="[Shadows] Setting; see docs/SHADOWS.md")
-    graphics.add_argument("--shadow-distance", type=int, choices=range(0, 101), metavar="0..100",
+    graphics.add_argument("--shadow-distance", **integer_range(0, 100),
                           help="[Shadows] DrawDistancePercent; see docs/SHADOWS.md")
-    graphics.add_argument("--shadow-opacity", type=int, choices=range(0, 101), metavar="0..100",
+    graphics.add_argument("--shadow-opacity", **integer_range(0, 100),
                           help="[Shadows] OpacityPercent; see docs/SHADOWS.md")
     # Retired 10 December 2026: still accepted, hidden from --help, and only
     # effective with the hidden [Shadows] EnableAbandonedSoftShadows flag.
     # docs/SHADOWS.md#retired-soft-shadows
-    graphics.add_argument("--shadow-softness", type=int, choices=range(0, 513), metavar="0..512",
+    graphics.add_argument("--shadow-softness", **integer_range(0, 512),
                           help=argparse.SUPPRESS)
     graphics.add_argument("--bloom", choices=("true", "false"),
                           help="the first game's selective bloom: a soft halo around lamps, lit windows, signs, "
                                "fire and effects (true, the default)")
-    graphics.add_argument("--bloom-strength", type=int, choices=range(0, 101), metavar="0..100",
+    graphics.add_argument("--bloom-strength", **integer_range(0, 100),
                           help="bloom halo strength (35, the default, is the first game's; 0 draws none)")
     graphics.add_argument("--extend-civilian-range", choices=("false", "true"),
                           help="with a longer view depth, civilian traffic appears and retires farther out "
@@ -264,8 +223,10 @@ def main():
         return
     if args.legacy and args.set_display:
         parser.error("--legacy is launch-only; choose individual settings to save a profile")
-    if args.reference and (args.legacy or args.bits32):
-        parser.error("--legacy and --32 apply to the native game")
+    display = display_arguments(args)
+    display_command = args.display_modes or args.set_display or args.check_config
+    if args.reference and (display or display_command):
+        parser.error("display settings apply to the native game; the --reference backend keeps its own window")
     native_exe = Path(os.environ.get("WOJ_NATIVE_BINARY", ROOT / ("build32/woj-native-mission" if args.bits32 else "build/woj-native-mission"))).resolve()
     os.environ["WOJ_LAUNCHER"] = str(ROOT / "play")
     os.environ["WOJ_NATIVE_BINARY"] = str(native_exe)
@@ -273,7 +234,6 @@ def main():
         parser.error("--check-save requires --load")
     if args.load and (args.reference or args.replay or args.briefing):
         parser.error("--load uses native PC saves and cannot be combined with --reference, --replay or --briefing")
-    private_config = ["--config", str(args.config.expanduser().resolve())] if args.config else []
     load_path = None
     if args.load:
         data = os.environ.get("XDG_DATA_HOME", "")
@@ -281,22 +241,19 @@ def main():
         load_path = (data / "gpolice-woj/saves" / f"campaign-{args.load}.wojsave" if args.load in ("1","2","3","4","5")
                      else Path(args.load).expanduser()).resolve()
         # Let the native parser validate the version, bounds and checksum.
-        checked = subprocess.run([str(native_exe), *private_config, "--inspect-save", str(load_path)], capture_output=True, text=True)
+        checked = subprocess.run([str(native_exe), *config_arguments(args), "--inspect-save", str(load_path)], capture_output=True, text=True)
         if checked.returncode:
             raise ValueError(checked.stderr.strip())
         kind, selection = checked.stdout.split()
         if kind == "menu": args.menu_page = selection
         elif kind == "story": args.mission = int(selection)
         else: args.bonus = int(selection)
-    display = display_arguments(args)
-    if args.display_modes or args.set_display or args.check_config:
+    if display_command:
         exe = native_exe
         if not exe.is_file():
             raise ValueError("Build the native game with ./build.sh" + (" --32" if args.bits32 else "") + " first")
         command = "--display-modes" if args.display_modes else "--set-display" if args.set_display else "--check-config"
         os.execv(exe, [str(exe), *display, command])
-    if args.reference and display:
-        parser.error("display settings apply to the native game; the --reference backend keeps its own window")
     movie_selected = args.movie is not None
     if args.briefing and args.reference:
         parser.error("--briefing selects the native mission briefing")
@@ -356,7 +313,7 @@ def main():
         assets = prepare_world(cue, mission_cache(),
                          "attract" if args.attract else "movie" if args.movie else "bonus" if args.bonus else "story", args.attract or args.movie or args.bonus or args.mission or 1)
         if args.check_save:
-            checked = subprocess.run([str(exe), *private_config, "--validate-save-assets", str(load_path), str(assets)])
+            checked = subprocess.run([str(exe), *config_arguments(args), "--validate-save-assets", str(load_path), str(assets)])
             if checked.returncode: raise ValueError("Saved mission assets are incompatible or unavailable")
             return
         from font_assets import prepare_fonts

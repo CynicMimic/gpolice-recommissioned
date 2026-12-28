@@ -12,8 +12,7 @@ struct Performance {
     void seconds(std::uint32_t value) {for(int i=0;i<4;++i)bytes[4+i]=std::uint8_t(value>>(8*i));}
 };
 struct PerformanceSummary {std::array<int,3> levels{};std::array<std::uint32_t,3> seconds{};}; // Easy/Normal/Hard
-// Runtime-only campaign state. Explicit Save writes it; menu/mission changes
-// carry encode() in one argv value and never create an autosave.
+// Shared by the menu and successive worlds. Only explicit Save writes it.
 struct Profile {
     bool started=false;
     int difficulty=1, selected_story=1, last_completed=0;

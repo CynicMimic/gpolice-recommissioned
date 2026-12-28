@@ -1,3 +1,4 @@
+#include "../../../shared/fullscreen.h"
 #include "render.hpp"
 #include "../../../shared/menu_target.h"
 #include "crt/monitor.hpp"
@@ -6,6 +7,7 @@
 #include "hierarchy.hpp"
 #include "urban_sky.hpp"
 #include "gate_field.hpp"
+#include "city_face_pairs.hpp"
 #include "model_lighting.hpp"
 #include "impact_effects.hpp"
 #include "projectile_visual.hpp"
@@ -170,13 +172,23 @@ Renderer::Renderer(SDL_Window* window,const WorldData& world,const std::filesyst
     std::cerr<<"[graphics] View culling: "<<(view_culling_?"models and shadowed city":"off (WOJ_VIEW_CULLING)")<<"\n";
     if(!world.models.empty() && std::all_of(world.models.begin(),world.models.end(),[](const auto& m){return !m.second.shape_flags;}))
         std::cerr<<"[graphics] Camera-facing effects wound away from the camera stay hidden: this mission cache has no model-shapes.bin; launch with ./play to reimport it\n";
+    for(const auto& model:world.models) {
+        auto pairs=city_face_pairs(model.second);
+        if(!pairs.empty())region_faces_[&model.second].pairs=std::move(pairs);
+    }
     for(const auto& region:world.regions){
         city_visibility_.try_emplace(&region.geometry,region.geometry,city_path_.leaf_triangles);
         // The dome's walls and lid (one unlit additive mesh) take the same
         // conservative view test; see docs/FRAME-PARTS.md#dome-mesh.
         city_visibility_.try_emplace(&region.force_field,region.force_field,city_path_.leaf_triangles);
         const auto& flags=region.geometry.face_flags;
-        auto& runs=region_faces_[&region.geometry];
+        auto& faces=region_faces_[&region.geometry];
+        faces.pairs=city_face_pairs(region.geometry,&faces.partial);
+        for(const auto& variant:region.replacements) {
+            auto& replacement=region_faces_[&variant.geometry];
+            replacement.pairs=city_face_pairs(variant.geometry,&replacement.partial);
+        }
+        auto& runs=faces.runs;
         if(std::none_of(flags.begin(),flags.end(),[](auto value){return value&0x100;}))continue;
         for(unsigned first=0;first<flags.size();){
             const bool blend=flags[first]&0x100;
@@ -887,8 +899,53 @@ void Renderer::build_corners(const WorldMesh& mesh,std::size_t group_index,LitMe
     out.ready=true;++lamp_trace_.groups_built;
 }
 
+// Only the matching lamp groups of the other region are needed. Mix
+// their lit colours by position along the tunnel, so a turn sees the same
+// colours. Geometry, shadow collection and transparent replay stay single.
+void Renderer::light_passage(LitMesh& city,const std::vector<CityVertexRange>* visible) const {
+    const auto& door=*gate_.door;
+    const auto& match=gate_lighting_.try_emplace(std::make_pair(door.source,door.ordinal),
+                                                 world_.regions,door).first->second;
+    if(match.spans.empty())return;
+    const auto& other=match.lights;
+    const bool lamps=lamps_now() && other.has_map_lamps;
+    auto& lit=(lamps?lit_lamps_:lit_city_)[&other];
+    light_colours(other,lit.colours,&lit,nullptr,lamps);
+    lit.dirty_runs.clear(); // CPU lighting only, no uploads for this copy.
+    std::size_t i=0;
+    for(const auto& s:match.spans) {
+        if(visible) {
+            while(i<visible->size() && (*visible)[i].end<=s.first)++i;
+            if(i==visible->size())break;
+            if((*visible)[i].first>=s.first+s.count)continue;
+        }
+        const float mix=s.mix*float(gate_.lighting);
+        if(!mix)continue;
+        auto dst=city.colours.begin()+s.first;
+        if(std::equal(dst,dst+s.count,lit.colours.begin()+s.other))continue;
+        city.original.insert(city.original.end(),dst,dst+s.count);
+        city.mixed.push_back({s.first,s.first+s.count});
+        city.dirty_runs.emplace_back(s.first,s.first+s.count);
+        city.dirty=true;
+        for(unsigned i=0;i<s.count;++i)for(int c=0;c<3;++c)
+            dst[i][c]+=mix*(lit.colours[s.other+i][c]-dst[i][c]);
+    }
+}
+
 void Renderer::light_colours(const WorldMesh& mesh,std::vector<std::array<float,3>>& colours,LitMesh* cache,
                              const std::vector<CityVertexRange>* needed,bool corners) const {
+    // The previous picture (including its transparent pass) is complete.
+    // Never feed a blend back into a cached light or into the opposite end.
+    if(cache && !cache->mixed.empty()) {
+        auto src=cache->original.begin();
+        for(auto r:cache->mixed) {
+            std::copy_n(src,r.end-r.first,colours.begin()+r.first);
+            src+=r.end-r.first;
+            cache->dirty_runs.emplace_back(r.first,r.end);
+        }
+        cache->dirty=true;
+        cache->mixed.clear();cache->original.clear();
+    }
     corners=corners && cache && mesh.map_lamps && mesh.baked_light && !mesh.light_groups.empty();
     const bool reuse=cache && colours.size()==mesh.vertices.size() && cache->ambient==ambient_ &&
                      cache->sun==sun_ && cache->scripted==scene_lighting_;
@@ -1159,6 +1216,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
         } else if(mesh.baked_light) {
             auto& cached=(map_lamps?lit_lamps_:lit_city_)[&mesh];
             light_colours(mesh,cached.colours,&cached,visible,map_lamps);
+            if(region && gate_.lighting>0)light_passage(cached,visible);
             colours=&cached.colours;city_colours=&cached;
         } else {light_colours(mesh,temporary);colours=&temporary;}
     }
@@ -1174,8 +1232,9 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
     }
     // Save the computed per-vertex light, exact pose and mesh for transparent
     // replay after shadows. No object/animation state is advanced a second time.
-    const auto city_faces=region?region_faces_.find(&mesh):region_faces_.end();
-    const auto* runs=city_faces!=region_faces_.end()?&city_faces->second:nullptr;
+    const auto city_faces=region_faces_.find(&mesh);
+    const auto* faces=city_faces!=region_faces_.end()?&city_faces->second:nullptr;
+    const auto* runs=region && faces?&faces->runs:nullptr;
     const bool translucent=runs?!runs->empty():std::any_of(mesh.face_flags.begin(),mesh.face_flags.end(),
                                      [](auto flags){return flags&0x100;});
     if((shadow_collect_ || defer_blended_) && translucent && !shadow_only_ && !capture_only) {
@@ -1200,6 +1259,9 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
     }
     const auto buffer=region_buffers_.find(&mesh);
     const bool city=buffer!=region_buffers_.end();
+    // Client arrays read colours directly. Do not accumulate upload ranges
+    // each time the same tunnel lights are mixed on an unbuffered renderer.
+    if(!city && city_colours)city_colours->dirty_runs.clear();
     if(city && region && transparent_replay_ && colours) {
         auto& lit=map_lamps?lit_lamps_:lit_city_;
         const auto cached=lit.find(&mesh);
@@ -1294,6 +1356,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
         }
     };
     std::optional<StencilShadows::Pose> shadow_pose;
+    std::vector<CityVertexRange> repaint;
     for(int pass=0;pass<(translucent?2:1);++pass) {
     if(((shadow_collect_ || defer_blended_) && pass==1) || (transparent_replay_ && pass==0))continue;
     if(translucent) {
@@ -1341,7 +1404,35 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
         // transparent pass, or only removed placements. Sync scene uniforms
         // once, immediately before the first real draw of this material.
         auto submit=[&](unsigned start,unsigned size) {
-            if(!shadow_only_ && !capture_only){set_material();draw_arrays(start,size);}
+            if(shadow_only_ || capture_only)return;
+            set_material();
+            // Keep the complete geometry for shadow collection. Only the
+            // visible side of a paired sheet may write colour and depth.
+            const unsigned end=start+size;
+            if(!pass && faces && !faces->partial.empty()) {
+                // Keep only ranges actually submitted, including placement
+                // removals and visibility cuts through a material.
+                const auto& partial=faces->partial;
+                auto it=std::lower_bound(partial.begin(),partial.end(),start,
+                    [](const CityVertexRange& r,unsigned v){return r.end<=v;});
+                for(;it!=partial.end() && it->first<end;++it)
+                    repaint.push_back({std::max(start,it->first),std::min(end,it->end)});
+            }
+            if(!pass && faces && !faces->pairs.empty()) {
+                const auto& pairs=faces->pairs;
+                auto it=std::lower_bound(pairs.begin(),pairs.end(),start,
+                    [](const CityVertexRange& r,unsigned v){return r.end<=v;});
+                for(;it!=pairs.end() && it->first<end;++it) {
+                    if(start<it->first)draw_arrays(start,it->first-start);
+                    const unsigned first=std::max(start,it->first);
+                    start=std::min(end,it->end);
+                    glPushAttrib(GL_POLYGON_BIT);
+                    glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CW);
+                    draw_arrays(first,start-first);
+                    glPopAttrib();
+                }
+            }
+            if(start<end)draw_arrays(start,end-start);
         };
         auto draw=[&](unsigned first,unsigned count) {
             auto opaque_draw=[&](unsigned start,unsigned size) {
@@ -1399,6 +1490,20 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             }
         }
         if(first<end) draw_visible(first,end);
+        if(!repaint.empty()) {
+            // Culling a partially covered wall would open holes beyond the
+            // overlap. Resolve the facing colour after both sides have
+            // drawn, retaining the original depth for GL_EQUAL shadows.
+            glPushAttrib(GL_POLYGON_BIT|GL_DEPTH_BUFFER_BIT);
+            glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CW);
+            glDepthMask(GL_FALSE);glEnable(GL_POLYGON_OFFSET_FILL);
+            // Two depth units plus 1/64 of a pixel of slope. A constant
+            // alone still breaks up at oblique angles (Story 8).
+            glPolygonOffset(-1.f/64,-2);
+            for(const auto& r:repaint)draw_arrays(r.first,r.end-r.first);
+            glPopAttrib();
+            repaint.clear();
+        }
         if(&batch==&mesh.batches.back())set_material(); // Preserve the final bound texture.
     }
     }
@@ -1444,7 +1549,7 @@ bool Renderer::outside_view(const WorldMesh& mesh) const {
 }
 
 void Renderer::space_environment(Vec3 eye, double yaw, double pitch, double roll,
-                                 const std::vector<DebrisSlot>* debris,const std::vector<Asteroid>* asteroids,const steering::Matrix* basis,const SpaceDust* dust) const {
+                                 const std::vector<DebrisSlot>* debris,const std::vector<Asteroid>* asteroids,const steering::Matrix* basis,const SpaceDust* dust,const Scenario* scenario) const {
     glDisable(GL_DEPTH_TEST);
     scene_gl::disable(GL_TEXTURE_2D);
     scene_gl::disable(GL_BLEND);
@@ -1482,6 +1587,11 @@ void Renderer::space_environment(Vec3 eye, double yaw, double pitch, double roll
     surface_from(true);
     motion_world();
     if(shadows_)shadow_collect_=shadows_->begin(eye,20000000);
+    // GP3DSP 800c8968 switches the compound piece on the removal callback.
+    // Both destructible parts on the PAL disc have a null replacement.
+    std::vector<const MissionActor*> removed;
+    if(scenario)for(const auto& a:scenario->actors)
+        if(a.actor_class==16 && a.destroyed)removed.push_back(&a);
     for (const auto& region : world_.sky.regions) {
         if (!space_region_visible(region, eye, yaw, pitch, roll, extend, fov_,far)) continue;
         for (const auto& compound : region.compounds) {
@@ -1495,6 +1605,9 @@ void Renderer::space_environment(Vec3 eye, double yaw, double pitch, double roll
             if(view_range_.unlocked)lod=std::min(lod,unsigned(compound.front().lods.size()-1));
             for (const auto& part : compound) {
                 if (lod >= part.lods.size()) continue;
+                if(std::any_of(removed.begin(),removed.end(),[&](const auto* a){
+                    return a->orbital_piece(part.lods.front().model,part.position);
+                }))continue;
                 glPushMatrix();
                 apply_space_transform(part);
                 std::array<LocalLight,2> slots{};
@@ -1626,7 +1739,9 @@ void Renderer::actor_mesh(const MissionActor& actor,const Flight* player,int clo
         //8001f2a8 retains SHP at+28 and the third-word HRC name at+30.
         //The fifth SRT word is an auxiliary name, not a visibility switch.
         for(const auto& binding:tree->second) {
-            const auto pose=poses.find(binding.node);const auto part=world_.models.find(actor.presentation_model && binding.shape==actor.model?actor.presentation_model:binding.shape);
+            const auto pose=poses.find(binding.node);
+            const auto part=world_.models.find(actor.presentation_model && binding.shape==std::uint32_t(actor.model)
+                                               ?actor.presentation_model:binding.shape);
             if(pose==poses.end() || part==world_.models.end() || part->second.vertices.empty())continue;
             glPushMatrix();apply_space_transform({{double(pose->second.position[0]),double(pose->second.position[1]),
                 double(pose->second.position[2])},pose->second.basis,{}});mesh(part->second);glPopMatrix();drawn=true;
@@ -1861,7 +1976,9 @@ void Renderer::gate_field(const WorldRegion& region,int index,const CollisionDat
         for(int dx=xs.first;dx<=xs.second;++dx)for(int dz=zs.first;dz<=zs.second;++dz) {
             const int x=middle_x+dx*tile_size,z=middle_z+dz*tile_size;
             for(int tx:{x-32768,x+32768})for(int tz:{z-32768,z+32768}) {
-                glPushMatrix();glTranslated(tx,high[1],tz);glRotated(90,1,0,0);
+                // SHP 2267 faces -Z. Its single-sided ceiling tiles must
+                // face down (-Y) so pilots see the grid from inside.
+                glPushMatrix();glTranslated(tx,high[1],tz);glRotated(-90,1,0,0);
                 mesh(world_.models.at(2267));glPopMatrix();
             }
         }
@@ -1886,7 +2003,7 @@ bool Renderer::prepare_motion() {
         logged=true;
         return false;
     }
-    int w,h;SDL_GL_GetDrawableSize(window_,&w,&h);
+    int w,h;gp_picture_size(window_,&w,&h);
     return target_->prepare_motion(w,h);
 }
 namespace {
@@ -1959,6 +2076,7 @@ void Renderer::motion_object(const void* key,const MotionPose& current) const {
     scene_shader_->motion_view(object_motion_.data(),1);
 }
 void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& p) const {
+    bool city_depth=false;
     shadow_collect_=shadow_only_=transparent_replay_=false;
     shadow_owner_=0;shadow_category_=0;shadow_effects_.clear();
     // [Graphics] Effects = medium: with lights to cast, the blended world
@@ -1982,9 +2100,13 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             }
         }
     }
-    // Use the region selected by the movie camera or flight, including
-    // after a gate transition. The orbital pass has its own projection.
-    const auto& depth=dome_ranges_.empty()?view_range_:dome_ranges_.at(draw_region);
+    gate_={draw_region,dome_ranges_.empty()?view_range_:dome_ranges_.at(draw_region)};
+    if(p.collision && !scripted && !scenario.cinematic && !p.editor_view &&
+       scenario.custom_required<0 && world_.sky.stars.empty() && !p.collision->gates.empty()) {
+        gate_=gate_view(world_.regions,p.collision->gates,draw_region,view_range_,dome_ranges_,eye,yaw,pitch);
+        draw_region=gate_.region;
+    }
+    const auto& depth=gate_.depth;
     lamp_clock_=&p.city_lamps;
     scene_lighting_=false;model_local_={};model_local_extra_={};scene_points_.clear();
     for(const auto* lights:{&p.lights,&p.wide_lights})for(const auto& source:*lights) {
@@ -2017,7 +2139,7 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
     }
     using frame_parts::Part;
     if (!world_.sky.stars.empty()) {
-        if(!frame_parts::skip(Part::sky))space_environment(eye,yaw,pitch,roll,p.debris,p.asteroids,basis,&p.space_dust);
+        if(!frame_parts::skip(Part::sky))space_environment(eye,yaw,pitch,roll,p.debris,p.asteroids,basis,&p.space_dust,&scenario);
         frame_parts::mark(Part::sky);
         // GP3DSP's actor path has the same fixed ambient/sun as its static
         // variants, two point rows, and no urban camera-relative fill.
@@ -2043,8 +2165,9 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
                 pitch_angle=std::int16_t(space_math_.polar(horizontal,(*basis)[7]).angle);
             }
             const int roll_angle=int(std::lround(roll*65536/(2*3.14159265358979323846)));
-            const auto sky=urban_sky(space_math_,pitch_angle,roll_angle,int(eye.y),
-                                     world_.regions.at(draw_region).sky_colour);
+            auto colour=world_.regions.at(draw_region).sky_colour;
+            for(auto& channel:colour)channel=std::uint8_t(std::lround(channel*gate_.air));
+            const auto sky=urban_sky(space_math_,pitch_angle,roll_angle,int(eye.y),colour);
             // Original integer edges at columns 0 and 320; a wider FOV evaluates
             // the same rules with its scale (urban_sky_column).
             double top_left=sky.top_left,top_right=sky.top_right,bottom_left=sky.bottom_left,bottom_right=sky.bottom_right;
@@ -2120,7 +2243,8 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             const auto& box=region.play_bounds;
             const float walls[]={float(box.min.x-eye.x),float(box.max.x-eye.x),float(box.min.z-eye.z),float(box.max.z-eye.z)};
             tuning=gp_haze_tune(8388608,depth.footprint,haze_==display::Haze::atmospheric,1,GP_HAZE_TAU_LAYER,GP_HAZE_TAU_VEIL);
-            scene_shader_->dome(light_view_.data(),walls,float(box.max.y-eye.y),float(tuning.veil));
+            tuning.veil*=gate_.air;
+            scene_shader_->dome(light_view_.data(),walls,float(box.max.y-eye.y),float(box.max.y),float(tuning.veil));
             if(haze_!=display::Haze::off && sky_shown && !frame_parts::skip(Part::sky))
                 gp_haze_reveal_coefficients(depth.footprint,box.max.y,GP_HAZE_REVEAL_NEAR,GP_HAZE_REVEAL_FAR,GP_HAZE_REVEAL_ROOF,reveal.data());
         }
@@ -2134,10 +2258,10 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             const auto& m=light_view_;
             const double top=dome.play_bounds.max.y>0 ? dome.play_bounds.max.y : 196608;
             auto& h=haze_frame_;
-            for(int k=0;k<3;++k)h.colour[k]=std::min(1.f,dome.sky_colour[k]*float(haze_strength_)/(100*255.f));
+            for(int k=0;k<3;++k)h.colour[k]=std::min(1.f,dome.sky_colour[k]*float(haze_strength_)/(100*255.f))*float(gate_.air);
             for(int k=0;k<3;++k)h.up[k]=float(m[4+k]);
             h.camera_y=float(eye.y);h.base=float(top*0.4);h.span=float(top*0.4);
-            h.density=depth.furthest?float(tuning.density):1.f/262144;
+            h.density=(depth.furthest?float(tuning.density):1.f/262144)*float(gate_.air);
             h.radius=depth.furthest?8388608.f:float(depth.black);
             scene_gl::haze(&h);
             if(!depth.radial) {const double origin[3]{};scene_gl::fog_anchor(origin);}
@@ -2162,6 +2286,8 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         // The surface cannon hits' spikes stand on at Low and Medium.
         if(remaster_.enabled())effects_surface_={&region.geometry,&region.placed_ranges,removed,&world_.textures,&city_visibility_.at(&region.geometry)};
         if(shadows_)shadow_collect_=shadows_->begin(eye,depth.black);
+        city_depth=uses_scene_shader() && (!shadow_collect_ || shadows_->supports_city_depth());
+        if(city_depth)scene_shader_->city_depth(true);
         // Off-camera shadow casters can affect visible pixels: their pass
         // keeps the complete region.
         const std::vector<CityVertexRange>* visible=nullptr;
@@ -2245,6 +2371,7 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
     bool own_pose_shown=false;GLdouble own_pose[16];   // where the player's craft is drawn, for its flash and engines
     for (const auto& actor : scenario.actors) {
         if (!actor.active || (actor.destroyed && !actor.death_until) || frame_parts::skip(Part::craft)) continue;
+        if (actor.actor_class==16) continue; // Already drawn as part of the ship.
         const bool hidden=actor.id==scenario.player_id && !p.external && !p.camera && !scripted;
         if(hidden && !shadow_collect_)continue;
         if (actor.actor_class==6 && world_.sky.stars.empty()) {
@@ -2353,7 +2480,7 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
     model_local_={};model_local_extra_={};
     shadow_owner_=0;shadow_category_=0;
     if(shadow_collect_ || defer_blended_) {
-        if(shadow_collect_){shadow_collect_=false;shadows_->finish();}
+        if(shadow_collect_){shadow_collect_=false;shadows_->finish(city_depth);}
         if(defer_blended_) {
             defer_blended_=false;
             // The last frame's effect lights, moved on to now, over the opaque world.
@@ -2964,6 +3091,7 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         glDepthMask(GL_TRUE);scene_gl::disable(GL_BLEND);
     }
     frame_parts::mark(Part::effects);
+    if(city_depth)scene_shader_->city_depth(false);
     world_end();
     if(using_motion_)scene_shader_->motion_view(nullptr,2);
     if(flight.cockpit_visible && !p.external && !p.camera && !p.cockpit_hidden && !scripted && !scenario.cinematic &&
@@ -3063,9 +3191,19 @@ void Renderer::cockpit(const CockpitPose& cabin) const {
         if(cockpit_capture_){cockpit_capture_=false;shadows_->cockpit_finish();}
     }
 }
+// Shader availability alone does not mean the program will be bound.
+// Shadow depth replay and GPed's selection pass must use this same decision.
+bool Renderer::uses_scene_shader() const {
+    if(!scene_shader_)return false;
+    const auto& f=scene_shader_->features();
+    return using_motion_ || f.crisp || f.bloom ||
+        (world_.sky.stars.empty() && (f.haze || f.radial)) ||
+        scene_shader_->surface_view()!=SURFACE_VIEW_NONE ||
+        (f.surface && (surface_elements_&~unsigned(SURFACE_LAMPS)));
+}
 void Renderer::menu_frame(const Panel& panel,const SDL_Point* cursor) {
     int w,h;
-    SDL_GL_GetDrawableSize(window_,&w,&h);
+    gp_picture_size(window_,&w,&h);
     if(w<=0 || h<=0)return;
     if(monitor_) {
         auto mode=panel.frontend && panel.frontend->root?GP_CRT_MENU:GP_CRT_DETAIL;
@@ -3100,9 +3238,9 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
     if(panel.campaign || panel.frontend) {menu_frame(panel,cursor);return;}
     animation_ms_=11100+pal_clock(panel.elapsed_fields);
     int w,h;
-    SDL_GL_GetDrawableSize(window_,&w,&h);
+    gp_picture_size(window_,&w,&h);
     if (w<=0 || h<=0) return;
-    // The 3D scene renders directly at drawable resolution. The 4:3 layout
+    // Use the selected picture size for the scene and overlays. The 4:3 layout
     // reproduces source99; see display_layout.hpp for the widescreen regions.
     if(monitor_) {
         auto mode=GP_CRT_GAME;
@@ -3118,7 +3256,7 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
         viewport_[0]=viewport_[1]=0;viewport_[2]=w;viewport_[3]=h;
     };
     // [Camera] FOVDegrees applies to gameplay views; Database movies keep their authored frame.
-    fov_=sc.cinematic ? 1 : fov_scale(presentation_.fov_degrees,!world_.sky.stars.empty());
+    fov_=sc.scriptedCamera() ? 1 : fov_scale(presentation_.fov_degrees,!world_.sky.stars.empty());
     hud_line_width_=hud_line_width(layout_,presentation_.scaled_lines);
     tracer_line_width_=tracer_line_width(layout_,presentation_.scaled_lines);
     const auto& out=layout_.output;
@@ -3151,15 +3289,7 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
         struct Bound {
             SceneShader* s;
             ~Bound() {if(s)s->end();}
-        } bound{scene_shader_.get()};
-        // Space has no distance fog: without crisp sampling it stays fixed
-        // function, exactly as before the view depth existed.
-        // Bloom needs the shader's emission output everywhere.
-        // The surface views (developer switches) and the hold element need the
-        // shader in every case.
-        if(bound.s && !using_motion_ && !bound.s->features().crisp && !bound.s->features().bloom &&
-           (!world_.sky.stars.empty() || (!bound.s->features().haze && !bound.s->features().radial)) &&
-           bound.s->surface_view()==SURFACE_VIEW_NONE && !(bound.s->features().surface && (surface_elements_&~unsigned(SURFACE_LAMPS))))bound.s=nullptr;
+        } bound{uses_scene_shader()?scene_shader_.get():nullptr};
         if(bound.s)bound.s->begin();
         frame_parts::mark(frame_parts::Part::setup);
         world_timer_begin();
@@ -3201,7 +3331,9 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
     auto full_picture=[&] {
         glBegin(GL_QUADS);glVertex2d(left,0);glVertex2d(right,0);glVertex2d(right,252);glVertex2d(left,252);glEnd();
     };
-    if(sc.cinematic) {
+    // Post-deployment shots such as the credits share the movie masks.
+    // The initial fly-in animates its own masks below.
+    if(sc.entry==Scenario::Entry::none && sc.scriptedCamera()) {
         // Retained PAL Database frames have an active movie rectangle at
         // capture rows37..216 in the252-line canvas. Keep the scene projection
         // unchanged: these are masks, not a narrower camera field of view.
@@ -3211,7 +3343,10 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
         glVertex2d(left,217);glVertex2d(right,217);glVertex2d(right,252);glVertex2d(left,252);
         glEnd();glColor4f(1,1,1,1);
     }
-    if(sc.cinematic || sc.success_scene_clock>=0) { // movie End or mission-success end state 4
+    // During a campaign victory, fade the instruments with the view. A
+    // paused game or result panel must stay legible above the dark scene.
+    const bool fade_hud=sc.success_scene_clock>=0 && sc.custom_required<0 && panel.screen==Screen::flight;
+    auto end_fade=[&] {
         const int fade=movie_fade_intensity(sc.source_clock(),sc.cinematic_fade_clock);
         if(fade>0) {
             // PSX semi-transparency mode2 subtracts foreground RGB from the
@@ -3221,7 +3356,8 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
             full_picture();
             blend_equation_(GL_FUNC_ADD);scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         }
-    }
+    };
+    if(!fade_hud && (sc.cinematic || sc.success_scene_clock>=0))end_fade();
     const int clock=pal_clock(panel.elapsed_fields);
     if(fl.dock_start>=0 && panel.screen==Screen::flight) {
         // Story 14's chase view: two contracting green strips flank the
@@ -3280,6 +3416,13 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
         target_->finish_interface(emitted);
     }
     frame_parts::mark(frame_parts::Part::hud);
+    if(fade_hud && sc.cinematic_fade_clock>=0) {
+        glViewport(scene_rect.x,scene_rect.y,scene_rect.w,scene_rect.h);
+        glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(left,right,252,0,-1,1);
+        glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+        scene_gl::enable(GL_BLEND);
+        end_fade();
+    }
     // 80089870 draws 38-line bars in a 256-line frame. The PAL 252-line
     // capture clips one top and three bottom lines from that picture.
     using Entry=Scenario::Entry;
@@ -3317,14 +3460,18 @@ std::array<double,2> drawable_point(SDL_Window* window,int x,int y) {
     int ww=0,wh=0,dw=0,dh=0;
     SDL_GetWindowSize(window,&ww,&wh);SDL_GL_GetDrawableSize(window,&dw,&dh);
     if(ww<=0 || wh<=0)return {double(x),double(y)};
-    return {(x+.5)*dw/ww,(y+.5)*dh/wh};
+    int w,h;gp_picture_size(window,&w,&h);
+    double px=(x+.5)*dw/ww,py=(y+.5)*dh/wh;
+    if(!gp_picture_point(w,h,dw,dh,&px,&py))return {-1,-1};
+    return {px,py};
 }
 }
 std::array<double,2> Renderer::hud_point(int window_x,int window_y) const {
-    int w=0,h=0;SDL_GL_GetDrawableSize(window_,&w,&h);
+    int w=0,h=0;gp_picture_size(window_,&w,&h);
     const auto& f=layout_.frame;
     if(f.w<=0 || f.h<=0)return {-1,-1};
     auto d=drawable_point(window_,window_x,window_y);
+    if(d[0]<0)return {-1,-1};
     if(monitor_ && monitor_->active()) {
         d=monitor_->source_point(d[0],d[1]);
         if(d[0]<0)return {-1,-1};
@@ -3380,9 +3527,10 @@ int Renderer::panel_item_at(const Panel& p,int window_x,int window_y) const {
 }
 void Renderer::pointer(int window_x,int window_y) const {
     int w=0,h=0;
-    SDL_GL_GetDrawableSize(window_,&w,&h);
+    gp_picture_size(window_,&w,&h);
     if(w<=0 || h<=0)return;
     auto d=drawable_point(window_,window_x,window_y);
+    if(d[0]<0)return;
     if(monitor_ && monitor_->active()) {
         d=monitor_->source_point(d[0],d[1]);
         if(d[0]<0)return;
@@ -3402,7 +3550,7 @@ void Renderer::pointer(int window_x,int window_y) const {
 }
 void Renderer::fps_counter(std::string_view label) const {
     int w=0,h=0;
-    SDL_GL_GetDrawableSize(window_,&w,&h);
+    gp_picture_size(window_,&w,&h);
     if(w<=0 || h<=0)return;
     // The game picture of the last frame: the Hor+ scene, or the 4:3 frame.
     const auto& r=layout_.scene;
@@ -3421,7 +3569,7 @@ void Renderer::fps_counter(std::string_view label) const {
 }
 DisplayLayout Renderer::layout_for(bool cinematic) const {
     int w=0,h=0;
-    SDL_GL_GetDrawableSize(window_,&w,&h);
+    gp_picture_size(window_,&w,&h);
     if(w<=0 || h<=0)return {};
     const auto layout=presentation_.widescreen ? (cinematic ? cinematic_layout(w,h) : widescreen_layout(w,h)) : original_layout(w,h);
     return screen_adjusted(layout,screen_offset_x_,screen_offset_y_);

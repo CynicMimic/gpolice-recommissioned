@@ -1,5 +1,30 @@
 # G-Police: Recommissioned directory settings
 
+<a id="desktop-safe"></a>
+## Windowed and fullscreen sizes · 26 December 2026
+
+`python3 scripts/play_native.py` and its `--32` option use `build/GPoliceNative.ini`. An explicit `--config PATH` takes precedence. The separate legacy profile starts windowed. For normal schema 2 the [template](../config/GPoliceNative.ini) uses `[Display] Fullscreen = true` and `ResolutionMode = desktop`. To recover a smaller window, close the game and set `Fullscreen = false`, `ResolutionMode = fixed`, `Width = 1280` and `Height = 720`. Only these four keys are needed. The [menu](GRAPHICS-MENU.md#desktop-safe) saves the same values.
+
+Fixed dimensions use 640–8192 by 480–8192 pixels. Choose a listed size that fits the desktop for fullscreen. The player scales the picture without switching the monitor. `gp_config_resolve` still supplies the selected size to the engine. Selecting Desktop follows the drawable. No migration is needed. After a session with an earlier build that left the desktop resized, use the desktop's Display settings once to restore the preferred mode before launching again. The game respects the mode it finds.
+
+<a id="launcher-validation"></a>
+## Checking and creating desktop settings · 26 December 2026
+
+From `gp1`, run `python3 scripts/play_native.py --check`. Add the same options you intend to use for play. The [launcher](../scripts/play_native.py) checks the snapshot, game data, save location and executable, then asks the selected player to parse the INI with `--check-config`. This check does not open a game window, write an INI, import controls or create saves. It does not test whether the directory is writable or the graphics driver can run that profile.
+
+| Option | Player and settings |
+| --- | --- |
+| No switch | `build/gpolice-native` with `build/GPoliceNative.ini` |
+| `--32` | `build32/gpolice-native` with the same INI in `build/` |
+| `--legacy` | Keep the selected executable and use `build/GPoliceLegacy.ini` |
+| `--config PATH` | Require that exact existing settings file, overriding either profile |
+
+The desktop launcher supplies the selected absolute path to the player. Direct executable launches retain their separate [argument and environment rules](../src/main.c). In the check report, `config` names the live destination. `config_checked` names the file that supplied the bytes for `config_sha256`. Before first launch these can differ. The launcher checks the corresponding [native](../config/GPoliceNative.ini) or [legacy](../config/GPoliceLegacy.ini) template in place.
+
+On a real first launch, `prepare_config` writes the template to a temporary file in the destination directory and validates it there. It creates the live name with a hard link, then drops the temporary name. A simultaneous launch that finds the name taken validates the winner. An existing file is never replaced. A missing or invalid template leaves no empty INI behind. On filesystems without hard links, use `--config` with an existing copy on writable storage. A failed check exits with status 2. Correct the named file and repeat the check.
+
+[The native reader](../src/config.c) counts bytes up to the existing 510-byte limit before each line feed. A carriage return counts towards that limit. It accepts a final line without a newline and rejects a zero byte anywhere, even at the end of a comment. Previously a zero byte could hide the rest of the final line from the reader while [menu persistence](../src/config_store.c) refused to save it. If the error mentions a NUL byte, keep a backup and save the INI as plain UTF-8 text. A read failure leaves the previous in-memory settings intact. File reads and menu edits use the same lowercase conversion for accepted boolean and enumerated values. No graphics settings, defaults or key bindings changed. [Source checks](DEVELOPMENT.md#source-20261229)
+
 **26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
 
 **13 December 2026 · Effects:** `[Graphics] Effects = original|low|medium` chooses how weapon fire is

@@ -37,6 +37,7 @@ static struct {
 } feedback;
 
 static void reset_feedback(void) {
+    gp_input_force_flight(0);
     if(feedback.player)gp_input_controller_rumble(0,0);
     feedback.player=0;
 }
@@ -57,6 +58,7 @@ static void sample_feedback(int flight) {
     else if(hull<feedback.hull)gp_input_controller_rumble(50000,150);
     else if(memcmp(secondary,feedback.secondary,sizeof secondary))gp_input_controller_rumble(30000,100);
     else if(primary!=feedback.primary)gp_input_controller_rumble(14000,45);
+    gp_input_force_flight(1);
     feedback.player=player;
     feedback.hull=hull;
     feedback.primary=primary;

@@ -31,7 +31,7 @@ int main(int argc,char** argv) {
             for(;i<count;++i) {
                 const auto before=car.position;
                 auto surface=tables.roads.surface(0,before);
-                if(surface.height!=p[1]-1536 || !car.plan(tables,0,target,4000,false)||car.heading!=h)break;
+                if(surface.height!=p[1]-1536 || !car.plan(tables,0,target,4000)||car.heading!=h)break;
                 car.advance_clock(car.bucket_clock+car.interval);
                 car.bucket_clock=car.previous_clock;
                 auto delta=car.position;

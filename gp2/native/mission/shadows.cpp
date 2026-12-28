@@ -58,6 +58,8 @@ struct StencilShadows::Impl {
 #define DECL(type,name) type name=nullptr;
     GL_FUNCTIONS(DECL)
 #undef DECL
+    GLuint projected=0;
+    GLint volume_depth=-1,composite_depth=-1;
     GLuint volume=0,flat=0,fold=0,composite=0,blur=0;
     GLuint mask_fbo=0,mask_colour=0,mask_depth=0,filter_fbo[2]{},filter_texture[2]{};
     GLint volume_model=-1,flat_model=-1,volume_vp=-1,flat_vp=-1,blocker=-1;
@@ -166,6 +168,20 @@ struct StencilShadows::Impl {
            (fbo_context && (!BindFramebuffer || !BindRenderbuffer || !DrawBuffers))){
             note="required OpenGL entry points unavailable";return;
         }
+        // OpenGL 2.x can have a scene shader without FBOs or a geometry
+        // stage. Match its depth during the CPU projector's stencil and
+        // receiver draws. Fall back to ftransform for both on failure.
+        if(cpu && caps.scene_shaders && CreateProgram && CreateShader && ShaderSource && CompileShader &&
+           GetShaderiv && GetShaderInfoLog && DeleteShader && AttachShader && LinkProgram && GetProgramiv &&
+           GetProgramInfoLog && DeleteProgram && GetUniformLocation && Uniform1i) {
+            try {
+                State state(*this);
+                projected=program(shadow_shader::projected,nullptr,shadow_shader::colour,false);
+                UseProgram(projected);Uniform1i(GetUniformLocation(projected,"cityDepth"),1);
+            } catch(const std::exception& e) {
+                std::fprintf(stderr,"[shadows] %s; using original projection with CPU shadows\n",e.what());
+            }
+        }
         if(cpu && (!post || !loaded || !c.shadow_softness)){
             post=false;available=true;note="CPU projected, hard edges";return;
         }
@@ -174,10 +190,12 @@ struct StencilShadows::Impl {
             State state(*this);
             if(!cpu){
                 volume=program(shadow_shader::vertex,shadow_shader::volume,shadow_shader::solid);
+                volume_depth=GetUniformLocation(volume,"cityDepth");
                 flat=program(shadow_shader::flat,nullptr,shadow_shader::solid);
             }
             fold=program(shadow_shader::full,nullptr,shadow_shader::solid);
             composite=program(shadow_shader::receiver,nullptr,shadow_shader::composite);
+            composite_depth=GetUniformLocation(composite,"cityDepth");
             blur=program(shadow_shader::full,nullptr,shadow_shader::blur);
             if(!cpu){
             volume_model=GetUniformLocation(volume,"model");flat_model=GetUniformLocation(flat,"model");
@@ -204,13 +222,13 @@ struct StencilShadows::Impl {
                 "%, opacity "+std::to_string(c.shadow_opacity)+"%, softness "+std::to_string(c.shadow_softness)+" px";
         }catch(const std::exception& e){available=cpu;post=false;note=std::string(e.what())+(cpu?"; CPU projected, hard edges":"; shadows disabled");}
     }
-    GLuint program(const char* vs,const char* gs,const char* fs){
+    GLuint program(const char* vs,const char* gs,const char* fs,bool modern=true){
         GLuint p=CreateProgram();
         try{
             for(const auto& stage:{std::make_pair(GL_VERTEX_SHADER,vs),std::make_pair(GL_GEOMETRY_SHADER,gs),std::make_pair(GL_FRAGMENT_SHADER,fs)}){
                 if(!stage.second)continue;
                 GLuint shader=CreateShader(stage.first);const char* source=stage.second;std::string legacy;
-                if(cpu){legacy=source;legacy.replace(0,legacy.find('\n'),"#version 130");source=legacy.c_str();}
+                if(cpu && modern){legacy=source;legacy.replace(0,legacy.find('\n'),"#version 130");source=legacy.c_str();}
                 ShaderSource(shader,1,&source,nullptr);CompileShader(shader);
                 GLint ok=0;GetShaderiv(shader,GL_COMPILE_STATUS,&ok);
                 if(!ok){char log[2048]{};GetShaderInfoLog(shader,sizeof log,nullptr,log);DeleteShader(shader);throw std::runtime_error(std::string("shadow shader: ")+log);}
@@ -232,7 +250,7 @@ struct StencilShadows::Impl {
     }
     ~Impl(){
         drop_mask();for(auto& entry:sources)if(entry.second.buffer)DeleteBuffers(1,&entry.second.buffer);
-        for(GLuint p:{volume,flat,fold,composite,blur})if(p)DeleteProgram(p);
+        for(GLuint p:{projected,volume,flat,fold,composite,blur})if(p)DeleteProgram(p);
     }
     void matrix(GLint location,const Matrix& m){float f[16];for(int i=0;i<16;++i)f[i]=float(m[i]);UniformMatrix4fv(location,1,GL_FALSE,f);}
     Source& source(const WorldMesh& mesh){
@@ -519,11 +537,11 @@ struct StencilShadows::Impl {
     }
     // One caster at a time, every step in turn: the CPU projector's order on
     // OpenGL 1.4-3.1, unchanged.
-    void draw_alone(const Job& job,GLuint coverage,GLuint scene,int ns) {
+    void draw_alone(const Job& job,GLuint coverage,GLuint scene,int ns,bool city_depth) {
         glEnable(GL_SCISSOR_TEST);glScissor(job.left,job.low,job.right-job.left,job.top-job.low);
         glStencilMask(0xff);glClearStencil(0);glClear(GL_STENCIL_BUFFER_BIT);
         glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);glDisable(GL_BLEND);
-        if(shader_context)UseProgram(0);
+        if(shader_context)UseProgram(city_depth?projected:0);
         cpu_mask(*job.caster,job.receivers,job.ceiling,job.receiving,GLuint(coverage));
         if(config.shadow_softness && post)feather_job(job,scene,ns);
         glEnable(GL_SCISSOR_TEST);composite_state(coverage);composite_receivers(job);++stats.groups;
@@ -662,7 +680,7 @@ struct StencilShadows::Impl {
         std::fill(ix.marks.begin(),ix.marks.end(),0);
         return ix.candidates;
     }
-    void finish(){
+    void finish(bool city_depth){
         finished=collecting;collecting=false;if(casters.empty())return;
         // The check at the end must see only this pass's errors. Drawing earlier
         // in the session can leave one pending (the loading screen's
@@ -688,9 +706,10 @@ struct StencilShadows::Impl {
         // GL_BACK is accepted by glDrawBuffer, but older glDrawBuffers needs
         // the explicit left buffer when targeting a non-stereo window.
         const GLenum colour=state.draw?GL_COLOR_ATTACHMENT0:GL_BACK_LEFT;if(state.draw)DrawBuffers(1,&colour);
+        if(!cpu || post){UseProgram(composite);Uniform1i(composite_depth,city_depth);}
         if(!cpu){
         for(GLuint p:{volume,flat}){UseProgram(p);matrix(p==volume?volume_vp:flat_vp,view_projection);}
-        UseProgram(volume);Uniform3f(volume_eye,eye.x,eye.y,eye.z);
+        UseProgram(volume);Uniform1i(volume_depth,city_depth);Uniform3f(volume_eye,eye.x,eye.y,eye.z);
         }
         // This bottom is below every selected receiver; depth clamp closes both
         // camera clipping planes as in GP1, including a camera inside a volume.
@@ -759,7 +778,7 @@ struct StencilShadows::Impl {
         }
         const bool soft=config.shadow_softness && post;
         if(cpu) {
-            for(const auto& job:jobs)draw_alone(job,coverage,state.draw,ns);
+            for(const auto& job:jobs)draw_alone(job,coverage,state.draw,ns,city_depth);
         } else {
             // Consecutive casters whose rectangles are pairwise disjoint form
             // one group. Every scene write is scissored to its caster's
@@ -1114,7 +1133,8 @@ bool StencilShadows::begin(Vec3 eye,int distance){
 }
 StencilShadows::Pose StencilShadows::pose() const{return impl_->pose();}
 void StencilShadows::capture(const WorldMesh& m,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,bool receiver,const Pose* pose){impl_->capture(m,first,count,owner,category,origin,receiver,pose);}
-void StencilShadows::finish(){try{impl_->finish();}catch(const std::exception& e){impl_->collecting=false;impl_->available=false;impl_->note=e.what();std::fprintf(stderr,"[shadows] %s; disabled for this session\n",e.what());}}
+bool StencilShadows::supports_city_depth()const{return !impl_->cpu || impl_->projected;}
+void StencilShadows::finish(bool city_depth){try{impl_->finish(city_depth);}catch(const std::exception& e){impl_->collecting=false;impl_->available=false;impl_->note=e.what();std::fprintf(stderr,"[shadows] %s; disabled for this session\n",e.what());}}
 bool StencilShadows::cockpit_begin(double scale,int layout){return impl_->cockpit_begin(scale,layout);}
 void StencilShadows::cockpit_capture(const WorldMesh& m,unsigned first,unsigned count,bool painter,unsigned lit){impl_->cockpit_capture(m,first,count,painter,lit);}
 void StencilShadows::cockpit_finish(){try{impl_->cockpit_finish();}catch(const std::exception& e){impl_->cockpit_active=false;impl_->cockpit_failed=true;std::fprintf(stderr,"[shadows] cockpit shadows: %s; cockpit shadows disabled for this session, world shadows unchanged\n",e.what());}}

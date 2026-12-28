@@ -95,12 +95,13 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
     for (int& n:env_half)n*=256;
     const double actor_half=body.actor_half;
     int elapsed=0;
+    int immediate_hits=0;
     std::vector<int> contacted;
     while (elapsed<ticks) {
         int remaining=ticks-elapsed;
         auto hit=world.retail->sweep(world.region,pos,velocity,remaining,
                                     env_half,player.ignore_inside);
-        const auto gate=world.retail->closed_gate(world.region,pos,velocity,body.actor_half,remaining);
+        const auto gate=world.retail->gate_entry(world.region,pos,velocity,body.actor_half,remaining,player.entered_gate);
         bool gate_first=gate.tick<hit.tick;
         int next=gate_first?gate.tick:hit.tick;
         const FlightTarget* other=nullptr;
@@ -109,7 +110,7 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
             const int mode=world.retail->pair_mode(body.actor_class,player_contact_class(world,body,actor));
             if (!mode) continue;
             if (std::find(contacted.begin(),contacted.end(),actor.id)!=contacted.end()) continue;
-            const auto target=fixed(actor.position,256), speed=fixed(actor.velocity,1/velocity_scale);
+            const auto target=fixed(actor.contact_position(),256), speed=fixed(actor.velocity,1/velocity_scale);
             const auto half=fixed(add(actor.half,{actor_half,actor_half,actor_half}),256);
             CollisionVector sep,rel;
             for (int i=0;i<3;++i) {sep[i]=target[i]+speed[i]*elapsed-pos[i]; rel[i]=speed[i]-velocity[i];}
@@ -122,6 +123,7 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
             if (t<next && t<=remaining) {next=t; other=&actor;gate_first=false;}
         }
         next=std::clamp(next,0,remaining);
+        if (next>0) immediate_hits=0;
         for (int i=0;i<3;++i) pos[i]+=velocity[i]*next;
         elapsed+=next;
         if (other) {
@@ -154,6 +156,10 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
                     for (int& n:velocity)n=std::clamp(n,-10000,10000);
             }
         } else if(gate_first) {
+            // Open doors still receive entry. Closing one during a
+            // crossing must not deliver another hit to the same craft.
+            player.entered_gate=gate.shape;
+            if(world.retail->gates[gate.shape].open)continue;
             // Closed-door actor event 0x20, MAING 800ceb04. The Raptor has a
             // stronger lateral impulse. The callback touches axes on the entry face.
             const int kick=world.player_model==3483?16000:2000;
@@ -161,9 +167,31 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
                 if(gate.normal[i]>0) velocity[i]=std::min(-kick,-velocity[i]/2);
                 if(gate.normal[i]<0) velocity[i]=std::max(kick,-velocity[i]/2);
             }
+            if(world.player_model==3483 && world.math_tables) {
+                // MAING 800ceb4c and 800ced40 write the drive commands
+                // and body-relative stride state as well as world motion.
+                auto& r=player.raptor;
+                const auto basis=r.body(*world.math_tables);
+                auto apply=[&](int axis,int& command,int& speed) {
+                    int dot=0;
+                    speed=0;
+                    for(int j=0;j<3;++j) {
+                        const int n=basis[axis*3+j];
+                        dot+=n*gate.normal[j];
+                        speed+=(n*velocity[j])>>14;
+                    }
+                    if((dot>>14)>0)command=-2000;
+                    if((dot>>14)<0)command=2000;
+                };
+                apply(0,r.side_command,r.side);
+                apply(2,r.forward_command,r.forward);
+                r.speed=world.math_tables->root(r.forward*r.forward+r.side*r.side);
+            }
         } else if (hit.tick<=remaining) {
             if (hit.kind==2) player.ignore_inside=true;
             if (world.player_model!=953 && hit.shape>=1670 && hit.shape<=1672) {
+                // GAME.BIN 8012170c: breaking a post plays CRASH alone.
+                if(world.player_model==782 && !player.rhino.crash_skid)player.rhino.crash_volume=40;
                 world.retail->set_removed(world.region,hit.shape,hit.center,true);
                 if (world.player_model==3038 || world.player_model==3365) velocity[1]=std::max(0,velocity[1]);
                 continue;
@@ -173,6 +201,12 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
                 int projection=0;
                 for (int i=0;i<3;++i) projection+=forward[i]*hit.normal[i];
                 const int speed=steering::length(*world.math_tables,velocity);
+                // The Rhino's first solid impact uses the pre-bounce speed
+                // even when the angle is too shallow to damage the hull.
+                if(world.player_model==782 && !player.rhino.crash_skid) {
+                    player.rhino.crash_volume=(speed*200/10500)&255;
+                    player.rhino.crash_skid=true;
+                }
                 const int impact=(speed*256/body.damage_speed)*std::abs(projection>>14)/16384;
                 if (impact>100) player.contact_damage+=(impact-100)*body.damage_scale/156;
             }
@@ -203,9 +237,22 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
             }
             player.repeated_contacts=repeated?player.repeated_contacts+1:0;
             player.last_contact_clock=clock;
-            if (hit.tick<=0 && hit.kind!=2) {
-                for (int i=0;i<3;++i) pos[i]+=velocity[i];
-                ++elapsed;
+            if (hit.tick==0 && hit.kind!=2) {
+                if (world.player_model==3038 || world.player_model==3365) {
+                    // GAMEGYRO 8010e944 publishes velocity through 80020628.
+                    // 80020934 notifies the hull at the unchanged clock. A
+                    // second face can also be less than one tick away.
+                    if (++immediate_hits>=32) {
+                        // Stop at the last safe position if degenerate planes
+                        // keep reflecting the hull without advancing time.
+                        velocity={};
+                        break;
+                    }
+                } else {
+                    // Preserve the separate road, walker and ship responses.
+                    for (int i=0;i<3;++i) pos[i]+=velocity[i];
+                    ++elapsed;
+                }
             }
         }
     }
@@ -271,12 +318,14 @@ void Flight::dock(Vec3 point,int heading_quarter) {
     // MAING 80089a78 levels the craft and replaces its motion transform.
     // Preserve inventory, projectiles, mission statistics and the clock.
     position=point;
+    entered_gate=-1;
     velocity={};
     pitch=roll=0;
     constexpr int headings[]{0,16384,32767,-16384};
     if(heading_quarter>=0 && heading_quarter<4) yaw=headings[heading_quarter]*angle_unit;
     side_command_=throttle_=pitch_units_=pitch_rate_=turn_bank_=yaw_hold_=pitch_hold_=previous_thrust_=0;
     boosted_=false;
+    havoc_hover_={};
     venom={};venom_velocity={};venom_attitude={};venom_started=false;
     corsair={};rhino={};
     raptor.heading=std::int16_t(std::lround(yaw/angle_unit));
@@ -295,7 +344,7 @@ Vec3 Flight::forward() const {
     return craft_basis(yaw,pitch,roll).nose;
 }
 
-void Flight::step(double seconds, const FlightInput& input, const FlightWorld& world) {
+void Flight::step(double seconds, const FlightInput& input, const FlightWorld& world, GyroPass* gyro) {
     hits.clear();
     impacts.clear();
     emissions.clear();
@@ -303,19 +352,25 @@ void Flight::step(double seconds, const FlightInput& input, const FlightWorld& w
     contacts.clear();
     civilian_contacts.clear();
     contact_damage=0;
+    rhino.crash_volume=0;
+    rhino.crash_skid=false;
     if (!std::isfinite(seconds) || seconds <= 0 || hull <= 0) return;
     remainder_ += seconds;
     FlightInput current=input; // look acts on the first tick only
     while (remainder_ + 1e-10 >= step_seconds) {
         remainder_ -= step_seconds;
         project_targets(world);
-        tick(current,world);
+        tick(current,world,gyro);
         weapons(current,world);
         current.look_yaw=current.look_pitch=0;
     }
 }
 
-void Flight::tick(const FlightInput& input, const FlightWorld& world) {
+void Flight::tick(const FlightInput& input, const FlightWorld& world, GyroPass* gyro) {
+    // Scripted tracking delays the first gyro call. The player chase
+    // camera, in contrast, supplies the climb to the normal controller.
+    if(world.gyro_mode==FlightWorld::GyroMode::tracking && (inventory.vehicle==PlayerVehicle::havoc ||
+                                inventory.vehicle==PlayerVehicle::venom))return;
     if(inventory.vehicle==PlayerVehicle::corsair || inventory.vehicle==PlayerVehicle::rhino ||
        inventory.vehicle==PlayerVehicle::raptor || inventory.vehicle==PlayerVehicle::venom) {
         if(!world.math_tables) throw std::runtime_error("Missing original player trigonometry tables");
@@ -339,11 +394,15 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world) {
         const auto& tables=*world.math_tables;
         steering::Matrix m;
         if(inventory.vehicle==PlayerVehicle::venom) {
-            const int dt=20+int(venom_fields_++%5!=0);
+            const int dt=20+int(gyro_fields_++%5!=0);
             if(!venom_started) {
                 venom_attitude.yaw=std::int16_t(std::lround(yaw/angle_unit));
                 venom_basis=steering::heading_matrix(tables,venom_attitude.yaw);
-                venom_velocity.bob_start=venom_clock_;
+                if(world.gyro_mode==FlightWorld::GyroMode::direct) {
+                    auto& hover=venom_velocity.hover;
+                    if(!hover.period)hover={1758,gyro_clock_,5};
+                    hover.start=gyro_clock_;
+                }
                 venom_started=true;
             }
             // Look: the Venom's pitch is positive nose down.
@@ -355,19 +414,19 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world) {
                 command &= ~0x40u;
                 if((command&12)==12)command &= ~12u;
             }
-            venom.update(command,venom_clock_,input.hover_down && !hover_up);
+            venom.update(command,gyro_clock_,input.hover_down && !hover_up);
             venom_velocity.velocity=fixed(velocity,1/velocity_scale);
             const int vertical=venom_velocity.velocity[1];
             if(input.hover_down && !hover_up)venom_velocity.velocity[1]=0;
             venom_velocity.update(tables,venom,venom_basis,venom_attitude.pitch,venom_attitude.bank,
-                                  command,previous,venom_clock_,venom_random_);
+                                  command,previous,gyro_clock_,gyro_random_,gyro);
             if(input.hover_down) {
                 venom_velocity.velocity[1]=hover_down_velocity(vertical,hover_up,venom.grade!=3);
                 venom_velocity.saved_vertical=venom_velocity.velocity[1];
             }
-            venom_attitude.controls(command,previous,venom_clock_,dt);
+            venom_attitude.controls(command,previous,gyro_clock_,dt);
             venom_basis=venom_attitude.orient(tables,venom,venom_velocity.side_bank,venom_velocity.bank_limit,dt);
-            venom_clock_+=dt;
+            gyro_clock_+=dt;
             velocity=world_vec(venom_velocity.velocity,velocity_scale);
             m=venom_basis;
         } else if(inventory.vehicle==PlayerVehicle::corsair) {
@@ -377,7 +436,7 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world) {
             }
             corsair.look(tables,input.look_yaw,input.look_pitch);
             corsair.velocity=fixed(velocity,1/velocity_scale);
-            corsair.update(tables,command,elapsed);
+            corsair.update(tables,command,elapsed,world.relative_motion);
             velocity=world_vec(corsair.velocity,velocity_scale);
             m=corsair.basis;
         } else if(inventory.vehicle==PlayerVehicle::raptor) {
@@ -530,16 +589,16 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world) {
     Vec3 next = add(add(scale(basis.side,side),scale(basis.up,up)),scale(basis.nose,surge));
     if (input.hover_down) {
         next.y = hover_down_velocity(vertical,hover_up,throttle_ != 0);
+    } else if (!powered && world.gyro_mode==FlightWorld::GyroMode::direct) {
+        // Direct-start replays use the original PC idle phase and rounding.
+        direct_bob_ = (direct_bob_ + 21) % 1758;
+        if (std::abs(next.y) < 150)
+            next.y = std::clamp(next.y+(direct_bob_ < 879 ? 100 : -100),-150.0,150.0);
+        else next.y -= static_cast<int>(next.y)/8;
     } else if (!powered) {
-        // The original picks a new hover cycle from 1750..2261 clock units.
-        // Use the initial Mission 1 sampled period for deterministic bobbing.
-        bob_clock_ = (bob_clock_ + 21) % 1758;
-        if (std::abs(next.y) < 150) {
-            next.y = std::clamp(next.y+(bob_clock_ < 879 ? 100 : -100),-150.0,150.0);
-        } else {
-            next.y -= static_cast<int>(next.y)/8;
-        }
+        next.y = havoc_hover_.update(int(std::lround(next.y)),0,gyro_clock_,pitch_units_,0,false,gyro_random_,gyro);
     }
+    gyro_clock_+=20+int(gyro_fields_++%5!=0);
     velocity = scale(next,velocity_scale);
     move_hull(*this,world);
 

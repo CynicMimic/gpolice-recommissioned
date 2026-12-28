@@ -913,24 +913,26 @@ bool create_exclusive(const fs::path& path,const std::string& text) {
 }
 }
 
-Loaded load(const std::optional<fs::path>& explicit_path,bool use_file) {
+Loaded load(const std::optional<fs::path>& explicit_path,LoadMode mode) {
     Loaded loaded;
-    if(!use_file) {loaded.parsed.version=config_version;return loaded;}
-    std::optional<fs::path> path=explicit_path;
-    bool requested=bool(path);
+    if(mode==LoadMode::builtin) {loaded.parsed.version=config_version;return loaded;}
+    auto path=explicit_path;
     if(!path) {
-        const char* env=std::getenv("WOJ_CONFIG");
-        if(env && *env) {path=fs::path(env);requested=true;}
+        if(const char* env=std::getenv("WOJ_CONFIG");env && *env)path=fs::path(env);
     }
+    const bool requested=path.has_value();
     if(!path)path=default_path();
-    if(!path)throw std::runtime_error("Neither XDG_CONFIG_HOME nor HOME is set; pass --config PATH");
+    if(!path) {
+        if(mode==LoadMode::inspect)return loaded;
+        throw std::runtime_error("Neither XDG_CONFIG_HOME nor HOME is set; pass --config PATH");
+    }
     loaded.path=*path;
-    std::error_code ec;
-    if(!fs::exists(*path,ec)) {
+    if(!fs::exists(*path)) {
         if(requested)throw std::runtime_error("Configuration file not found: "+path->string());
+        if(mode==LoadMode::inspect)return loaded;
         if(create_exclusive(*path,std::string(default_template())))loaded.source=Source::created;
     }
-    if(fs::is_directory(*path,ec))throw std::runtime_error("Configuration path is a directory: "+path->string());
+    if(fs::is_directory(*path))throw std::runtime_error("Configuration path is a directory: "+path->string());
     if(loaded.source!=Source::created)loaded.source=Source::file;
     loaded.text=read_text(*path);
     loaded.parsed=parse(loaded.text);
@@ -939,6 +941,8 @@ Loaded load(const std::optional<fs::path>& explicit_path,bool use_file) {
 }
 
 void save_text(const fs::path& path,const std::string& expected,const std::string& text) {
+    // Controls and Screen Adjust also write this file, independently of Graphics Setup.
+    if(!parse(expected).supported)throw std::runtime_error("Unsupported configuration version.");
     std::error_code ec;
     const fs::path target=fs::is_symlink(path,ec)?fs::canonical(path):path;
     if(read_text(target)!=expected)

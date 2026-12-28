@@ -75,7 +75,7 @@ int main(int argc,char** argv) {
             std::cin>>target_speed>>order>>driver.heading>>driver.action>>driver.remaining>>driver.speed
                     >>driver.cruise>>driver.clearance;
             read(driver.position);read(target);read(driver.endpoint);
-            if(!driver.plan(tables,driver.region,target,target_speed,order==6,&traffic)) {
+            if(!driver.plan(tables,driver.region,target,target_speed,order==6?RoadOrder::attack:RoadOrder::move,&traffic)) {
                 if(op!='A')return 4;
                 std::cout<<"-1\n";continue;
             }

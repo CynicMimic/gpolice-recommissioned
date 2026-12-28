@@ -35,8 +35,16 @@ struct Guns {
     unsigned profile=0;
     std::array<unsigned,10> mounts{};
     int role=0, skill=0, next_mount=0, ready_at=0;
+    int secondary_ready_at=0; // +388 shared with EPP, independent of gun readiness at +384.
+    int missiles=0;
     bool forward_contact=false;
 };
+// 80071274 and 8007eacc. Only the guided secondary selectors use this magazine.
+inline int guided_type(unsigned profile) {
+    const unsigned selector=(profile>>4)&15;
+    return selector==5?1:selector==6?11:0;
+}
+bool guided_lock(const SteeringTables&,const Guns&,const DuelPilot&,Vector target,int now);
 struct GunRequest {
     int slot, skill, vertical_error;
     unsigned descriptor;
@@ -51,6 +59,7 @@ unsigned road_fire(const SteeringTables&,Guns&,Vector position,const Matrix&,Vec
                    unsigned spent,unsigned& seed,const std::function<bool()>& clear,const GunEmitter&,
                    Infantry* infantry=nullptr,int* heading=nullptr,int* speed=nullptr);
 unsigned fire_guns(const SteeringTables&, Guns&, Vector position,const Matrix&,Vector target,int now,
-                   unsigned spent,unsigned& seed,const std::function<bool()>& clear,const GunEmitter&);
+                   unsigned spent,const std::function<unsigned&()>& start_check,
+                   const std::function<bool()>& clear,const GunEmitter&);
 
 }

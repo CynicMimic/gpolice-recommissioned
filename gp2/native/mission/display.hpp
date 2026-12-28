@@ -27,12 +27,16 @@ void print_modes(std::ostream&, const Settings&);
 // The effective window state the game opened or switched to.
 struct WindowState {
     int monitor=0;
-    bool fullscreen=false, exclusive=false, desktop=false;
+    bool fullscreen=false;
+    int picture_w=0, picture_h=0;
     int window_w=0, window_h=0, drawable_w=0, drawable_h=0, mode_w=0, mode_h=0, refresh=0;
     std::string text() const;
 };
 
 class Window {
+    // The SDL window keeps a pointer to the requested size across Window moves.
+    struct Output;
+    std::unique_ptr<Output> output_;
     std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window_{nullptr,SDL_DestroyWindow};
     Settings settings_;
     std::vector<std::string> notes_;
@@ -47,11 +51,16 @@ class Window {
     std::optional<Preview> preview_;
     bool enter_fullscreen();
     void enter_windowed();
+    void update_picture();
 public:
     // Creates an OpenGL window, validating the request against the monitor.
     // An unavailable fixed fullscreen mode falls back to Desktop; a failed
     // Desktop fullscreen falls back to a window. Notes record each decision.
     Window(const char* title, const Settings&);
+    ~Window();
+    Window(Window&&) noexcept;
+    Window& operator=(Window&&) noexcept;
+    void swap();
     SDL_Window* get() const {return window_.get();}
     WindowState state() const;
     const std::vector<std::string>& notes() const {return notes_;}

@@ -74,7 +74,7 @@ struct CollisionData {
     mutable int boundary_region=-1;
     int cross_gate(int region,CollisionVector position) const;
     void set_gates(int source,int destination,bool open) const;
-    CollisionHit closed_gate(int region,CollisionVector pos,CollisionVector velocity,int actor_half,int ticks) const;
+    CollisionHit gate_entry(int region,CollisionVector pos,CollisionVector velocity,int actor_half,int ticks,int& entered) const;
     void set_gate_occupancy(int source,int ordinal,bool occupied) const;
     // 0 excludes the pair, 1 requires overlap, 2 includes contact.
     int pair_mode(unsigned first,unsigned second) const;

@@ -174,17 +174,24 @@ struct Pilot {
     Goal story3() const {
         const auto& s=game.scenario;
         // Objective 1: disable bombers 14 and 15 (group 131) with EPP (slot 4);
-        // destroying either fails it (events 10/13).
+        // destroying either fails it (event 13).
         if(!fired(s,16)) for(int id:{14,15}) {
             const auto& a=actor(id);
             if(a.active && !a.disabled && s.waypointActor()==id) {Goal g{id,Task::fight};g.secondary_only=true;return g;}
         }
-        // Objective 2: stop the stolen hardware: destroying or disabling any of
-        // 9-12 (or escorts 5-8) arms event 42 (events 29-40).
+        // Event 42 needs four stops. Prefer the bombers once they appear.
+        // Event 41 fails on a bomber kill, so keep using EPP until rearm.
         if(fired(s,17) && !fired(s,42)) {
-            int best=-1;double r=1e18;
-            for(int id:{9,10,11,12})if(actor(id).active && range(id)<r){r=range(id);best=id;}
-            if(best>=0)return {best,Task::fight};
+            for(int first:{5,9}) {
+                int best=-1;
+                for(int id=first;id<first+4;++id) {
+                    const auto& a=actor(id);
+                    if(!a.active || a.disabled || a.hull<=0 || a.position.y<0)continue;
+                    if(best<0 || range(id)<range(best))best=id;
+                }
+                if(best>=0) {Goal g{best,Task::fight};g.secondary_only=true;return g;}
+            }
+            return {56,Task::move};
         }
         // Objective 3: land on the airbase pad (marker 43, event 43 needs
         // +-9000 vertically) to rearm; ignore threats on the way.

@@ -23,6 +23,7 @@ struct RoadMap {
     std::array<std::array<std::uint8_t,48>,114> lanes{};
     std::array<std::array<std::uint8_t,4>,114> junctions{};
     static RoadMap load(const std::filesystem::path&);
+    int camera_region(Point eye) const;
     Surface surface(int region,Point p) const;
     int lane(Surface surface,Point p,int candidate) const;
     static int target_direction(Point destination, Point position);
@@ -35,7 +36,10 @@ struct RoadMap {
 namespace woj::mission {
 struct SteeringTables;
 struct RoadTraffic;
+// Current MAING road command, after the MoveCarFast and Patrol wrappers.
+enum class RoadOrder { move, attack, patrol, fast, catch_up };
 struct RoadDriver {
+    static constexpr int lost_lane=20;
     using Point=RoadMap::Point;
     bool active=false,unhandled=false,ambient=false,flying=false;
     int region=0,heading=0,yaw=0,action=1,remaining=0,cruise=0,speed=0,interval=0;
@@ -45,7 +49,8 @@ struct RoadDriver {
     bool approaching=false,admitted=false;
     Point position{},fraction{},velocity{},endpoint{};
     bool begin(const RoadMap&,int region,Point spawn,int angle,int profile_speed,int ride_height,int now);
-    bool plan(const SteeringTables&,int region,Point target,int target_speed,bool attacking,const RoadTraffic* traffic=nullptr);
+    bool plan(const SteeringTables&,int region,Point target,int target_speed,
+              RoadOrder order=RoadOrder::move,const RoadTraffic* traffic=nullptr);
     bool sample(const SteeringTables&,Point& next);
     void advance_clock(int now);
 };

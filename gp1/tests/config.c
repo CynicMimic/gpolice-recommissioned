@@ -5,12 +5,51 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-static void check_error(GPConfig *config,const char *text,const char *expected) {
-    GPConfig original=*config;char name[]="/tmp/gp-config-XXXXXX",error[512];
-    int fd=mkstemp(name);assert(fd>=0);FILE *f=fdopen(fd,"w");assert(f);
-    fputs(text,f);assert(!fclose(f));assert(gp_config_read(config,name,error,sizeof error)<0);
-    assert(strstr(error,expected));assert(!memcmp(config,&original,sizeof original));assert(!unlink(name));
+static void check_bytes(GPConfig *config, const char *bytes, size_t length, const char *expected) {
+    GPConfig original = *config;
+    char name[] = "/tmp/gp-config-XXXXXX", error[512];
+    int fd = mkstemp(name);
+    assert(fd >= 0);
+    FILE *f = fdopen(fd, "wb");
+    assert(f);
+    assert(fwrite(bytes, 1, length, f) == length);
+    assert(!fclose(f));
+    if (expected) {
+        assert(gp_config_read(config, name, error, sizeof error) < 0);
+        assert(strstr(error, expected));
+        assert(!memcmp(config, &original, sizeof original));
+    } else {
+        assert(!gp_config_read(config, name, error, sizeof error));
+    }
+    assert(!unlink(name));
 }
+
+static void check_error(GPConfig *config, const char *text, const char *expected) {
+    check_bytes(config, text, strlen(text), expected);
+}
+
+static void check_line_boundaries(void) {
+    GPConfig config;
+    gp_config_defaults(&config);
+    const char hidden[] = "[Native]\nConfigVersion=2\0ignored\n";
+    check_bytes(&config, hidden, sizeof hidden - 2, "line 2: native INI contains a NUL byte");
+    check_bytes(&config, hidden, sizeof hidden - 1, "line 2: native INI contains a NUL byte");
+
+    const char prefix[] = "\xef\xbb\xbf[Native]\r\nConfigVersion=2\r\n[Bloom]\r\nEnabled=TrUe ;";
+    char text[sizeof prefix + 512];
+    memcpy(text, prefix, sizeof prefix - 1);
+    size_t start = sizeof prefix - 1 - strlen("Enabled=TrUe ;");
+    for (size_t length = 510; length <= 511; ++length) {
+        size_t end = start + length;
+        memset(text + sizeof prefix - 1, 'x', end - (sizeof prefix - 1));
+        text[end] = '\n';
+        for (size_t newline = 0; newline <= 1; ++newline) {
+            check_bytes(&config, text, end + newline, length == 510 ? NULL : "line 4: line too long");
+            assert(!strcmp(gp_config_string(&config, "Bloom", "Enabled"), "true"));
+        }
+    }
+}
+
 static void hud_case(const char *options,int remastered,int intensity){
     char name[]="/tmp/gp-hud-config-XXXXXX",error[512];int fd=mkstemp(name);assert(fd>=0);
     FILE *f=fdopen(fd,"w");assert(f);fprintf(f,"[Native]\nConfigVersion=1\n[HUD]\n%s",options);assert(!fclose(f));
@@ -31,6 +70,11 @@ static void controller_file(const char *options,const char *profile,int enabled,
 }
 int main(int argc,char **argv) {
     controller_file("","modern",1,5120);
+    controller_file("[Controller]\nForceFeedback=true\nForceStrengthPercent=100\n","modern",1,5120);
+    GPConfig force;gp_config_defaults(&force);
+    assert(!gp_config_int(&force,"Controller","ForceFeedback"));
+    assert(gp_config_int(&force,"Controller","ForceStrengthPercent")==50);
+    check_error(&force,"[Native]\nConfigVersion=2\n[Controller]\nForceStrengthPercent=101\n","invalid value");
     controller_file("[Controller]\nVibration=false\n","modern",1,5120);
     controller_file("[Controller]\nEnabled=false\nProfile=modern\n","modern",0,5120);
     controller_file("[Controller]\nEnabled=true\n[ControllerBindings]\nFire=y\n","custom",1,8000);
@@ -55,6 +99,7 @@ int main(int argc,char **argv) {
         assert(!gp_config_set(&c,"Native","OpenGLVersion","1.4",e,sizeof e));
         assert(!gp_config_validate_opengl(&c,e,sizeof e));
     }
+    check_line_boundaries();
     assert(argc==2);GPConfig config;char error[512];gp_config_defaults(&config);
     assert(gp_config_int(&config,"Bloom","Enabled")==1&&gp_config_int(&config,"Bloom","Strength")==35);
     check_error(&config,"[Native]\nConfigVersion=1\n[Bloom]\nStrength=101\n","Strength");

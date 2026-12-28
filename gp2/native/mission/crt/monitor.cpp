@@ -9,9 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -21,7 +19,6 @@ double now_seconds() {
     using Clock=std::chrono::steady_clock;
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
 }
-constexpr char handoff[]="WOJ_CRT_HANDOFF";
 constexpr int room_width=5546,room_height=2382;
 constexpr char vertex[]=R"(#version 130
 out vec2 coord;
@@ -124,32 +121,12 @@ struct RestoreGL {
 };
 }
 
-void MonitorCamera::restore(double now) {
-    const char* text=std::getenv(handoff);
-    if(!text)return;
-    std::istringstream in(text);
-    unsetenv(handoff);
-    int mode;
-    double elapsed;
-    gp_crt_state saved{};
-    bool skipped=false;
-    if(in>>mode>>saved.seen_movie>>saved.from>>saved.to>>saved.environment_from
-         >>saved.environment_to>>saved.duration>>elapsed>>skipped &&
-       mode>=GP_CRT_MENU && mode<=GP_CRT_GAME && saved.duration>=0 && saved.duration<=1 &&
-       elapsed>=0 && elapsed<=1 && saved.from>=0 && saved.from<=1 && saved.to>=0 && saved.to<=1 &&
-       saved.environment_from>=0 && saved.environment_from<=1 && saved.environment_to>=0 && saved.environment_to<=1) {
-        saved.mode=static_cast<gp_crt_mode>(mode);
-        saved.initialized=1;saved.started=now-elapsed;
-        state_=saved;skipped_=skipped;
-    }
-}
 gp_crt_view MonitorCamera::frame(gp_crt_mode mode,int w,int h) {
     const double now=now_seconds();
-    // Account for a blocking cold import or exec between the last visible menu
+    // Account for a blocking cold import between the last visible menu
     // frame and the first decoded frame, including an interrupted menu zoom.
     if(state_.initialized && mode!=state_.mode)state_.started+=now-last_time_;
     last_time_=now;
-    if(!state_.initialized)restore(last_time_);
     if(!state_.initialized || mode!=state_.mode) {
         // --menu skips the startup films. A movie chosen from Database is a later film.
         if(mode==GP_CRT_MOVIE && state_.initialized && state_.mode!=GP_CRT_LOADING)state_.seen_movie=1;
@@ -166,14 +143,6 @@ gp_crt_view MonitorCamera::frame(gp_crt_mode mode,int w,int h) {
     return view;
 }
 bool MonitorCamera::animating() const {return gp_crt_animating(&state_,last_time_);}
-void MonitorCamera::pass_to_next_route(bool skipped) const {
-    if(!state_.initialized){unsetenv(handoff);return;}
-    std::ostringstream out;
-    out<<std::setprecision(12)<<int(state_.mode)<<' '<<state_.seen_movie<<' '<<state_.from<<' '<<state_.to
-       <<' '<<state_.environment_from<<' '<<state_.environment_to<<' '<<state_.duration
-       <<' '<<std::clamp(last_time_-state_.started,0.,state_.duration)<<' '<<skipped;
-    setenv(handoff,out.str().c_str(),1);
-}
 
 struct Monitor::Resources {
     GLuint composite=0,blur=0,vao=0,source=0,room=0,glow[2]{},fbo[2]{};

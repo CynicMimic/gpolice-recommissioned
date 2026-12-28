@@ -23,6 +23,12 @@ struct RhinoMotion {
     int weight=0,front_grip=0,rear_grip=0,turn_rate=0,wheel=0,brake=0;
     int heading=0,ground=1,clearance=0,surface_roll=0,surface_pitch=0;
     int body_pitch=0,body_roll=0,air_pitch=0,air_roll=0,force=0, wheel_spin=0;
+    // Sound only. Preserve the brake onset across fields without consuming
+    // random draws from the driving, collision or mission controllers.
+    int skid_state=0,skid_fields=0,skid_pitch=0;
+    unsigned skid_seed=1;
+    int crash_volume=0;
+    bool crash_skid=false;
 
     Matrix body(const SteeringTables&) const;
     void update(const SteeringTables&,unsigned pad,int elapsed,const std::array<RoadProbe,3>& ground_samples);

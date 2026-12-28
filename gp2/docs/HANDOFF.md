@@ -1,5 +1,7 @@
 # Public source handoff
 
+**29 December 2026 · Source update.** Rebuild [the native players](../README.md#build-the-native-player), then follow the [Mission 2 check](DEBUG-TOOLS.md#mission-2-seek). From clip field 115, pause and skip five seconds without Home. After seeking, the bar should read 365 and the simulation should match field 406 for the field-41 recording. The [Linux checks](DEVELOPMENT.md#mission-2-seek) cover the new source and Mission 8 walls. Repeat the skip with the original Windows recording, check more GPU drivers and try a custom map with a partial wall overlap. See the [GPed steps](GPED.md#timer-order) after rebuilding.
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · Presentation.** Both development branches include the artwork. Use the existing Beta 2 sound options. [Build and prepare](../README.md#build-the-native-player), check [the manifests](../../shared/PRESENTATION.md), then run `./GPed --check-install`. The old missing-artwork notes describe earlier revisions. [Checks](DEVELOPMENT.md#presentation-20261226). Further testing should cover other GPU drivers, audio devices and upgrades from user-modified installations.
 

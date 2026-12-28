@@ -1,5 +1,9 @@
 # G-Police: Recommissioned
 
+**29 December 2026 · Linux controls and display.** After [building](BUILDING.md), run `python3 scripts/play_native.py --check` to validate the selected settings and remove `--check` to play. The [launcher](docs/NATIVE-CONFIG.md#launcher-validation) checks existing profiles before use. A fixed fullscreen resolution now scales the picture within the [current desktop](docs/GRAPHICS-MENU.md#desktop-safe).
+
+In **Options → Controls → Gamepad**, select a supported stick and enable [Force feedback](docs/FORCE-FEEDBACK.md) for weapon and impact forces. It starts off with strength set to 50%. Vibration remains a separate option. These settings normally live in `build/GPoliceNative.ini`.
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · HD artwork included.** After [preparing your disc and building](BUILDING.md), start `python3 scripts/play_native.py`. New profiles use **Options → Graphics Setup → HUD → HD** and **Menus → Recommissioned**. The separate [Beta 2 sound pack](../gp2/tools/beta2/INSTALL.md) remains optional. Without it the game plays the original disc sounds. Your existing settings stay in `build/GPoliceNative.ini` unless you pass `--config`. [Verify the files](BUILDING.md#menu-artwork-and-crt). The 18 December account below describes the earlier public checkout.
 

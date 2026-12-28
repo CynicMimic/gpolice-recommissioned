@@ -49,6 +49,17 @@ Vector breakaway(const SteeringTables& t,const DuelPilot& self,bool ground,unsig
     return point;
 }
 }
+bool guided_lock(const SteeringTables& t,const Guns& guns,const DuelPilot& self,Vector target,int now) {
+    if(!guided_type(guns.profile) || !guns.missiles || guns.skill!=3 || now<guns.secondary_ready_at)return false;
+    const auto delta=relative(target,self.position);
+    const int range=weighted_range(delta,16);
+    if(range<=40000 || range>=150000)return false;
+    const auto direction=normalized(t,delta);
+    int dot=0;
+    for(int i=0;i<3;++i)dot+=direction[i]*self.orientation[6+i];
+    return std::int16_t(dot>>14)>=0x376e;
+}
+
 DuelDecision duel(const SteeringTables& t,DuelPilot& self,DuelPilot& target,bool mutual,
                   int clock,int lead,unsigned& seed) {
     DuelDecision action;
@@ -265,7 +276,7 @@ unsigned road_fire(const SteeringTables& t,Guns& guns,Vector position,const Matr
     return result;
 }
 unsigned fire_guns(const SteeringTables& tables,Guns& guns,Vector position,const Matrix& frame,
-                   Vector target,int now,unsigned spent,unsigned& seed,
+                   Vector target,int now,unsigned spent,const std::function<unsigned&()>& start_check,
                    const std::function<bool()>& clear,const GunEmitter& emit) {
     if (!(guns.mounts[0]&3) || spent==((guns.profile>>18)&1023) || now<guns.ready_at) return 0;
     auto delta=relative(target,position);
@@ -285,6 +296,9 @@ unsigned fire_guns(const SteeringTables& tables,Guns& guns,Vector position,const
     if (!(sector & (guns.profile>>12) & 63)) return 0;
     const int forward_interval=guns.skill==3?200:guns.skill==2?(transport?350:275):(transport?550:350);
     const int aimed_interval=guns.skill==3?300:guns.skill==2?(transport?550:425):550;
+    // 8007e278 is reached only after the cooldown, range, sight and
+    // sector checks. One roll starts the entire pass across the mounts.
+    auto& seed=start_check();
     const int error=next_random(seed)%300-150;
     unsigned fired=0;
     bool rotate=false;

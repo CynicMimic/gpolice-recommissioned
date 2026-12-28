@@ -14,7 +14,7 @@ int main(int argc,char** argv) try {
     FlightWorld world;
     world.retail=&city.collision;
     world.weapon_assets=WeaponAssets::load(assets/"player-weapons.bin");
-    for(int desc:{14,15}) {
+    for(auto [desc,paired]:{std::pair{14,false},std::pair{15,false},std::pair{14,true}}) {
         Scenario scenario(files.script,files.objectives,files.profiles,&world);
         for(auto& a:scenario.actors)a.active=false;
         const int owner=scenario.player_id;
@@ -31,6 +31,12 @@ int main(int argc,char** argv) try {
         Scenario::Round shot{{0,1000000,0},{0,0,spec.speed*1040./256},spec.lifetime/1040.,owner};
         shot.launch_clock=15;shot.type=spec.type;shot.damage=spec.damage;shot.weapon=spec.weapon;shot.phase=spec.phase;
         shot.actor_half=spec.half;shot.wall_half=spec.wall_half;shot.collision_class=0x800;shot.world_contact=false;
+        // With a registered target the same trajectory must pass the
+        // nearer actor and reach the selected one.
+        if(paired) {
+            shot.paired_target=ids[1];
+            std::swap(ids[0],ids[1]);
+        }
         auto& rounds=const_cast<std::vector<Scenario::Round>&>(scenario.rounds());rounds.push_back(shot);
         int hits=0,expiry=0;
         for(int f=0;f<30;++f) {
@@ -51,6 +57,6 @@ int main(int argc,char** argv) try {
         if(hits!=expected || expiry!=(desc==15) || !rounds.empty())throw std::runtime_error("Incorrect termination or penetration");
         for(int i=0;i<2;++i)if(scenario.actors[ids[i]].hull!=10000-(i<expected?spec.damage:0))
             throw std::runtime_error("Incorrect damage");
-        std::cout<<"type "<<spec.type<<" ordered hits "<<hits<<" expiry events "<<expiry<<"\n";
+        std::cout<<"type "<<spec.type<<(paired?" paired":"")<<" ordered hits "<<hits<<" expiry events "<<expiry<<"\n";
     }
 } catch(const std::exception& error){std::cerr<<error.what()<<"\n";return 1;}

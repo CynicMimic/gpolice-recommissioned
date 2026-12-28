@@ -26,6 +26,8 @@ static const Option pad_options[]={
     {"Device","Controller","Device",0,0,0},{"Layout","Controller","Profile",0,0,0},
     {"Gamepad input","Controller","Enabled",0,1,1},{"Invert pitch","Controller","InvertPitch",0,1,1},
     {"Vibration","Controller","Vibration",0,1,1},
+    {"Force feedback","Controller","ForceFeedback",0,1,1},
+    {"Force strength (%)","Controller","ForceStrengthPercent",0,100,5},
     {"Stick dead zone","Controller","StickDeadzone",0,30000,256},
     {"Look speed","Controller","StickCountsPerSecond",50,2000,50}
 };

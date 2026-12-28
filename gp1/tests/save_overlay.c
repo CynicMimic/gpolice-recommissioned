@@ -29,9 +29,24 @@ static void write_host(const char *p,const char *s){FILE*f=fopen(p,"w");assert(f
 static void expect_host(const char *p,const char *s){char b[256]={0};FILE*f=fopen(p,"r");assert(f);assert(fread(b,1,sizeof b-1,f)==strlen(s));assert(!strcmp(b,s));fclose(f);}
 static void path(char *out,size_t n,const char *root,const char *rel){assert(snprintf(out,n,"%s/%s",root,rel)<(int)n);}
 static void remove_fixture(const char *p){struct stat st;assert(!lstat(p,&st));if(S_ISDIR(st.st_mode)){DIR*d=opendir(p);assert(d);struct dirent*e;while((e=readdir(d))){if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;char q[2048];path(q,sizeof q,p,e->d_name);remove_fixture(q);}closedir(d);assert(!rmdir(p));}else assert(!unlink(p));}
-struct preserved{char path[1024];struct stat before;const char *contents;};
-static struct preserved preserved[16];static size_t preserved_count;
-static void remember(const char *p,const char *contents){struct preserved *x=&preserved[preserved_count++];snprintf(x->path,sizeof x->path,"%s",p);assert(!lstat(p,&x->before));x->contents=contents;}
+struct preserved {
+    char path[2048];
+    struct stat before;
+    const char *contents;
+};
+static struct preserved preserved[16];
+static size_t preserved_count;
+
+static void remember(const char *p, const char *contents) {
+    assert(preserved_count < sizeof preserved / sizeof preserved[0]);
+    struct preserved *entry = &preserved[preserved_count++];
+    size_t length = strlen(p);
+    assert(length < sizeof entry->path);
+    memcpy(entry->path, p, length + 1);
+    assert(!lstat(entry->path, &entry->before));
+    entry->contents = contents;
+}
+
 static void verify_originals(void){for(size_t i=0;i<preserved_count;i++){struct preserved*x=&preserved[i];struct stat st;assert(!lstat(x->path,&st));assert(st.st_dev==x->before.st_dev&&st.st_ino==x->before.st_ino&&st.st_mode==x->before.st_mode&&st.st_size==x->before.st_size&&st.st_mtim.tv_sec==x->before.st_mtim.tv_sec&&st.st_mtim.tv_nsec==x->before.st_mtim.tv_nsec);if(x->contents)expect_host(x->path,x->contents);}}
 int main(void){
     char fixture[]="/tmp/gp-save-overlay-XXXXXX",base[1024],save[1024],originals[1024],p[2048],q[2048],cfg[2048],resolved[2048];

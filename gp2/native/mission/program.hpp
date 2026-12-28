@@ -16,6 +16,8 @@ struct Event {
     bool armed = false;
     double due = 0;
     bool fired = false;
+    bool executing = false; // PAL status -2 during nested action lists.
+    std::uint64_t timer_order = 0;
 };
 struct Program {
     int player = -1;

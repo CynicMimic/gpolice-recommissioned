@@ -53,6 +53,18 @@ struct PairedLaserTurret {
     int burst=0,search_delay=3000;
     bool release_target=false;
     static constexpr int period=750;
+    // The row 8 child still traverses while waiting for a parent to
+    // supply a target. 800aec78..800aee50 also resets its search delay.
+    void search(int elapsed,unsigned& seed) {
+        release_target=false;
+        yaw=std::int16_t(yaw+yaw_rate*elapsed);
+        pitch=std::int16_t(pitch+pitch_rate*elapsed);
+        if(search_delay>0) {search_delay-=period;return;}
+        search_delay=3000;
+        const int desired=steering::next_random(seed)%18000-15000;
+        yaw_rate=steering::next_random(seed)%100-50;
+        pitch_rate=(desired-pitch)/3000;
+    }
     int update(int elapsed,int target_yaw,int target_pitch,int range) {
         release_target=false;
         if(!elapsed)return 0;

@@ -18,7 +18,7 @@ struct CorsairMotion {
     int forward_accel=0, mode=0, drive_start=0, drive_release=-1000;
     int previous_pad=0, clock=0, normalizations=0;
     bool started=false;
-    void update(const SteeringTables&, unsigned pad, int elapsed);
+    void update(const SteeringTables&, unsigned pad, int elapsed, const Vector& relative_motion = {});
     // The first game's direct mouse and stick look (docs/CONTROLS.md): turn
     // about the craft's up axis and pitch about its right axis, in 65536-a-turn
     // units, positive right and nose up. Leaves rates and velocity alone.

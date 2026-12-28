@@ -26,6 +26,7 @@ public:
     };
     MainMenu(const std::filesystem::path&,campaign::Profile&,display::Settings&,controls::Settings&,Host);
     void open(const std::string& page="root");
+    void show_error(std::string message);
     void begin_debrief(Session&,const std::string& kind,int number);
     void begin(const std::string& text,const std::string& kind,int number);
     int craft(const std::string& kind,int number) const {return briefing_models_.at({kind,number}).model;}
@@ -91,6 +92,5 @@ private:
     int count() const;
     int database_count() const;
     std::string database_label(int i) const;
-    void show_error(std::string message);
 };
 }

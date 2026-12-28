@@ -1,4 +1,4 @@
-"""Prepare the selected preflight voice or world in a child of the live SDL player."""
+"""Prepare one catalogue, briefing, world or film for the live SDL player."""
 import argparse
 import fcntl
 import json
@@ -48,21 +48,37 @@ def prepare_voice(cue, menu, kind, number):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=('catalogue','briefing','world'))
+    parser.add_argument('phase', choices=('catalogue','briefing','world','prefetch','video'))
     parser.add_argument('menu', type=Path)
-    parser.add_argument('kind', choices=('story','bonus'))
+    parser.add_argument('kind', choices=('story','bonus','movie','attract'))
     parser.add_argument('number', type=int)
     args = parser.parse_args()
-    if not 1 <= args.number <= (30 if args.kind=='story' else 15):
+    if args.phase == 'prefetch':
+        if args.kind != 'movie':
+            parser.error('only scripted movies can be prepared in the background')
+        os.nice(5)
+        args.phase = 'world'
+    if args.phase == 'video':
+        if args.kind != 'movie' or args.number not in (0, 9, 10, 11, 12):
+            parser.error('invalid PAL film')
+    elif args.kind in ('movie', 'attract') and args.phase != 'world':
+        parser.error('scripted movies only have a world')
+    elif not 1 <= args.number <= {'story': 30, 'bonus': 15, 'movie': 8, 'attract': 4}[args.kind]:
         parser.error('mission outside the PAL catalogue')
     cue = Path(os.environ.get('WOJ_CUE', DEFAULT_CUE)).resolve()
     def cancel(*_):
         raise SystemExit(130)
     signal.signal(signal.SIGTERM, cancel)
-    if args.phase == 'catalogue':
+    if args.phase == 'video':
+        from video_assets import prepare_video
+        out = prepare_video(cue, ROOT / '.local/native-video', args.number)
+    elif args.phase == 'catalogue':
         from menu_assets import prepare_menu, prepare_pal_caption
         from font_assets import prepare_fonts
-        out = prepare_menu(cue, args.menu.parent)
+        cache = args.menu.parent if args.menu != Path('.') else Path(os.environ.get('WOJ_MENU_CACHE', ROOT / '.local/native-menu'))
+        if not cache.is_absolute():
+            raise ValueError('WOJ_MENU_CACHE must be absolute')
+        out = prepare_menu(cue, cache)
         prepare_pal_caption(cue, out)
         prepare_fonts(cue, out)
         out = campaign_menu(out)

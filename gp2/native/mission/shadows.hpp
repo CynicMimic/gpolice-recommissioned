@@ -32,7 +32,8 @@ public:
     Pose pose() const;
     void capture(const WorldMesh&,unsigned first,unsigned count,std::uint64_t owner,int category,Vec3 origin,
                  bool receiver=true,const Pose* pose=nullptr);
-    void finish();
+    bool supports_city_depth() const;
+    void finish(bool city_depth=false);
     // Cockpit shadows (docs/SHADOWS.md#cockpit-shadows). At Medium and above
     // (Setting 3-5) the frame's casters other than the player darken the
     // cockpit where it lies in their column. Call after finish() and after the

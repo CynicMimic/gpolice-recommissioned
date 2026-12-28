@@ -56,6 +56,7 @@ constexpr ActionInfo actions[action_count]={
     {"DemoBar","DemoBar","Show demo bar"},{"DemoBack","DemoBack","Seek backward"},
     {"DemoForward","DemoForward","Seek forward"},{"DemoStart","DemoStart","Seek to start"},
     {"DemoEnd","DemoEnd","Seek to end"},{"DemoPointer","DemoPointer","Demo pointer"},
+    {"QuickSave","QuickSave","Quicksave"},{"QuickLoad","QuickLoad","Quickload"},
 };
 // The first game's keys with no action in this game. A copied first-game
 // [Keyboard], [MouseBindings] or [PadMap] line is reported and ignored.
@@ -135,6 +136,8 @@ Settings make_defaults() {
     set(Quit,SDL_SCANCODE_Q,0,5);               // Back, on the pause panel
     set(SaveGame,SDL_SCANCODE_F6,0,10);
     set(LoadGame,SDL_SCANCODE_F9,0,11);
+    set(QuickSave,s.bindings[SaveGame].key,0,0);
+    set(QuickLoad,s.bindings[LoadGame].key,0,0);
     return s;
 }
 
@@ -166,6 +169,12 @@ bool first_game_key(std::string_view key) {
 } // namespace
 bool conflicting_bindings(Action a,Action b) {
     if(a==b)return false;
+    // Only the corresponding campaign shortcut can safely overlap. In
+    // particular the bumpers already strafe in flight on the Modern pad.
+    if(a==QuickSave || a==QuickLoad || b==QuickSave || b==QuickLoad) {
+        if(b==QuickSave || b==QuickLoad)std::swap(a,b);
+        return !((a==QuickSave && b==SaveGame) || (a==QuickLoad && b==LoadGame));
+    }
     // Debug tools form their own context, as in the first game's Control
     // Setup; the free-camera movement keys only act while the camera flies,
     // when the craft's controls are suspended.
@@ -363,6 +372,10 @@ Parsed parse(std::string_view text) {
         }
         from[*action][column]=e.line;
     }
+    // Older profiles have no quick bindings. Resolve their existing actions
+    // first, so adding a shortcut never steals a flight or camera control.
+    for(Action a:{QuickSave,QuickLoad})
+        if(!from[a][0])s.bindings[a].key=SDL_SCANCODE_UNKNOWN;
     // One input per context: a later duplicate is unbound, as the first game
     // moves an input to the action it was last assigned to.
     for(int column=0;column<3;++column)
@@ -384,6 +397,12 @@ Parsed parse(std::string_view text) {
                 else if(column==1)x.mouse=0;
                 else x.pad=0;
             }
+    for(Action a:{QuickSave,QuickLoad})if(!from[a][0]) {
+        auto key=s.bindings[a==QuickSave?SaveGame:LoadGame].key;
+        for(int i=0;i<action_count;++i)
+            if(s.bindings[i].key==key && conflicting_bindings(a,Action(i)))key=SDL_SCANCODE_UNKNOWN;
+        s.bindings[a].key=key;
+    }
     return out;
 }
 

@@ -8,6 +8,12 @@ inline steering::Vector dome_corridor(const CollisionGate& gate) {
     point[1]+=10240;point[heading&1?0:2]+=heading>=2?-229376:229376;
     return point;
 }
+// MAING 80098328. Crossing tests shrink the vertical extent by 1000.
+inline steering::Vector dome_corridor_half(const CollisionGate& gate) {
+    steering::Vector half{gate.width*32768,31480,gate.width*32768};
+    half[((gate.yaw+8192)>>14)&1 ? 0 : 2]=65536;
+    return half;
+}
 inline int raptor_gate_region(const std::vector<CollisionGate>& gates,int region,steering::Vector position,
                               const steering::Matrix& body) {
     for(auto it=gates.rbegin();it!=gates.rend();++it) {

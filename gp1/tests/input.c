@@ -93,6 +93,8 @@ static void check_rumble(int mapped) {
     assert(index<gp_pad_devices(devices,16));
     GPConfig config;gp_config_defaults(&config);
     assert(!gp_config_set(&config,"Controller","Device",devices[index].id,NULL,0));
+    /* Enabling stick forces must leave ordinary rumble devices alone. */
+    assert(!gp_config_set(&config,"Controller","ForceFeedback","true",NULL,0));
     gp_input_controller_configure(&config);
     gp_input_controller_actions(1,0);
     push_key(SDL_KEYDOWN,SDL_SCANCODE_F9);

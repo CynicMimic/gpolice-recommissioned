@@ -8,6 +8,7 @@
 #include "field_of_view.hpp"
 #include "player_input.hpp"
 #include <deque>
+#include <functional>
 
 namespace woj::mission {
 class Session {
@@ -21,6 +22,8 @@ class Session {
     CollisionData scene_collision_;
     FlightWorld collision_;
     Asteroids asteroids_;
+    SpaceDust orbital_dust_; // fixed 4:3 simulation, independent of presentation and interpolation
+    void advance_dust(const SceneView&);
     DrawableResidue drawable_residue_;
     bool loading_drawables_=false;
     AsteroidPlayer asteroid_player(const steering::Vector& drift) const;
@@ -29,25 +32,30 @@ class Session {
     size_t next_message_=0;
     std::deque<MissionMessage> pending_;
     std::optional<std::string> pending_training_;
+    std::array<bool,5> skip_training_{}; // per PlayerVehicle, scoped to this flight
     std::vector<bool> was_destroyed_;
     int radio_fields_=0, last_pad_=0, engine_pan_=16;
     double presentation_extent_=1; // Hor+ factor of the current display; 1 keeps the original 4:3 behavior
     bool gameplay_follows_display_=false; // [Display] GameplayView = auto
-    // Hor+ factor of the view used by gameplay decisions: the displayed one with
-    // GameplayView = auto, otherwise 1 (the original PAL 4:3 view).
-    double gameplay_extent() const {return gameplay_follows_display_?presentation_extent_:1;}
+    // AI callback rates and random draws during the introduction depend on
+    // the PAL frustum. Keep the chosen display width for rendering throughout.
+    bool use_display_view() const {
+        return gameplay_follows_display_ && !scenario.scriptedCamera() && scenario.entry==Scenario::Entry::none;
+    }
+    double gameplay_extent() const {return use_display_view()?presentation_extent_:1;}
     int fov_degrees_=0; // [Camera] FOVDegrees; 0 is the PAL projection (field_of_view.hpp)
     CivilianRange civilian_range_{}; // [Camera] ExtendCivilianRange
     int civilian_sight_=100000;
     display::TrafficDensity traffic_density_=display::TrafficDensity::high;
     int difficulty_=1;
-    std::string demo_identity(bool entry,bool collisions) const;
     bool play_entry_=false;
+    struct EntryGoals {int distance,height,tilt; int resume_at=0;} entry_goals_{};
     void advance_entry(bool skip);
+    void finish_entry(bool skip,int now);
     std::filesystem::path assets_dir_; // for a handover vehicle's player-weapons-MODEL.bin
     int initial_player_model_=0;
-    double presentation_fov() const {return scenario.cinematic?1:fov_scale(fov_degrees_,collision_.space);}
-    double gameplay_fov() const {return gameplay_follows_display_?presentation_fov():1;}
+    double presentation_fov() const {return scenario.scriptedCamera()?1:fov_scale(fov_degrees_,collision_.space);}
+    double gameplay_fov() const {return use_display_view()?presentation_fov():1;}
     void reset(bool briefing);
     void enter_region(int region);
     void messages();
@@ -55,7 +63,7 @@ class Session {
     void transfer_player();
     void update_radar(const SceneView&);
     void scene_audio(steering::Vector eye,steering::Vector right);
-    void restore_effects(unsigned clock);
+    void restore_effects(unsigned clock,const GyroPass* gyro);
 public:
     Scenario scenario;
     Flight flight;
@@ -90,18 +98,20 @@ public:
     // The weapons editor: write ammunition counters (slot, value), keeping the
     // HUD's cannon and seeker counts in step, as a rearm does.
     void set_ammunition(const std::vector<std::pair<int,int>>& slots);
-    // Identifies the mission and the settings that change its simulation, so a
-    // recording is only played back where it can reproduce.
-    std::string simulation_identity() const {return demo_identity(play_entry_,collision_.civilian_ship_collisions);}
+    // Version 1 journals include the mission title and simulation settings.
+    std::string simulation_identity() const;
     bool compatible_demo(const std::string& identity) const;
-    // Select the recorded entry and contact rules, including when restoring live play.
+    bool compatible_quick(const std::string& identity) const;
+    // Can only restore into this session, while it is still alive.
+    std::function<void()> capture_flight();
+    // Apply before restart, both for playback and to restore the live flight.
     void select_demo_entry(const std::string& identity);
     // Display-only: widescreen side areas receive effects the original view
     // rejects (docs/DISPLAY.md). Never alters simulation or original effects.
     void set_presentation_extent(double extend) {presentation_extent_=extend>1?extend:1;}
     // GameplayView = auto: AI drawable flags and cadence, targeting and scans,
     // asteroid-field fragment lifetime and the civilian spawn cone follow the
-    // displayed Hor+ view instead of the 4:3 one. No effect at 4:3 or in movies.
+    // displayed Hor+ view instead of the 4:3 one. Held at PAL during mission entry and movies.
     void set_gameplay_follows_display(bool follow) {gameplay_follows_display_=follow;}
     // [Camera] FOVDegrees (0 = PAL projection). Presentation, and gameplay with GameplayView = auto.
     void set_civilian_collisions(bool enabled) {collision_.civilian_ship_collisions=enabled;}

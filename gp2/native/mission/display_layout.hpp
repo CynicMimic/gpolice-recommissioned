@@ -79,14 +79,10 @@ inline ViewRect fit_canvas_rect(int w,int h,double x0,double y0,double x1,double
     return {int(std::lround(left)),int(std::lround(h-top-fh)),int(std::lround(fw)),int(std::lround(fh))};
 }
 
-// Database movies rendered in engine show canvas rows 37..216 (see Renderer::frame).
-inline constexpr double cinematic_top=37, cinematic_bottom=217;
+// Scripted movies retain the PAL vertical projection. Renderer::frame
+// draws the two masks across the widened view, just like an entry fly-in.
 inline DisplayLayout cinematic_layout(int w,int h) {
-    DisplayLayout l;
-    l.output={0,0,w,h};
-    l.frame=fit_canvas_rect(w,h,0,cinematic_top,320,cinematic_bottom);
-    l.scene=l.frame;
-    return l;
+    return widescreen_layout(w,h);
 }
 
 // The PAL intro and ending videos are 320x192 pictures drawn at canvas (3,31).

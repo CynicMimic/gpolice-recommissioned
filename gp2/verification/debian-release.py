@@ -136,6 +136,49 @@ def check_installer(lib, upload, media, work):
     print("Renamed raw images, stale CUEs, ISO import, invalid media, four sound combinations and corrupt ZIP passed")
 
 
+def check_pc_presentation(first, master):
+    """Check the packaged preparation command and the five runtime files."""
+    script = (first / "scripts/prepare-dev.sh").read_text().splitlines()
+    manifest = first / "presentation.sha256"
+    require("bash scripts/prepare-presentation.sh" not in script, "Setup requires private PC artwork")
+    check = "sha256sum --check presentation.sha256"
+    if not manifest.exists() and not (first / "scripts/prepare-presentation.sh").exists():
+        legacy = "848ba3967ea38e95933a623496a999d251cb44133456cc3540027d0319168b48"
+        require(checksum(first / "scripts/prepare-dev.sh") == legacy, "Missing PC presentation manifest")
+        return  # Original Beta 2 payload
+    require(manifest.is_file() and script.count(check) == 1, "Missing PC presentation validation")
+    files = ("assets/menus/GPoliceMenus.bin", "assets/monitor/GPoliceMonitor.bin",
+             "assets/monitor/GPoliceMonitor.motion", "assets/fonts/GPoliceMenuFonts.bin",
+             "assets/hud/GPoliceHUD.bin")
+    expected = [f"{checksum(master / name)}  {name}" for name in files]
+    require(manifest.read_text().splitlines() == expected, "Unexpected PC presentation manifest")
+    subprocess.run(["sha256sum", "--check", "presentation.sha256"], cwd=first, check=True)
+
+
+def check_runtime_files(source):
+    """Check the candidate's required data and reject stray private files."""
+    checkout = Path(__file__).resolve().parents[2]
+    check_pc_presentation(source / "gp1", checkout / "gp1")
+    second = source / "gp2"
+    ui = second / "tools/release-ui.sha256"
+    require(checksum(ui) == checksum(checkout / "gp2/tools/release-ui.sha256"), "Stale artwork list")
+    artwork = {line.split(maxsplit=1)[1] for line in ui.read_text().splitlines()}
+    require(len(artwork) == 12, "Artwork inventory")
+    for name in ("native/mission/surface_classes.txt", "verification/native-rhino-audio.cpp",
+                 "verification/campaign/partial/story-07-rhino.pad"):
+        require(checksum(second / name) == checksum(checkout / "gp2" / name), f"Stale {name}")
+    for game in ("gp1", "gp2"):
+        base = source / game
+        track = f".local/subtitles/{game}.en.gps"
+        allowed = {track}
+        if game == "gp2":
+            allowed.update(artwork)
+        require({str(p.relative_to(base)) for p in (base / ".local").rglob("*") if p.is_file()} == allowed,
+                f"Unexpected or missing {game} runtime files")
+        require(checksum(base / track) == checksum(checkout / game / track), f"Stale {game} subtitle pack")
+    subprocess.run(["sha256sum", "-c", ui], cwd=second, check=True)
+
+
 def verify(upload, media=None):
     package, = upload.glob("*.deb")
     expected = {"INSTALL.md", "SHA256SUMS", package.name, "install-beta-2.sh",
@@ -174,10 +217,7 @@ def verify(upload, media=None):
             require(not (set(p.parts) & {".git", "__pycache__", "play-saves", "play-runs", "oem-disc", "data-view-v2"}), str(p))
             require(p.suffix.lower() not in {".iso", ".cue", ".exe", ".rdt", ".rdi", ".mpg", ".gpn", ".sav", ".wojsave"}, str(p))
             require(p.name not in ("woj-native-mission", "gpolice-native") and not p.name.startswith("recomp_00"), str(p))
-        ui = second / "tools/release-ui.sha256"
-        artwork = {line.split(maxsplit=1)[1] for line in ui.read_text().splitlines()}
-        require({str(p.relative_to(second)) for p in (second / ".local").rglob("*") if p.is_file()} == artwork and len(artwork) == 12, "Artwork inventory")
-        subprocess.run(["sha256sum", "-c", ui], cwd=second, check=True)
+        check_runtime_files(source)
         require(not (source / "gp1/assets/audio").exists(), "GP1 sound in main package")
         require(json.loads((second / "assets/audio/index.json").read_bytes())["archives"] == {}, "Default sound selection")
         require(not list((second / "assets/audio").glob("*.zip")), "GP2 sound in main package")

@@ -12,6 +12,7 @@
 
 namespace woj::mission {
 namespace {
+constexpr int label_height=8, row_gap=1, row_step=label_height+row_gap;
 struct Glyph { int x,y,w; };
 Glyph lookup(unsigned char c) {
     // Original packed 4910 font. Each row begins on an eight-pixel scanline.
@@ -105,45 +106,61 @@ void Renderer::label(const std::string& text,float x,float y) const {
     for(unsigned char c:fonts::cells(text)) {
         if(c!=' ') {
             const Glyph g=remastered_fonts_?Glyph{8*(c%16),8*(c/16),6}:lookup(c);
-            if(outlines)hud_letter(c,id,x,y,g.w,8,g.x,g.y,g.w,8);
+            if(outlines)hud_letter(c,id,x,y,g.w,label_height,g.x,g.y,g.w,label_height);
             else {
-                const float u=g.x/size,v=g.y/size,r=(g.x+g.w)/size,b=(g.y+8)/size;
+                const float u=g.x/size,v=g.y/size,r=(g.x+g.w)/size,b=(g.y+label_height)/size;
                 glTexCoord2f(u,v);glVertex2f(x,y);glTexCoord2f(r,v);glVertex2f(x+g.w,y);
-                glTexCoord2f(r,b);glVertex2f(x+g.w,y+8);glTexCoord2f(u,b);glVertex2f(x,y+8);
+                glTexCoord2f(r,b);glVertex2f(x+g.w,y+label_height);glTexCoord2f(u,b);glVertex2f(x,y+label_height);
             }
         }
         x+=label_advance(c);
     }
     if(!outlines){glEnd();scene_gl::disable(GL_TEXTURE_2D);}
 }
-float Renderer::paragraph(const std::string& content,float x,float y,float width) const {
+Renderer::WrappedParagraph Renderer::wrap_paragraph(const std::string& content,float width) const {
+    WrappedParagraph result;
     std::istringstream paragraphs(controls(content,button_names_));
     std::string source;
     while (std::getline(paragraphs,source)) {
         std::istringstream words(source);std::string word,row;
         float used=0;
+        auto finish_row=[&] {
+            result.width=std::max(result.width,used);
+            result.rows.push_back(row);
+            row.clear();used=0;
+        };
         while (words>>word) {
             const float width_word=label_width(word);
-            if (!row.empty() && used+label_advance(' ')+width_word>width) {label(row,x,y);row.clear();y+=9;used=0;}
+            if (!row.empty() && used+label_advance(' ')+width_word>width) finish_row();
             if (!row.empty()) {row+=' ';used+=label_advance(' ');}
             if(width_word<=width) {row+=word;used+=width_word;continue;}
             // A device can supply a single binding name wider than the panel.
             for(unsigned char c:fonts::cells(word)) {
                 const float step=label_advance(c);
-                if(!row.empty() && used+step>width) {label(row,x,y);row.clear();y+=9;used=0;}
+                if(!row.empty() && used+step>width) finish_row();
                 row+=char(c);used+=step;
             }
         }
-        label(row,x,y);y+=9;
+        finish_row();
     }
+    return result;
+}
+float Renderer::draw_rows(const WrappedParagraph& text,float x,float y) const {
+    for(const auto& row:text.rows) {label(row,x,y);y+=row_step;}
     return y;
+}
+float Renderer::paragraph(const std::string& content,float x,float y,float width) const {
+    return draw_rows(wrap_paragraph(content,width),x,y);
 }
 std::vector<std::array<float,4>> Renderer::panel_item_boxes(const Panel& p) const {
     std::vector<std::array<float,4>> out;
     // The rows the PAL-pad hints use on each panel.
     float x=48,y=194;
     if(p.screen==Screen::briefing) {x=22;y=218;}
-    else if(p.screen==Screen::training) {x=39;y=182;}
+    else if(p.screen==Screen::training) {
+        if(!p.tutorial_ready())return out;
+        x=39;y=182;
+    }
     else if(p.screen!=Screen::pause && p.screen!=Screen::result) return out;
     const float left=x,right=p.screen==Screen::briefing?296:p.screen==Screen::training?281:272;
     const float bottom=y;
@@ -256,7 +273,7 @@ void Renderer::panel(float x,float y,float w,float h,float text_gain) const {
     // Interface halo: the panel and its border stay dark, the text glows.
     scene_gl::interface_emission(0);
     if(text_gain==SceneShader::menu_gain)glColor4f(0,0,0,Panel::menu_opacity);
-    else glColor4f(.008f,.018f,.014f,.91f);
+    else glColor4f(.008f,.018f,.014f,Panel::radio_opacity);
     rect(x,y,w,h);
     glColor3f(.2f,.46f,.08f);
     line(x,y,x+w,y);line(x+w,y,x+w,y+h);line(x+w,y+h,x,y+h);line(x,y+h,x,y);
@@ -331,7 +348,7 @@ void Renderer::urban_radar(const UrbanRadar& radar) const {
                 rect(x-1,y-1,3,3);
             }
         }
-        glColor3ub(colour[0],colour[1],colour[2]);rect(x,y,1,1);
+        hud_instruments::ink(colour[0],colour[1],colour[2]);rect(x,y,1,1);
         if(mark.selected || mark.prop || mark.objective) {
             if(mark.selected)glColor3ub(255,255,255);
             else glColor4ub(128,mark.prop?128:0,mark.prop?0:128,128);
@@ -393,7 +410,7 @@ void Renderer::flight_instruments(const Scenario& sc,const Flight& f,const Panel
                                        p.target_hit.age(pal_clock(p.elapsed_fields)));
         scene_gl::disable(GL_TEXTURE_2D);scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glBegin(GL_LINES);
         for(auto it=lines.rbegin();it!=lines.rend();++it) {
-            glColor4f(it->colour[0]/255.f,it->colour[1]/255.f,it->colour[2]/255.f,.5f);
+            hud_instruments::ink(it->colour[0],it->colour[1],it->colour[2],.5f);
             glVertex2f(space?(it->x0+9)*320.f/512:it->x0,space?it->y0-1:it->y0);
             glVertex2f(space?(it->x1+9)*320.f/512:it->x1,space?it->y1-1:it->y1);
         }
@@ -408,14 +425,14 @@ void Renderer::flight_instruments(const Scenario& sc,const Flight& f,const Panel
             for(int i=0;i<f.armament.lock_count;++i)if(f.armament.locked[i]==target.id) {
                 const auto at=fov_point(target.x,target.y,true);
                 const auto box=starburst_box(at[0],at[1],f.armament.clock-f.armament.locked_at[i]);
-                glColor4f(box.red/255.f,0,0,.5f);glBegin(GL_LINE_LOOP);
+                hud_instruments::ink(box.red,0,0,.5f);glBegin(GL_LINE_LOOP);
                 vertex(box.x,box.y);vertex(box.x+box.width,box.y);
                 vertex(box.x+box.width,box.y+box.height);vertex(box.x,box.y+box.height);glEnd();
             }
         }
         glBegin(GL_QUADS);
         for(int i=0;i<f.armament.lock_count;++i) {
-            const auto dot=starburst_dot(i);glColor4f(dot.red/255.f,0,0,.5f);
+            const auto dot=starburst_dot(i);hud_instruments::ink(dot.red,0,0,.5f);
             vertex(dot.x,dot.y);vertex(dot.x+dot.width,dot.y);
             vertex(dot.x+dot.width,dot.y+dot.height);vertex(dot.x,dot.y+dot.height);
         }
@@ -442,7 +459,7 @@ void Renderer::flight_instruments(const Scenario& sc,const Flight& f,const Panel
             }
             scene_gl::disable(GL_TEXTURE_2D);scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glBegin(GL_LINES);
             for(auto it=lines.rbegin();it!=lines.rend();++it) {
-                glColor4f(it->colour[0]/255.f,it->colour[1]/255.f,it->colour[2]/255.f,.5f);
+                hud_instruments::ink(it->colour[0],it->colour[1],it->colour[2],.5f);
                 glVertex2f(space?(it->x0+9)*320.f/512:it->x0,space?it->y0-1:it->y0);
                 glVertex2f(space?(it->x1+9)*320.f/512:it->x1,space?it->y1-1:it->y1);
             }
@@ -485,14 +502,27 @@ void Renderer::hud(const Scenario& sc,const Flight& f,const Panel& p,bool colour
         draw();
         if(intensity>0)phosphor_.draw(textures_.at(-1).name,intensity,draw);
     };
-    if(!sc.cinematic && f.view_mode!=5 && !p.hud_hidden)
+    // A mission can take the camera again after deployment. PAL draws
+    // the radio panel (including credits) over that shot without instruments.
+    const bool scripted=sc.scriptedCamera();
+    if(!scripted && f.view_mode!=5 && !p.hud_hidden)
         layer([&]{flight_instruments(sc,f,p);});
-    if(f.view_mode!=5 && !p.radio.empty() && p.screen==Screen::flight && !p.hud_hidden) {
-        panel(84,67,164,40,SceneShader::hud_gain);
+    if((scripted || f.view_mode!=5) && !p.radio.empty() && p.screen==Screen::flight && !p.hud_hidden) {
+        // Four rows fit between the radar and sight. Give longer calls more
+        // width first, then grow upward to keep the sight clear.
+        constexpr float pad_x=8,pad_y=4,radar_bottom=68,sight_top=111;
+        auto text=wrap_paragraph(p.radio,148);
+        if(text.rows.size()>4)text=wrap_paragraph(p.radio,228);
+        const float width=2*std::ceil(text.width/2);
+        const float height=2*pad_y+text.rows.size()*row_step-row_gap;
+        const float x=160-width/2;
+        const float centred=std::floor((radar_bottom+sight_top-height)/2);
+        const float top=std::max(pad_y,std::min(centred,sight_top-height));
+        panel(x-pad_x,top,width+2*pad_x,height,SceneShader::hud_gain);
         layer([&] {
             scene_gl::interface_emission(SceneShader::hud_gain);
             glColor3f(.88f,.91f,.87f);
-            paragraph(p.radio,93,80,148);
+            draw_rows(text,x,top+pad_y);
         });
     }
     // MAING 80109448..801094c4: in end state 4 the original blinks this caption
@@ -511,7 +541,15 @@ void Renderer::hud(const Scenario& sc,const Flight& f,const Panel& p,bool colour
         if(p.items.empty())label(p.hints.briefing,22,218);else panel_items(p);
         break;
     case Screen::training:
-        panel(28,51,264,149);paragraph(p.tutorial,39,64,242);if(p.items.empty())label(p.hints.training,39,182);else panel_items(p);
+        if(!p.tutorial_ready()) {
+            const float phase=float(p.tutorial_clock)/Panel::tutorial_stage;
+            const float w=std::max(1.f,264*std::min(phase,1.f));
+            const float h=std::max(1.f,149*(phase-1));
+            panel(160-w/2,125.5f-h/2,w,h);
+            break;
+        }
+        panel(28,51,264,149);paragraph(p.tutorial,39,64,242);
+        if(p.items.empty())label(p.hints.training,39,182);else panel_items(p);
         break;
     case Screen::pause:
     case Screen::result: {

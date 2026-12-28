@@ -58,6 +58,9 @@ def compile_gp2(k,p,changes,stage,sector_skies=None):
         if rid in changes:(out/f"{rid}.bin").write_bytes(changes[rid][0])
     (out/"mission.txt").write_text(f'{p["title"]}\n{k.script_id} {k.objective_id}\n',encoding="utf-8")
     if p["logic"]=="custom":
+        # Version 1 uses the campaign player without custom-map.txt. Its
+        # authored conditions still use the editor's quarter-second ticks.
+        (out/"gped-conditions").touch()
         (out/"briefing.txt").write_text(p["briefing"],encoding="utf-8")
         (out/"debrief.txt").write_text(p["title"]+"\n",encoding="utf-8")
     # Geometry also depends on class-6 MOB replacements. Any edited placement

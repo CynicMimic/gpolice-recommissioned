@@ -1,5 +1,6 @@
 #include "../src/render/native_render.h"
 #include <assert.h>
+#include "../../shared/fullscreen.h"
 #include <stdio.h>
 
 static void fit(gp_render_phase phase,int width,int height,int ex,int ey,int ew,int eh){
@@ -7,6 +8,12 @@ static void fit(gp_render_phase phase,int width,int height,int ex,int ey,int ew,
     assert(x==ex&&y==ey&&w==ew&&h==eh);
 }
 int main(void){
+    SDL_Rect desktop=gp_picture_rect(1920,1200,3840,2160);
+    assert(desktop.x==192&&desktop.y==0&&desktop.w==3456&&desktop.h==2160);
+    double mx=1920,my=1080;
+    assert(gp_picture_point(1920,1200,3840,2160,&mx,&my)&&mx==960&&my==600);
+    mx=191.5;my=1080;
+    assert(!gp_picture_point(1920,1200,3840,2160,&mx,&my));
     gp_render_options options={0,0,GP_RENDER_NEAREST,1,0,0,GP_RENDER_ASPECT_16_10};
     assert(gp_render_configure(&options));fit(GP_RENDER_GAME,3200,2000,0,0,3200,2000);
     options.aspect=GP_RENDER_ASPECT_16_9;assert(gp_render_configure(&options));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../shared/fullscreen.h"
 #include "../../../shared/subtitle_s1.h"
 #include <SDL.h>
 #include <array>
@@ -64,7 +65,7 @@ public:
             }
         }
         int w,h;
-        SDL_GL_GetDrawableSize(window,&w,&h);
+        gp_picture_size(window,&w,&h);
         if(w>0 && h>0)s1_draw(w,h);
     }
 };

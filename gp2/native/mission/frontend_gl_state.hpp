@@ -5,6 +5,34 @@
 namespace woj::frontend {
 using ActiveTexture=void(APIENTRY*)(GLenum);
 using UseProgram=void(APIENTRY*)(GLuint);
+// Draw on the window even when interrupted world setup has an offscreen draw
+// target bound. Preserve its FBO independently from the fixed-function state.
+struct WindowTarget {
+    using Bind=void (APIENTRY*)(GLenum,GLuint);
+    Bind bind=nullptr;
+    GLenum target=GL_DRAW_FRAMEBUFFER;
+    GLint previous=0,read=0;
+    explicit WindowTarget(bool also_read=false) {
+        const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        if((version && version[0]>='3') || SDL_GL_ExtensionSupported("GL_ARB_framebuffer_object")) {
+            bind=reinterpret_cast<Bind>(SDL_GL_GetProcAddress("glBindFramebuffer"));
+            if(bind) {
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&previous);
+                if(also_read)glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+                if(read)bind(GL_READ_FRAMEBUFFER,0);
+            }
+        } else if(SDL_GL_ExtensionSupported("GL_EXT_framebuffer_object")) {
+            bind=reinterpret_cast<Bind>(SDL_GL_GetProcAddress("glBindFramebufferEXT"));
+            target=GL_FRAMEBUFFER_EXT;
+            if(bind)glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&previous);
+        }
+        if(bind && previous)bind(target,0);
+    }
+    ~WindowTarget() {
+        if(previous)bind(target,GLuint(previous));
+        if(read)bind(GL_READ_FRAMEBUFFER,GLuint(read));
+    }
+};
 struct FixedFunctionOverlay {
     ActiveTexture active=reinterpret_cast<ActiveTexture>(SDL_GL_GetProcAddress("glActiveTexture"));
     UseProgram use_program=reinterpret_cast<UseProgram>(SDL_GL_GetProcAddress("glUseProgram"));

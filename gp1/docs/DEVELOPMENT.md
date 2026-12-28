@@ -1,5 +1,20 @@
 # G-Police: Recommissioned development record
 
+<a id="source-20261229"></a>
+## 29 December 2026 · Source build and controls
+
+Built the public source update following `f9d396e` with locally prepared PC OEM v1.19.2 translation units, tables and runtime. The original executable SHA-256 was `7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25`. The Linux x86-64 player SHA-256 was `2b45203c3b8fb322c6d5e8a1b2b993a6a33270b76e08d5a23cb88aeabbe2a031`, identical to the previously built player. The force test SHA-256 was `1bc47d94041a463c81a72d53cb923a3f5a62035cf114f17bdac96b0c21223467`.
+
+From the prepared source root, with a private home and settings, offscreen display and silent audio, ran the following commands using a fresh build directory.
+
+```sh
+cmake -S gp1 -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build "$build" --parallel 4 --target force-test input-test config-test gpolice-native
+ctest --test-dir "$build" --output-on-failure -R '^(native-stick-forces|launcher-configuration|input-events|native-configuration)$'
+```
+
+All four tests passed, including simulated controller events, focus loss, device changes, [stick effects](FORCE-FEEDBACK.md) and six [launcher profile cases](NATIVE-CONFIG.md#launcher-validation). The [PC presentation staging check](../../gp2/verification/test-pc-presentation.py) also passed with prepared artwork. No live mission input or physical stick was used in these source checks. Verify force direction on hardware and [fullscreen scaling](NATIVE-RENDERER.md#desktop-safe) on the target desktop.
+
 <a id="presentation-20261226"></a>
 ## 26 December 2026 · HD artwork on both development branches
 

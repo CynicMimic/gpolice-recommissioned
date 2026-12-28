@@ -1,9 +1,39 @@
 #include "debug_tools.hpp"
+#include <algorithm>
+#include <cerrno>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <unistd.h>
 using namespace woj::debug;
+
+// Only this check executable links the wrapper. Let the real temporary
+// file receive a short write before simulating an exhausted destination.
+namespace {
+ssize_t remaining=-1;
+bool exhausted=false;
+template<typename Save>
+bool out_of_space(ssize_t bytes,Save save) {
+    exhausted=false;
+    remaining=bytes;
+    try {save();}
+    catch(const std::runtime_error&) {
+        remaining=-1;
+        return exhausted;
+    }
+    remaining=-1;
+    return false;
+}
+}
+extern "C" ssize_t __real_write(int,const void*,size_t);
+extern "C" ssize_t __wrap_write(int fd,const void* data,size_t count) {
+    if(remaining<0 || !count)return __real_write(fd,data,count);
+    if(!remaining){exhausted=true;errno=ENOSPC;return -1;}
+    auto n=__real_write(fd,data,std::min(count,size_t(remaining)));
+    if(n>0)remaining-=n;
+    return n;
+}
+
 int main() {
     int checks=0;
     auto check=[&](bool b,const char* m){if(!b)throw std::runtime_error(m);++checks;};
@@ -51,8 +81,43 @@ int main() {
     const auto blocked=dir/"blocked";std::filesystem::create_directory(blocked);
     bool failed=false;try{write_save(blocked,s);}catch(const std::exception&){failed=true;}
     check(failed && std::filesystem::is_directory(blocked),"unwritable destination preserved");
+    const auto empty_slot=dir/"empty.wojsave";
+    check(out_of_space(7,[&]{write_save(empty_slot,s);}) && !std::filesystem::exists(empty_slot),
+          "partial first save not published");
+    const auto backup=path.string()+".bak";
+    check(out_of_space(7,[&]{write_save(path,s);}) &&
+          save_text(read_save(path))==save_text(second) && save_text(read_save(backup))==encoded,
+          "partial backup leaves both generations intact");
+    check(out_of_space(ssize_t(save_text(second).size())+7,[&]{write_save(path,s);}) &&
+          save_text(read_save(path))==save_text(second) && save_text(read_save(backup))==save_text(second),
+          "full destination after backup leaves two copies of the current slot");
+    const auto quick=dir/"story-6.wojquick";
+    QuickFlight q;
+    q.checkpoint="start";q.journal.mission="key";q.journal.title="Live Export";
+    q.journal.identity="Live Export | traffic 2";
+    q.journal.entries.push_back({{},0,1.0,80,{{1,12}}});
+    write_quick(quick,q);
+    check(read_quick(quick).journal.entries.back().ammo==q.journal.entries.back().ammo,"field zero and pending editor change");
+    check(out_of_space(7,[&]{write_quick(quick,q);}) && read_quick(quick).checkpoint=="start",
+          "partial quicksave preserves the existing checkpoint");
+    q.journal.entries.front().in.hover_down=true;
+    q.journal.entries.push_back({{},1,1.5,90,{}});
+    q.journal.clip_end=1;q.checkpoint="next";
+    write_quick(quick,q);
+    check(demo_text(read_quick(quick).journal)==demo_text(q.journal) && read_quick(quick).checkpoint=="next","quicksave overwrite");
+    q.journal.entries.front().in.pause=true;
+    failed=false;try{write_quick(quick,q);}catch(const std::exception&){failed=true;}
+    check(failed && read_quick(quick).checkpoint=="next","bad journal leaves the previous quicksave intact");
+    failed=false;try{read_save(quick);}catch(const std::exception&){failed=true;}
+    check(failed,"a quicksave cannot be used as a campaign slot");
+    std::ofstream(quick,std::ios::app)<<"x";
+    failed=false;try{read_quick(quick);}catch(const std::exception&){failed=true;}
+    check(failed && save_text(read_save(path))==save_text(second),"damage rejected, campaign intact");
+    write_save(path,s);
+    check(save_text(read_save(path))==encoded && save_text(read_save(backup))==save_text(second),
+          "campaign retry after freeing space");
     int temporary=0;for(const auto& f:std::filesystem::directory_iterator(dir))if(f.path().string().find(".tmp-")!=std::string::npos)++temporary;
     check(temporary==0,"no failed-write temporary leftovers");
     std::filesystem::remove_all(dir);
-    std::cout<<checks<<" campaign save checks passed\n";
+    std::cout<<checks<<" campaign and quicksave checks passed\n";
 }

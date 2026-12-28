@@ -1,5 +1,14 @@
 # Direct native renderer
 
+<a id="desktop-safe"></a>
+## Fixed fullscreen presentation · 26 December 2026
+
+[main.c](../src/main.c) opens a desktop fullscreen window. [graphics_menu.c](../src/graphics_menu.c) attaches the selected size. [fullscreen.h](../../shared/fullscreen.h) takes the actual drawable for Desktop and windows, and the requested picture when it fits in fullscreen. A smaller drawable temporarily takes precedence. In fixed fullscreen `gp_render_info.drawable_width` and `drawable_height` now describe this render target. This keeps projection, effects, movies, the HUD and native captures at the requested resolution.
+
+[native_render.c](../src/render/native_render.c) scales the completed framebuffer in its final OpenGL blit. The [legacy renderer](../src/render/legacy_render.inc) draws directly into the lower left of the backbuffer. The [queue](../src/render/render_queue.inc) carries that frame's source size to the GL owner, which uses the [shared compatibility pass](../../shared/fullscreen_gl.h). It copies the picture into a reusable texture and draws it once with linear sampling. Old contexts without arbitrary texture sizes use padded powers of two. The texture belongs to the context. Allocation failure logs a warning and subsequent legacy frames use Desktop. [CMake](../CMakeLists.txt) links the renderer and its independent fixtures with the player's existing GL library.
+
+Both paths centre the largest rectangle with the selected proportions and clear spare space to black. Equal sizes need no enlargement. PC captions still draw at output size after the picture. The host supplies drawable coordinates to `native_graphics_point`, which removes the margins and scaling before the existing CRT or flat viewport mapping. [Source checks](DEVELOPMENT.md#source-20261229)
+
 <a id="texture-tags"></a>
 ## Texture tags and the tagged-draw hook · 15 December 2026
 

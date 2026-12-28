@@ -158,7 +158,7 @@ void driving_case(Row& row,const SteeringTables& tables) {
     d.clearance=row.read();d.position=row.vector();
     const auto target=row.vector();
     d.endpoint=row.vector();
-    expect(d.plan(tables,0,target,target_speed,command==6),true,"road continuation");
+    expect(d.plan(tables,0,target,target_speed,command==6?RoadOrder::attack:RoadOrder::move),true,"road continuation");
     expect(d.heading,row.read(),"lane heading");
     expect(d.action,row.read(),"lane action");
     expect(d.remaining,row.read(),"lane phase");
@@ -306,7 +306,7 @@ void gun_case(Row& row,const SteeringTables& t) {
     int slots=row.read();
     for (int i=0;i<slots;++i) g.mounts.at(i)=row.read<unsigned>();
     int los=row.read(),expected_count=row.read(),queries=0,shots=0;
-    const auto fired=fire_guns(t,g,origin,frame,target,clock,spent,seed,
+    const auto fired=fire_guns(t,g,origin,frame,target,clock,spent,[&]() -> unsigned& {return seed;},
         [&]() {++queries;return los==1;},
         [&](const GunRequest& ask) {
             ++shots;

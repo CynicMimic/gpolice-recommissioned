@@ -180,9 +180,13 @@ void CorsairMotion::look(const SteeringTables& t,int yaw,int pitch) {
     if(pitch)rotate_rows(t,basis,1,2,-pitch,false);
 }
 
-void CorsairMotion::update(const SteeringTables& t,unsigned pad,int elapsed) {
+void CorsairMotion::update(const SteeringTables& t,unsigned pad,int elapsed,const Vector& relative_motion) {
     clock+=elapsed;
-    local=apply_matrix(basis,velocity,false);
+    // GP3DSP 800bdc18 and 800be5a4. Damping and thrust operate relative
+    // to the moving sector. Collision and movement use world velocity.
+    Vector relative=velocity;
+    for(int j=0;j<3;++j)relative[j]-=relative_motion[j];
+    local=apply_matrix(basis,relative,false);
     for(int j=0;j<3;++j) {
         local[j]=local[j]*(j==2?1020:900)/1024;
         if(std::abs(local[j])<15)local[j]=0;
@@ -212,6 +216,7 @@ void CorsairMotion::update(const SteeringTables& t,unsigned pad,int elapsed) {
         local[1]=accelerate_side(local[1],rates[2]-rates[1]);
     }
     velocity=apply_matrix(basis,local,true);
+    for(int j=0;j<3;++j)velocity[j]+=relative_motion[j];
     const int yaw=(pad&1) ? -1 : (pad&2) ? 1 : 0;
     const int pitch=(pad&0x1000) ? -1 : (pad&0x400) ? 1 : 0;
     const bool assisted=(pad&3)==1 || (pad&3)==2;
@@ -245,8 +250,59 @@ void CorsairMotion::update(const SteeringTables& t,unsigned pad,int elapsed) {
 
 #include "vehicle_gyro.hpp"
 namespace woj::mission {
+void GyroPass::finish(unsigned& seed,int view,bool boost,bool venom,unsigned enabled) {
+    // 80110014. Each enabled light consumes a draw, also in the cockpit.
+    for(unsigned i=0;i<glow.size();++i) {
+        if(!(enabled & (1u<<i))) {glow[i]=0;continue;}
+        const int value=steering::next_random(seed);
+        glow[i]=boost?128+value%25:64+(value&15);
+    }
+    exhaust=view!=2 && clock>2000;
+    if(exhaust) {
+        // The remaster draws continuous plumes. Preserve the original random
+        // calls for their offsets and angles, independent of graphics settings.
+        for(int i=0;i<5;++i)steering::next_random(seed); // 80110234 or 80110350
+        for(int i=0;i<3;++i)steering::next_random(seed); // 80110528
+        if(venom) {
+            steering::next_random(seed); // 80110654 or 8011074c
+            steering::next_random(seed);
+        }
+    }
+    if(renewal) {
+        renewal->select(seed);
+        renewal=nullptr;
+    }
+}
+
+void GyroHover::select(unsigned& seed) {
+    period=(steering::next_random(seed)&511)+1750;
+    strength=(steering::next_random(seed)&31)+5;
+}
+
+int GyroHover::update(int velocity,int command,int clock,int pitch,int pad,bool rise,unsigned& seed,
+                      GyroPass* pass) {
+    // 801119f8. Damping takes precedence over renewal. The new cycle
+    // supplies its first impulse on the following call, even at startup.
+    if(!command) {
+        if(std::abs(velocity)>=150)velocity-=velocity/8;
+        else if(clock-start>period) {
+            start=clock;
+            if(pass)pass->renewal=this;
+            else select(seed);
+        } else command=clock-start>period/2?-strength:strength;
+    }
+    if(command || rise) {
+        if(command>0 || (pad&64))velocity+=100;
+        else if(command<0)velocity-=100;
+        velocity=(8192-std::min(8192,std::abs(pitch)))*velocity/8192;
+        const int cap=(clock-start>period || (pad&64))?6096:150;
+        velocity=std::clamp(velocity,-cap,cap);
+    }
+    return velocity;
+}
+
 void VenomVelocity::update(const SteeringTables& t,const VenomActuators& a,const steering::Matrix& basis,
-                          int pitch,int& bank,int pad,int previous_pad,int clock,unsigned& seed) {
+                          int pitch,int& bank,int pad,int previous_pad,int clock,unsigned& seed,GyroPass* pass) {
     const bool rise=(pad&64) || (pad&12)==12;
     auto approach=[](int value,int target,int step) {
         return value+std::clamp(target-value,-step,step);
@@ -299,23 +355,7 @@ void VenomVelocity::update(const SteeringTables& t,const VenomActuators& a,const
         strafe(local);
         local_surge=local[2];
         velocity=apply_matrix(basis,local,true);
-        int command=a.throttle;
-        if(!command) {
-            if(std::abs(velocity[1])<150) {
-                if(clock-bob_start>bob_period) {
-                    bob_period=(steering::next_random(seed)&511)+1750;
-                    bob_strength=(steering::next_random(seed)&31)+5;
-                    bob_start=clock;
-                } else command=(clock-bob_start>bob_period/2)?-bob_strength:bob_strength;
-            } else velocity[1]-=velocity[1]/8;
-        }
-        if(command || rise) {
-            if(command>0 || (pad&64))velocity[1]+=100;
-            else if(command<0)velocity[1]-=100;
-            velocity[1]=(8192-std::min(8192,std::abs(pitch)))*velocity[1]/8192;
-            const int cap=(clock-bob_start>bob_period || (pad&64))?6000:150;
-            velocity[1]=std::clamp(velocity[1],-cap,cap);
-        }
+        velocity[1]=hover.update(velocity[1],a.throttle,clock,pitch,pad,rise,seed,pass);
         bank_limit=8192;
     }
     bank=std::clamp(bank,-bank_limit,bank_limit);

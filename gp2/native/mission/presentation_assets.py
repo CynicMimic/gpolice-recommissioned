@@ -117,8 +117,29 @@ def briefing_source(disc,mission):
     return filename.lstrip("\\").replace("\\","/").split(";")[0],channel
 
 
+def export_effect(disc, sounddir, pack, slug, group, rid):
+    from remaster_assets import write_pair
+    vag = disc.resource(group, rid)
+    nbytes, rate = struct.unpack_from(">II", vag, 12)
+    if vag[:4] != b"VAGp" or nbytes + 48 != len(vag):
+        raise ValueError(f"Invalid VAG {rid}")
+    original = decode_audio(vag, "vag", rate, 1, nbytes // 16 * 28)
+    write_pair(sounddir / (slug + ".pcm"), original, pack.effect(vag, original))
+
+
+def export_vehicle_audio(disc, sounddir, pack, initial, transfers):
+    # GAMEGYRO 80117138 selects the engine from the live player controller.
+    engines = {3365: (1260,1265), 782: (1266,1267), 953: (1209,1219)}
+    for model in [initial, *transfers]:
+        slug = "engine" if model == initial else f"engine-{model}"
+        export_effect(disc, sounddir, pack, slug, *engines.get(model,(1260,1262)))
+    if initial == 782 or 782 in transfers:
+        export_effect(disc, sounddir, pack, "weapon-1217", 1209, 1217)
+        export_effect(disc, sounddir, pack, "weapon-1270", 1266, 1270)
+
+
 def export_presentation(disc, directory, mission):
-    from vehicle_assets import deployment,weapon_names
+    from vehicle_assets import deployment,handover_models,weapon_names
     from remaster_assets import write_pair, AudioPack
     pack = AudioPack()
     script=disc.resource(mission.group,mission.script_id)
@@ -134,22 +155,15 @@ def export_presentation(disc, directory, mission):
             out.write(struct.pack("<IHH", rid, w, h) + rgba)
     sounddir = directory / "audio"
     sounddir.mkdir()
-    # GAMEGYRO 80117138 selects the engine from the player controller type:
-    # Havoc=0, Venom=1, Rhino=2. Resource handles are based at 80040874.
-    engine_group, engine_id = {3365: (1260,1265), 782: (1266,1267), 953: (1209,1219)}.get(model,(1260,1262))
-    for slug, group, rid in [("engine", engine_group, engine_id), ("cannon", 1260, 1261), ("seeker", 1260, 1263),
+    export_vehicle_audio(disc, sounddir, pack, model, handover_models(script,model))
+    for slug, group, rid in [("cannon", 1260, 1261), ("seeker", 1260, 1263),
                              ("hit", 1209, 1213), ("collision", 1209, 1216), ("select", 1209, 1235), ("radar", 1209, 1230),
                              *[(f"scene-{rid}",1209,rid) for rid in (1219,1220,1222,1227,1238)],
                              *[(f"weapon-{rid}",group,rid) for group,ids in (
                                  (1209,(1212,1213,1221,1224,1225,1226,1231,1233,1234,1236)),
                                  (1242,(1243,1244,1245,1246,1247,1248,1249)),(1253,(1254,1256)),
                                  (1260,(1252,1261,1263,1264)),(1266,(1268,))) for rid in ids]]:
-        vag = disc.resource(group, rid)
-        nbytes, rate = struct.unpack_from(">II", vag, 12)
-        if vag[:4] != b"VAGp" or nbytes + 48 != len(vag):
-            raise ValueError(f"Invalid VAG {rid}")
-        original = decode_audio(vag, "vag", rate, 1, nbytes // 16 * 28)
-        write_pair(sounddir / (slug + ".pcm"), original, pack.effect(vag, original))
+        export_effect(disc, sounddir, pack, slug, group, rid)
 
     with disc.track.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as track:
         volume = form1_data(stream, 16, 2048)

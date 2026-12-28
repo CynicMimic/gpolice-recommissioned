@@ -35,7 +35,7 @@ void advance_epp(FlightProjectile& shot,int elapsed,const FlightWorld& world,std
                 if(!target.collidable || target.radius<=0 || std::find(shot.ignored_actors.begin(),shot.ignored_actors.end(),target.id)!=shot.ignored_actors.end())continue;
                 const double fraction=world.retail
                     ?retail_projectile_actor(*world.retail,2,shot.position,shot.velocity,ticks,shot.actor_half,
-                                             target.collision_class,target.position,target.velocity,target.half,shot.actor_half_y)
+                                             target.collision_class,target.contact_position(),target.velocity,target.half,shot.actor_half_y)
                     :sphere_crossing(shot.position,delta,target.position,target.radius+shot.actor_half);
                 if(fraction<first){first=fraction;actor=target.id;normal={};}
             }
@@ -103,7 +103,7 @@ void advance_blast(FlightBlast& blast,int ticks,const FlightWorld& world,std::ve
             if(!target.collidable || target.id<0 || target.radius<=0 || std::find(blast.hit_actors.begin(),blast.hit_actors.end(),target.id)!=blast.hit_actors.end())return;
             const auto contact=world.retail
                 ?retail_projectile_actor(*world.retail,0x800000,blast.position,{},span,half,target.collision_class,
-                                         target.position,target.velocity,target.half,half_y)
+                                         target.contact_position(),target.velocity,target.half,half_y)
                 :sphere_crossing(blast.position,{},target.position,target.radius+half);
             if(contact==miss)return;
             if(!blast.statistic_contact){++statistic_shots;blast.statistic_contact=true;}
@@ -529,7 +529,7 @@ void Flight::weapons(const FlightInput& input, const FlightWorld& world) {
                 if(!target.collidable || target.radius<=0 || std::find(shot.ignored_actors.begin(),shot.ignored_actors.end(),target.id)!=shot.ignored_actors.end())continue;
                 const double fraction=world.retail
                     ?retail_projectile_actor(*world.retail,2,shot.position,shot.velocity,ticks,int(radius),
-                                             target.collision_class,target.position,target.velocity,target.half,shot.actor_half_y)
+                                             target.collision_class,target.contact_position(),target.velocity,target.half,shot.actor_half_y)
                     :sphere_crossing(shot.position,delta,target.position,target.radius+radius);
                 if(fraction<first){first=fraction;actor_hit=target.id;normal={};}
             }

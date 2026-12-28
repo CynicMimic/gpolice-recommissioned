@@ -122,10 +122,13 @@ void CollisionData::set_gate_occupancy(int source,int ordinal,bool occupied) con
     for (auto& gate:gates)
         if (gate.source==source && gate.ordinal==ordinal) gate.occupied=occupied;
 }
-CollisionHit CollisionData::closed_gate(int region,V pos,V velocity,int actor_half,int ticks) const {
+CollisionHit CollisionData::gate_entry(int region,V pos,V velocity,int actor_half,int ticks,int& entered) const {
     CollisionHit first;
-    for(const auto& gate:gates) {
-        if(gate.source!=region || gate.open)continue;
+    const int previous=entered;
+    entered=-1;
+    for(int i=0;i<int(gates.size());++i) {
+        const auto& gate=gates[i];
+        if(gate.source!=region)continue;
         const auto center=gate.trigger_center(),half=gate.trigger_half();
         V sep{},relative{},extent{},depth{};
         for(int axis=0;axis<3;++axis) {
@@ -134,8 +137,14 @@ CollisionHit CollisionData::closed_gate(int region,V pos,V velocity,int actor_ha
             extent[axis]=(half[axis]+actor_half)*256;
             depth[axis]=int(std::abs(Wide(sep[axis]))-extent[axis]);
         }
-        if(*std::max_element(depth.begin(),depth.end())<0)continue; // initial event 8
-        const int t=actor_contact_tick(sep,relative,extent,false);
+        // MAING 80024968 runs before 80028298 on a tie. The wall can
+        // move us just inside the door. The still pending pair tests for
+        // strict overlap at the next tick (80029cf4). Only a delivered
+        // door contact suppresses another entry until separation.
+        const bool inside=*std::max_element(depth.begin(),depth.end())<0;
+        if(inside && previous==i) {entered=i;continue;}
+        if(inside && velocity==V{})continue;
+        const int t=inside?1:actor_contact_tick(sep,relative,extent,false);
         if(t>ticks || t>=first.tick)continue;
         for(int axis=0;axis<3;++axis) {
             sep[axis]+=t*relative[axis];
@@ -148,7 +157,7 @@ CollisionHit CollisionData::closed_gate(int region,V pos,V velocity,int actor_ha
         V normal{};
         for(int axis=0;axis<3;++axis) if(depth[axis]==limit)
             normal[axis]=sep[axis]<0?-n[axes]:n[axes];
-        first={t,normal,1,0,center};
+        first={t,normal,1,i,center};
     }
     return first;
 }
@@ -329,6 +338,9 @@ unsigned craft_collision_class(int actor_class, unsigned flags) {
         {0x4000,0x200,16,0x80000},{0x8000,0x400,32,0x100000}
     };
     const unsigned family=(flags>>2)&3;
+    // GAMERAPT 8011aed4: NPC Raptors use the first table by side,
+    // independent of the profile family. The player has a separate body.
+    if (actor_class==15) return classes[0][flags&3];
     if ((actor_class==1 || actor_class==3) && family<2) return classes[family][flags&3];
     if (actor_class==4 && family>=2) return classes[family][flags&3];
     return 0;

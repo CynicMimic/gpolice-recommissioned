@@ -54,11 +54,33 @@ void Renderer::orbital_hud(const Scenario& sc,const Flight& f,const Panel& p) co
         }
         glEnd();
     }
+    const int waypoint=sc.waypointActor();
+    if(waypoint>=0) {
+        const auto& a=sc.actors.at(waypoint);
+        if(!a.destroyed) {
+            const steering::Vector delta{int(a.position.x)-int(f.position.x),
+                                         int(a.position.y)-int(f.position.y),
+                                         int(a.position.z)-int(f.position.z)};
+            const auto sight=fov_point(f.reticle_x,f.reticle_y,true);
+            const auto& targets=f.target_projections();
+            const auto target=std::find_if(targets.begin(),targets.end(),
+                [waypoint](const auto& t){return t.id==waypoint;});
+            const auto cue=orbital_bearing(space_math_,f.corsair.basis,delta,sight[0],sight[1],
+                f.view_mode,target!=targets.end() && target->visible,target!=targets.end()?target->depth:0);
+            hud_instruments::ink(200,0,0);
+            glBegin(GL_LINES);
+            for(int i=0;i<cue.count;++i) {
+                const auto& l=cue.lines[i];
+                glVertex2i(l.x0,l.y0);glVertex2i(l.x1,l.y1);
+            }
+            glEnd();
+        }
+    }
     auto dot=[&](steering::Vector position,int side) {
         steering::Vector delta{};for(int k=0;k<3;++k)delta[k]=position[k]-int(k==0?f.position.x:k==1?f.position.y:f.position.z);
         if(steering::length(space_math_,delta)>=842200)return;
         const auto mark=orbital_contact(space_math_,f.corsair.basis,delta,side);
-        glColor3ub(mark.colour[0],mark.colour[1],mark.colour[2]);glBegin(GL_QUADS);
+        hud_instruments::ink(mark.colour[0],mark.colour[1],mark.colour[2]);glBegin(GL_QUADS);
         glVertex2i(mark.x,mark.y);glVertex2i(mark.x+1,mark.y);glVertex2i(mark.x+1,mark.y+1);glVertex2i(mark.x,mark.y+1);glEnd();
     };
     for(const auto& actor:sc.actors)if(actor.active&&!actor.destroyed&&actor.id!=sc.player_id&&actor.model&&
@@ -67,7 +89,7 @@ void Renderer::orbital_hud(const Scenario& sc,const Flight& f,const Panel& p) co
 
     auto face=fonts::Auxiliary::orbital_narrow;
     auto text=[&](std::string_view s,int x,int y,int red,int green=0,int blue=0,bool right=false) {
-        glColor3ub(red,green,blue);
+        hud_instruments::ink(red,green,blue);
         if(remastered_fonts_)auxiliary_text(face,s,x,y,6,8,right,true);
         else instrument_text(s,x,y,right);
     };
@@ -95,7 +117,7 @@ void Renderer::orbital_hud(const Scenario& sc,const Flight& f,const Panel& p) co
         const int pulse=(phase<=512?256-phase/2:(phase-512)/2)&255;
         text(std::to_string(percent),x,20,right && health>0?pulse:255,0,epp?255:0,right);
     };
-    target(f.acquisition.current,false);target(sc.waypointActor(),true);
+    target(f.acquisition.current,false);target(waypoint,true);
     glPopMatrix();glColor3f(1,1,1);
 }
 }

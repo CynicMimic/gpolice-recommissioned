@@ -7,7 +7,7 @@ int main(int argc,char** argv) {
     woj::mission::VenomVelocity v;
     woj::mission::VenomAttitude s;
     auto m=woj::mission::steering::heading_matrix(t,0);
-    v.bob_start=20000;
+    v.hover={1758,20000,5}; // Already cycling in the controller fixture.
     unsigned seed=1;
     int pad,dt,clock=20000;
     while(std::cin>>pad>>dt) {
@@ -21,7 +21,7 @@ int main(int argc,char** argv) {
         for(auto n:v.velocity)std::cout<<' '<<n;
         for(auto n:m)std::cout<<' '<<n;
         std::cout<<' '<<s.yaw<<' '<<s.pitch<<' '<<s.bank<<' '<<s.pitch_rate<<' '<<s.rotor<<' '<<s.yaw_step
-                 <<' '<<v.bob_period<<' '<<v.bob_start<<' '<<v.bob_strength<<' '<<v.saved_vertical<<' '<<v.lifting<<' '<<seed<<'\n';
+                 <<' '<<v.hover.period<<' '<<v.hover.start<<' '<<v.hover.strength<<' '<<v.saved_vertical<<' '<<v.lifting<<' '<<seed<<'\n';
         clock+=dt;
     }
 }

@@ -54,12 +54,57 @@ inline std::array<OrbitalAimLine,4> orbital_aim_lines(int x,int y,int secondary)
     return {{{x-4,y,x-8,y,colour},{x+4,y,x+8,y,colour},
              {x,y-4,x,y-8,colour},{x,y+4,x,y+8,colour}}};
 }
-struct OrbitalContact {int x,y;std::array<int,3> colour;};
-inline OrbitalContact orbital_contact(const SteeringTables& t,const steering::Matrix& basis,
-                                      steering::Vector delta,int side,int aspect=11874) {
+inline steering::Vector orbital_local(const steering::Matrix& basis,steering::Vector delta) {
     steering::Vector local{};
     // 80021658 rounds each product separately before adding, not the final dot.
     for(int row=0;row<3;++row)for(int k=0;k<3;++k)local[row]+=(std::int64_t(delta[k])*basis[row*3+k])>>14;
+    return local;
+}
+
+// GP3DSP 800c6258..800c67fc. The arrow follows the player sight, including
+// its shake. A waypoint within the sight cone gets four inward pointers.
+struct OrbitalBearing {
+    struct Line {int x0,y0,x1,y1;};
+    std::array<Line,12> lines{};
+    int count=0;
+    void triangle(int x,int y,int u,int v,int tip_x,int tip_y) {
+        lines[count++]={x,y,tip_x,tip_y};
+        lines[count++]={u,v,tip_x,tip_y};
+        lines[count++]={x,y,u,v};
+    }
+};
+inline OrbitalBearing orbital_bearing(const SteeringTables& t,const steering::Matrix& basis,
+                                      steering::Vector delta,int x,int y,int view,bool visible,int depth) {
+    OrbitalBearing out;
+    if(view==4 || view==5)return out;
+    const auto local=orbital_local(basis,delta);
+    const int horizontal=std::int16_t(16384-t.polar(local[0],local[2]).angle);
+    const int vertical=t.polar(local[2],-local[1]).angle;
+    constexpr int aspect=11874;
+    if(std::abs(horizontal)<0x71c && std::abs(vertical)<0x71c) {
+        // 800c6310 uses the waypoint drawable, independently of weapon lock.
+        if(visible && depth<800000)return out;
+        constexpr int h=aspect/4096,d=27*aspect/16384;
+        out.triangle(x-34,y-h,x-34,y+h,x-26,y);
+        out.triangle(x+34,y-h,x+34,y+h,x+26,y);
+        out.triangle(x-4,y-d-h,x+4,y-d-h,x,y-d+h);
+        out.triangle(x-4,y+d+h,x+4,y+d+h,x,y+d-h);
+    } else {
+        const int angle=t.polar(local[0],-local[1]).angle;
+        const int c=t.cosine(angle),s=t.sine(angle);
+        const int sy=(s*aspect)>>14,cy=(c*aspect)>>14;
+        // 800214e0 shifts each product before summing.
+        out.triangle(x+((28*c)>>14)+((4*s)>>14), y+((28*sy)>>14)+((-4*cy)>>14),
+                     x+((28*c)>>14)+((-4*s)>>14),y+((28*sy)>>14)+((4*cy)>>14),
+                     x+((44*c)>>14),y+((44*sy)>>14));
+    }
+    return out;
+}
+
+struct OrbitalContact {int x,y;std::array<int,3> colour;};
+inline OrbitalContact orbital_contact(const SteeringTables& t,const steering::Matrix& basis,
+                                      steering::Vector delta,int side,int aspect=11874) {
+    const auto local=orbital_local(basis,delta);
     auto direction=steering::normalized(t,local);for(int& v:direction)v=v*23/16384;
     constexpr std::array<std::array<int,3>,4> colours{{{50,50,255},{0,255,0},{255,0,0},{64,255,255}}};
     return {direction[0]+(direction[2]>0?66:450),65-((direction[1]*aspect)>>14),colours[std::clamp(side,0,3)]};

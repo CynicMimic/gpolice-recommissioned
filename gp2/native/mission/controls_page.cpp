@@ -30,6 +30,16 @@ constexpr Option options[]={
 static_assert(std::size(options)==option_count);
 constexpr const char* layout_names[]={"Modern / editable","Weapons of Justice","WoJ Analog 2"};
 constexpr int debug_heading=action_count;
+struct DeviceChoices {
+    std::vector<std::pair<std::string,std::string>> list;
+    int index=-1;
+    DeviceChoices(const Controls& input,const std::string& current):list(input.devices()) {
+        list.insert(list.begin(),{"auto",list.empty()?"Auto (no gamepad)":"Auto"});
+        for(int i=0;i<int(list.size());++i)if(list[i].first==current){index=i;break;}
+    }
+    // Either direction returns a disconnected selection to Auto.
+    int next(int direction) const {return index<0?0:std::clamp(index+direction,0,int(list.size())-1);}
+};
 std::string option_token(const Settings& s,int id) {
     const auto& o=options[id];
     if(id==device)return s.device;
@@ -67,20 +77,13 @@ void ControlEditor::preview(Controls& input) {
     if(pad_) {settings.controller=true;settings.device=draft.device;}
     input.menu_settings(settings);
 }
-std::string ControlEditor::option_value(int id) const {
-    if(id==device)return device_label_;
-    if(id==layout)return layout_names[int(draft.profile)];
-    if(options[id].flag)return draft.*options[id].flag?"On":"Off";
-    return option_token(draft,id);
-}
 void ControlEditor::adjust(int id,int direction,Controls& input) {
     const auto& o=options[id];
     if(id==device) {
-        auto list=input.devices();
-        list.insert(list.begin(),{"auto","Auto"});
-        const auto it=std::find_if(list.begin(),list.end(),[&](const auto& d){return d.first==draft.device;});
-        const int index=it==list.end()?0:std::clamp(int(it-list.begin())+direction,0,int(list.size())-1);
-        draft.device=list[index].first;preview(input);
+        const DeviceChoices choices(input,draft.device);
+        const int next=choices.next(direction);
+        if(next==choices.index)return;
+        draft.device=choices.list[next].first;preview(input);
     } else if(id==layout)draft.profile=PadProfile((int(draft.profile)+direction+3)%3);
     else if(o.flag)draft.*o.flag=!(draft.*o.flag);
     else draft.*o.number=std::clamp(draft.*o.number+direction*o.step,o.low,o.high);
@@ -164,11 +167,6 @@ ControlEditor::Result ControlEditor::field(const FieldInput& in,const Controls::
     const int last=footer();
     const auto xy=renderer.frontend_point(in.pointer_x,in.pointer_y);
     const double x=xy[0],y=xy[1];
-    const auto devices=pad_?input.devices():std::vector<std::pair<std::string,std::string>>{};
-    if(pad_) {
-        device_label_=draft.device=="auto"?(devices.empty()?"Auto (no gamepad)":"Auto"):"Disconnected";
-        for(const auto& d:devices)if(d.first==draft.device)device_label_=d.second.substr(0,22);
-    }
     auto select=[&](int r,int direction) {
         row_=std::clamp(r,0,last+2);
         if(row_>=2 && row_<last) {
@@ -224,7 +222,7 @@ ControlEditor::Result ControlEditor::field(const FieldInput& in,const Controls::
     else {capture_=true;capture_ready_=false;input.arm_binding_capture();message.clear();}
     return editing;
 }
-void ControlEditor::view(Panel::Frontend& page,const Controls&) const {
+void ControlEditor::view(Panel::Frontend& page,const Controls& input) const {
     page.prompts=false;
     auto text=[&](std::string s,float x,float y,unsigned colour=ink,bool title=false) {
         page.text.push_back({std::move(s),x,y,title,colour});
@@ -242,8 +240,25 @@ void ControlEditor::view(Panel::Frontend& page,const Controls&) const {
         if(item==debug_heading){text("Debug controls",44,y,gold);continue;}
         if(item<0) {
             const int id=-1-item;
-            text(options[id].name,44,y,colour(r));
-            text("<",249,y,colour(r));text(option_value(id),280,y,colour(r));text(">",447,y,colour(r));
+            const auto& o=options[id];
+            bool left=true,right=true;
+            std::string value;
+            if(id==device) {
+                const DeviceChoices choices(input,draft.device);
+                value=choices.index<0?"Disconnected":choices.list[choices.index].second.substr(0,22);
+                left=choices.next(-1)!=choices.index;
+                right=choices.next(1)!=choices.index;
+            } else if(id==layout)value=layout_names[int(draft.profile)];
+            else if(o.flag)value=draft.*o.flag?"On":"Off";
+            else {
+                value=option_token(draft,id);
+                left=draft.*o.number>o.low;
+                right=draft.*o.number<o.high;
+            }
+            text(o.name,44,y,colour(r));
+            text("<",249,y,left?colour(r):dim);
+            text(value,280,y,colour(r));
+            text(">",447,y,right?colour(r):dim);
         } else {
             const auto a=Action(item);
             const auto& b=draft.bindings[a];
@@ -275,11 +290,17 @@ std::vector<display::Change> ControlEditor::changes() const {
     for(int id=0;id<option_count;++id)
         if(option_token(initial_,id)!=option_token(draft,id))
             result.push_back({id<device?"Mouse":"Controller",options[id].key,option_token(draft,id)});
+    bool keys_changed=false;
     for(int i=0;i<action_count;++i) {
         const auto a=Action(i);
         for(int c=0;c<3;++c) {
             const int code=binding(draft.bindings[i],c);
-            if(code==binding(initial_.bindings[i],c))continue;
+            // An omitted quick key can resolve differently after moving a
+            // campaign key or freeing a flight key. Preserve the shown draft.
+            const bool pin=keys_changed && c==0 && (a==QuickSave || a==QuickLoad) &&
+                code!=draft.bindings[a==QuickSave?SaveGame:LoadGame].key;
+            if(!pin && code==binding(initial_.bindings[i],c))continue;
+            if(c==0)keys_changed=true;
             const char* section=c==2?"PadMap":c==0?(debug_action(a)?"DebugKey":"Keyboard"):(debug_action(a)?"DebugMouse":"MouseBindings");
             result.push_back({section,c==0 && !debug_action(a)?info(a).keyboard:info(a).binding,
                               c==0?key_token(SDL_Scancode(code)):std::to_string(code)});

@@ -85,14 +85,50 @@ void gp_config_defaults(GPConfig *config) {
     memset(config,0,sizeof *config);
     for(size_t i=0;i<COUNT;i++)snprintf(config->values[i],GP_CONFIG_VALUE_SIZE,"%s",schema[i].value);
 }
+
+/* Keep the original limit of 510 bytes before LF, including an optional CR.
+ * fgets cannot distinguish a final embedded NUL from its own terminator. */
+enum { MAX_LINE_BYTES = 510 };
+
+static int read_config_line(FILE *file, char *line, unsigned number, char *error, size_t size) {
+    size_t length = 0;
+    int ch;
+    while ((ch = fgetc(file)) != EOF && ch != '\n') {
+        if (ch == 0)
+            return fail(error, size, number, "native INI contains a NUL byte");
+        if (length == MAX_LINE_BYTES)
+            return fail(error, size, number, "line too long");
+        line[length++] = (char)ch;
+    }
+    if (ferror(file))
+        return fail(error, size, number, "read failed: %s", strerror(errno));
+    line[length] = '\0';
+    return ch != EOF || length != 0;
+}
+
+/* File loads and menu edits use the same spelling for booleans and enums. */
+static void store_valid_value(GPConfig *config, int index, const char *value) {
+    char *dst = config->values[index];
+    memmove(dst, value, strlen(value) + 1);
+    if (schema[index].type == 'E' || schema[index].type == 'B') {
+        for (; *dst; ++dst)
+            *dst = (char)tolower((unsigned char)*dst);
+    }
+}
+
 int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
     FILE *file=fopen(path,"r");if(!file)return fail(error,size,0,"cannot read %s: %s",path,strerror(errno));
     GPConfig next;gp_config_defaults(&next);
-    unsigned char seen[COUNT];memset(seen,0,sizeof seen);
-    char line[512],section[80]="";unsigned number=0;int result=0;
+    unsigned char seen[COUNT]={0};
+    char line[MAX_LINE_BYTES + 1],section[80]="";unsigned number=0;int result=0;
     int has_controller_options=0, has_pad_map=0;
-    while(fgets(line,sizeof line,file)) {
-        number++;if(!strchr(line,'\n')&&!feof(file)){result=fail(error,size,number,"line too long");break;}
+    for (;;) {
+        int status = read_config_line(file, line, number + 1, error, size);
+        if (status <= 0) {
+            result = status;
+            break;
+        }
+        ++number;
         char *p=line;
         if(number==1&&!strncmp(p,"\xef\xbb\xbf",3))p+=3;
         p=trim(p);if(!*p||*p==';'||*p=='#')continue;
@@ -116,13 +152,13 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
         }
         if(!valid(&schema[i],value)){result=fail(error,size,number,"invalid value for [%s] %s",section,key);break;}
         if((!strcmp(schema[i].section,"Controller") && strcmp(schema[i].key,"Device") &&
-             strcmp(schema[i].key,"Vibration")) || !strcmp(schema[i].section,"ControllerBindings"))
+             strcmp(schema[i].key,"Vibration") && strcmp(schema[i].key,"ForceFeedback") &&
+             strcmp(schema[i].key,"ForceStrengthPercent")) || !strcmp(schema[i].section,"ControllerBindings"))
             has_controller_options=1;
         if(!strcmp(schema[i].section,"PadMap"))has_pad_map=1;
-        seen[i]=1;strcpy(next.values[i],value);
-        if(schema[i].type=='E'||schema[i].type=='B')for(char *v=next.values[i];*v;v++)*v=(char)tolower((unsigned char)*v);
+        seen[i] = 1;
+        store_valid_value(&next, i, value);
     }
-    if(ferror(file))result=fail(error,size,number,"read failed: %s",strerror(errno));
     fclose(file);
     if(!result&&!seen[find("Native","ConfigVersion")])result=fail(error,size,number,"[Native] ConfigVersion is required");
     /* Legacy Phosphor controlled the entire replacement. The explicit new
@@ -188,8 +224,7 @@ int gp_config_set(GPConfig *config,const char *section,const char *key,const cha
     int i=find(section,key);
     if(i<0)return fail(error,size,0,"unknown option [%s] %s",section,key);
     if(!value||!valid(&schema[i],value))return fail(error,size,0,"invalid value for [%s] %s",section,key);
-    strcpy(config->values[i],value);
-    if(schema[i].type=='E'||schema[i].type=='B')for(char *v=config->values[i];*v;++v)*v=(char)tolower((unsigned char)*v);
+    store_valid_value(config, i, value);
     if(size)*error=0;
     return 0;
 }

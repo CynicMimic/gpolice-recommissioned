@@ -5,6 +5,7 @@
 #include "mouse_menu.h"
 #include "settings_ui.h"
 #include "../../shared/settings_type.h"
+#include "../../shared/fullscreen.h"
 #include "../../shared/settings_layout.h"
 #include "graphics_settings.h"
 #include "input_host.h"
@@ -33,7 +34,7 @@ static struct {
  GPConfig accepted,opened,candidate,preview;
  GPGraphicsApply apply;
  int opening_fullscreen;
- SDL_DisplayMode old_mode;int old_w,old_h;Uint32 old_flags;
+ SDL_Point old_picture;int old_w,old_h;Uint32 old_flags;
 } s;
 static struct {uint32_t texture,title;int attempted,title_attempted;} font;
 enum { VISIBLE_ROWS=GP_LIST_VISIBLE, CANCEL_ROW=GP_GRAPHICS_COUNT, OK_ROW=GP_GRAPHICS_COUNT+1,
@@ -80,7 +81,7 @@ static void modes(void){
  SDL_DisplayMode desktop={0};if(!SDL_GetDesktopDisplayMode(display,&desktop)){s.desktop_w=desktop.w;s.desktop_h=desktop.h;}
  if(s.desktop_w<640||s.desktop_h<480){s.desktop_w=1280;s.desktop_h=960;}
  s.mode_count=0;int n=SDL_GetNumDisplayModes(display);
- for(int i=0;i<n&&s.mode_count<128;i++){SDL_DisplayMode m;if(SDL_GetDisplayMode(display,i,&m)||m.w<640||m.h<480||m.w>8192||m.h>8192)continue;
+ for(int i=0;i<n&&s.mode_count<128;i++){SDL_DisplayMode m;if(SDL_GetDisplayMode(display,i,&m)||m.w<640||m.h<480||m.w>8192||m.h>8192||m.w>s.desktop_w||m.h>s.desktop_h)continue;
   int duplicate=0;for(int j=0;j<s.mode_count;j++)if(s.modes[j][0]==m.w&&s.modes[j][1]==m.h)duplicate=1;
   if(!duplicate){s.modes[s.mode_count][0]=m.w;s.modes[s.mode_count++][1]=m.h;}
  }
@@ -99,13 +100,31 @@ void gp_graphics_display_startup(GPConfig *c){
   fprintf(stderr,"[graphics-menu] Desktop display %dx%d%s\n",s.desktop_w,s.desktop_h,found?"":" (saved mode unavailable or first launch)");
  }
 }
+/* The host handles F11 and Alt+Enter with SDL desktop fullscreen. Keep
+ * the picture size independent of the window and the menu draft. */
+static SDL_Point fixed_picture;
+static int was_fullscreen;
+static SDL_Point picture_for(const GPConfig *c){
+ if(strcmp(gp_config_string(c,"Display","ResolutionMode"),"fixed"))return (SDL_Point){0,0};
+ return (SDL_Point){gp_config_int(c,"Display","Width"),gp_config_int(c,"Display","Height")};
+}
+static void host_display_changed(const char *scale,int bars,int fullscreen){
+ (void)scale;(void)bars;
+ SDL_Window *w=gp_render_window();
+ if(w&&was_fullscreen&&!fullscreen&&fixed_picture.x)SDL_SetWindowSize(w,fixed_picture.x,fixed_picture.y);
+ was_fullscreen=fullscreen;
+}
 void gp_graphics_display_open(GPConfig *c){
- if(gp_config_int(c,"Native","ConfigVersion")<2||!gp_config_int(c,"Display","Fullscreen")||!strcmp(gp_config_string(c,"Display","ResolutionMode"),"desktop"))return;
- SDL_Window *w=gp_render_window();if(!w)return;SDL_DisplayMode want={0},got;want.w=gp_config_int(c,"Display","Width");want.h=gp_config_int(c,"Display","Height");
- int display=SDL_GetWindowDisplayIndex(w);
- hle_screen_fullscreen(1);
- if(SDL_GetClosestDisplayMode(display,&want,&got)&&got.w==want.w&&got.h==want.h&&!SDL_SetWindowDisplayMode(w,&got)&&!SDL_SetWindowFullscreen(w,SDL_WINDOW_FULLSCREEN))return;
- set(c,"Display","ResolutionMode","desktop");gp_graphics_display_startup(c);SDL_SetWindowFullscreen(w,SDL_WINDOW_FULLSCREEN_DESKTOP);fprintf(stderr,"[graphics-menu] Saved display mode failed; restored Desktop\n");
+ SDL_Window *w=gp_render_window();
+ if(!w||gp_config_int(c,"Native","ConfigVersion")<2)return;
+ fixed_picture=picture_for(c);
+ gp_set_fullscreen_size(w,&fixed_picture);
+ was_fullscreen=(SDL_GetWindowFlags(w)&SDL_WINDOW_FULLSCREEN)!=0;
+ hle_screen_settings_hook=host_display_changed;
+ if(was_fullscreen&&fixed_picture.x){
+  int dw,dh;SDL_GL_GetDrawableSize(w,&dw,&dh);
+  fprintf(stderr,"[graphics-menu] Desktop fullscreen %dx%d, picture %dx%d\n",dw,dh,fixed_picture.x,fixed_picture.y);
+ }
 }
 static int events(void *unused,SDL_Event *e){
  (void)unused;if(!s.active)return 1;SDL_Window *win=gp_render_window();if(!win||SDL_GetKeyboardFocus()!=win)return 1;
@@ -339,30 +358,38 @@ int gp_graphics_menu_tick(void){
  consume();return 1;
 }
 static int display_changed(void){return gp_config_int(&s.candidate,"Display","Fullscreen")!=s.opening_fullscreen||gp_config_int(&s.candidate,"Display","Width")!=gp_config_int(&s.accepted,"Display","Width")||gp_config_int(&s.candidate,"Display","Height")!=gp_config_int(&s.accepted,"Display","Height")||strcmp(gp_config_string(&s.candidate,"Display","ResolutionMode"),gp_config_string(&s.accepted,"Display","ResolutionMode"));}
-/* The host owns the F11 toggle. Keep its state in step with SDL when
- * applying or reverting a menu change, including exclusive display modes. */
-static void sync_host_fullscreen(int fullscreen){
+/* Never restore a physical display mode, even on a rejected preview. */
+static int sync_host_fullscreen(SDL_Window *w,int fullscreen){
  int current=0;
  hle_screen_settings(NULL,&current);
  if(current!=fullscreen)hle_screen_fullscreen(fullscreen);
+ return ((SDL_GetWindowFlags(w)&SDL_WINDOW_FULLSCREEN)!=0)==fullscreen;
 }
-static void restore_display(void){SDL_Window *w=gp_render_window();if(!w)return;sync_host_fullscreen((s.old_flags&SDL_WINDOW_FULLSCREEN)!=0);SDL_SetWindowFullscreen(w,0);SDL_SetWindowDisplayMode(w,&s.old_mode);SDL_SetWindowSize(w,s.old_w,s.old_h);SDL_SetWindowFullscreen(w,s.old_flags&(SDL_WINDOW_FULLSCREEN|SDL_WINDOW_FULLSCREEN_DESKTOP));}
+static void restore_display(void){
+ SDL_Window *w=gp_render_window();if(!w)return;
+ fixed_picture=s.old_picture;
+ const int fullscreen=(s.old_flags&SDL_WINDOW_FULLSCREEN)!=0;
+ sync_host_fullscreen(w,fullscreen);
+ if(!fullscreen)SDL_SetWindowSize(w,s.old_w,s.old_h);
+}
 static int preview_display(void){
- SDL_Window *w=gp_render_window();if(!w)return 0;SDL_GetWindowSize(w,&s.old_w,&s.old_h);SDL_GetWindowDisplayMode(w,&s.old_mode);s.old_flags=SDL_GetWindowFlags(w);
+ SDL_Window *w=gp_render_window();if(!w)return 0;
+ SDL_GetWindowSize(w,&s.old_w,&s.old_h);s.old_flags=SDL_GetWindowFlags(w);
+ s.old_picture=fixed_picture;
  int width=gp_config_int(&s.candidate,"Display","Width"),height=gp_config_int(&s.candidate,"Display","Height");
  int fullscreen=gp_config_int(&s.candidate,"Display","Fullscreen");
- sync_host_fullscreen(fullscreen);
+ fixed_picture=picture_for(&s.candidate);
+ if(fullscreen&&fixed_picture.x&&resolution_index()<0)return 0;
+ if(!sync_host_fullscreen(w,fullscreen))return 0;
  if(!fullscreen){
-  if(SDL_SetWindowFullscreen(w,0))return 0;
   int monitor=SDL_GetWindowDisplayIndex(w);
   SDL_RestoreWindow(w);SDL_SetWindowSize(w,width,height);
   if(monitor>=0)SDL_SetWindowPosition(w,SDL_WINDOWPOS_CENTERED_DISPLAY(monitor),SDL_WINDOWPOS_CENTERED_DISPLAY(monitor));
-  return 1;
+ }else if(fixed_picture.x){
+  int pw,ph;gp_picture_size(w,&pw,&ph);
+  if(pw!=width||ph!=height)return 0;
  }
- if(!strcmp(gp_config_string(&s.candidate,"Display","ResolutionMode"),"desktop"))return SDL_SetWindowFullscreen(w,SDL_WINDOW_FULLSCREEN_DESKTOP)==0;
- SDL_DisplayMode want={0},got;want.w=width;want.h=height;int display=SDL_GetWindowDisplayIndex(w);
- if(!SDL_GetClosestDisplayMode(display,&want,&got)||got.w!=width||got.h!=height)return 0;
- return !SDL_SetWindowDisplayMode(w,&got)&&!SDL_SetWindowFullscreen(w,SDL_WINDOW_FULLSCREEN);
+ return 1;
 }
 
 static void persist(void){

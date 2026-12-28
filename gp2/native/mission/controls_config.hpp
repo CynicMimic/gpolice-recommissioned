@@ -30,6 +30,7 @@ enum Action : int {
     FOV10, FOV20, FOV30, FOV40, FOV50, FOV60, FOV70, FOV80, FOV90, FOV100, FOV110, FOV120,
     Record, DemoBrowser, Weapons, Levels, DemoView, DemoPause, DemoBar,
     DemoBack, DemoForward, DemoStart, DemoEnd, DemoPointer,
+    QuickSave, QuickLoad, // in flight, default to the campaign keys
     action_count
 };
 inline constexpr int flight_action_count=StrafeRight+1;

@@ -131,6 +131,12 @@ void blend_angles(double from_yaw,double from_pitch,double from_roll,double& yaw
     roll=std::atan2(-right.y,up.y);
 }
 
+steering::Vector FrameInterpolation::Track::at(int clock) const {
+    auto p=position,f=fraction;
+    steering::advance_position(p,f,velocity,clock-last);
+    return p;
+}
+
 FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
     Snapshot out;
     out.flying=s.panel.screen==Screen::flight;
@@ -146,6 +152,7 @@ FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
     p.view_mode=f.view_mode;p.flyby_eye=f.flyby_eye;
     p.camera_distance=f.camera_distance;p.camera_eased_distance=f.camera_eased_distance;
     p.camera_height=f.camera_height;p.camera_tilt=f.camera_tilt;
+    p.entry_orbit=f.entry_orbit;
     p.raptor_head_offset=f.raptor_head_offset;
     const auto& r=f.raptor;
     p.raptor_heading=r.heading;p.raptor_hover_pitch=r.hover_pitch;p.raptor_hover_roll=r.hover_roll;
@@ -158,6 +165,33 @@ FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
     p.reticle_x=f.reticle_x;p.reticle_y=f.reticle_y;
     p.acquisition_x=f.acquisition.x;p.acquisition_y=f.acquisition.y;
     p.targets=f.target_projection_;
+
+    const auto& scene=s.scenario;
+    if(scene.view_mode && scene.viewpoint>=0 && scene.view_target>=0) {
+        out.script_clock=int(scene.source_clock());
+        out.script_mode=scene.view_mode;
+        out.previous_subject=scene.previous_movie_target_;
+        out.subject_clock=scene.movie_target_clock_;
+        auto track=[&](int id) -> Track {
+            const auto& actor=scene.actors.at(id);
+            const auto& c=actor.steering;
+            if(!actor.active)return {id};
+            if(actor.actor_class==12) {
+                const auto& m=scene.camera_motion.at(id);
+                if(m.initialized)return {id,m.last,m.next,m.position,m.fraction,m.velocity};
+            } else if(c.road.active) {
+                const auto& r=c.road;
+                if(r.position==flight_math::fixed(actor.position))
+                    return {id,r.previous_clock,r.next_clock,r.position,r.fraction,r.velocity};
+            } else if(c.active && (actor.ground_motion_active ||
+                      ((actor.actor_class==1 || actor.actor_class==3) && c.position==flight_math::fixed(actor.position)))) {
+                return {id,c.last_clock,c.next_callback,c.position,c.fraction,c.motion.velocity};
+            }
+            return {id};
+        };
+        out.eye=track(scene.viewpoint);
+        out.subject=track(scene.view_target);
+    }
 
     out.actors.reserve(s.scenario.actors.size());
     for(const auto& a:s.scenario.actors)
@@ -191,6 +225,7 @@ FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
 }
 
 void FrameInterpolation::write(Session& s,const Snapshot& in) {
+    if(s.scenario.cinematic && in.subject.id>=0)s.scenario.view_target=in.subject.id;
     s.panel.camera_shake.yaw=in.shake_yaw;s.panel.camera_shake.pitch=in.shake_pitch;
     auto& f=s.flight;
     const auto& p=in.flight;
@@ -199,6 +234,7 @@ void FrameInterpolation::write(Session& s,const Snapshot& in) {
     f.flyby_eye=p.flyby_eye;
     f.camera_distance=p.camera_distance;f.camera_eased_distance=p.camera_eased_distance;
     f.camera_height=p.camera_height;f.camera_tilt=p.camera_tilt;
+    f.entry_orbit=p.entry_orbit;
     f.raptor_head_offset=p.raptor_head_offset;
     auto& r=f.raptor;
     r.heading=p.raptor_heading;r.hover_pitch=p.raptor_hover_pitch;r.hover_roll=p.raptor_hover_roll;
@@ -302,6 +338,8 @@ FrameInterpolation::Snapshot FrameInterpolation::blend(const Snapshot& now,const
         f.camera_eased_distance=lerp_int(a.camera_eased_distance,f.camera_eased_distance,t);
         f.camera_height=lerp_int(a.camera_height,f.camera_height,t);
         f.camera_tilt=lerp_int(a.camera_tilt,f.camera_tilt,t);
+        if(a.entry_orbit>=0 && f.entry_orbit>=0)
+            f.entry_orbit=lerp_int(a.entry_orbit,f.entry_orbit,t);
     }
     f.reticle_x=lerp_int(a.reticle_x,f.reticle_x,t);f.reticle_y=lerp_int(a.reticle_y,f.reticle_y,t);
     f.acquisition_x=lerp_int(a.acquisition_x,f.acquisition_x,t);
@@ -326,6 +364,39 @@ FrameInterpolation::Snapshot FrameInterpolation::blend(const Snapshot& now,const
         if(old.asteroid_pose && pose.asteroid_pose)
             if(const auto m=blend_basis(*old.asteroid_pose,*pose.asteroid_pose,t))pose.asteroid_pose=*m;
         ++stats_.actors;
+    }
+    // Timed changes of aim are cuts. The upper field has already executed
+    // the action, but draws before its deadline still use the old subject.
+    // The Applied guard restores the live target just like the actor poses.
+    if(now.script_mode && now.script_mode==was.script_mode && now.eye.id==was.eye.id &&
+       was.subject.id>=0 && was.subject.id==now.previous_subject && was.subject.id!=now.subject.id &&
+       was.script_clock<now.subject_clock && now.subject_clock<=now.script_clock &&
+       t<double(now.subject_clock-was.script_clock)/(now.script_clock-was.script_clock))
+        out.subject=was.subject;
+
+    // A straight blend starts a stopped camera early or carries it past
+    // its final key. Sample the two segments on the original script clock
+    // when they meet at the callback. Keep the normal blend for collisions,
+    // jumps, multiple turns in one field and changes of shot.
+    if(now.script_mode && was.script_mode==now.script_mode &&
+       was.eye.id==now.eye.id && was.subject.id==now.subject.id &&
+       now.script_clock>was.script_clock && now.script_clock-was.script_clock<=21) {
+        const int clock=lerp_int(was.script_clock,now.script_clock,t);
+        auto track=[&](const Track& a,const Track& b) {
+            const int id=b.id;
+            if(a.next<=a.last || b.next<=b.last || id<0 ||
+               std::size_t(id)>=was.actors.size() || std::size_t(id)>=out.actors.size())return;
+            const auto& old=was.actors[id];
+            auto& pose=out.actors[id];
+            if(!old.drawn || !pose.drawn || old.model!=pose.model ||
+               spread(old.position,now.actors[id].position)>teleport)return;
+            // Steering can be one clock ahead of the field's script keys.
+            const int join=std::min(a.next,std::max(b.last,now.script_clock));
+            if(join<was.script_clock || a.at(join)!=b.at(join))return;
+            pose.position=flight_math::world_vec((clock<join?a:b).at(clock));
+        };
+        track(was.eye,now.eye);
+        track(was.subject,now.subject);
     }
     if(was.civilians.size()==out.civilians.size())for(std::size_t i=0;i<out.civilians.size();++i) {
         auto& c=out.civilians[i];const auto& old=was.civilians[i];

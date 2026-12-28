@@ -7,6 +7,7 @@
 // disc. With an imported Story 1 (a folder with world.bin): the renderer draws
 // each shape alone and its light is measured, from the front and from behind.
 #include "../session.hpp"
+#include "../city_face_pairs.hpp"
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -38,6 +39,87 @@ void rule() {
         for(int z:shape.planes)shown+=!blended_front_only(shape.header) || z<0;
         expect(shown==shape.shown,std::string(shape.name)+": "+std::to_string(shown)+" faces shown, expected "+std::to_string(shape.shown));
     }
+}
+
+void city_pairs() {
+    WorldMesh mesh;
+    const WorldVertex a{0,0,0},b{1,0,0},c{1,1,0},d{0,1,0};
+    // Opposite triangulation of ABCD, an unrelated triangle between them.
+    mesh.vertices={a,b,c,a,c,d, a,b,d, d,c,b,d,b,a};
+    mesh.face_flags.resize(5);
+    mesh.light_groups={{{},0,15}};
+    mesh.vertices[9].r=1;
+    auto pairs=city_face_pairs(mesh);
+    // The intervening triangle ABD is itself the reverse of DBA.
+    expect(pairs.size()==1 && pairs[0].first==0 && pairs[0].end==15,"adjacent paired runs merge");
+    mesh.vertices[6].z=1;
+    pairs=city_face_pairs(mesh);
+    expect(pairs.size()==2 && pairs[0].first==0 && pairs[0].end==6 &&
+           pairs[1].first==9 && pairs[1].end==15,"different diagonal and colours, separated runs");
+    mesh.face_flags.back()=0x100;
+    expect(city_face_pairs(mesh).empty(),"a translucent reverse does not hide the original");
+    mesh.face_flags.back()=0;
+    mesh.light_groups={{{},0,6},{{},6,9}};
+    expect(city_face_pairs(mesh).empty(),"different placements or materials never pair");
+    mesh.vertices={a,b,c,a,b,c};
+    mesh.face_flags.resize(2);
+    mesh.light_groups={{{},0,6}};
+    expect(city_face_pairs(mesh).empty(),"same winding stays two-sided");
+    mesh.vertices={a,b,c,b,a,c};
+    pairs=city_face_pairs(mesh);
+    expect(pairs.size()==1 && pairs[0].end==6,"cyclic reverse triangle");
+    mesh.light_groups.clear();
+    mesh.batches={{1,0,3},{2,3,3}};
+    expect(city_face_pairs(mesh).size()==1,"moving sheet with separately painted sides");
+    mesh.shape_flags=0x20;
+    expect(city_face_pairs(mesh).empty(),"camera-facing effects keep both windings");
+    mesh.shape_flags=0;
+    mesh.vertices.back().z=.001f;
+    expect(city_face_pairs(mesh).empty(),"nearby layers are distinct");
+    mesh.vertices.back()=c;
+    mesh.face_flags.clear();
+    expect(city_face_pairs(mesh).empty(),"no face metadata retains the previous draw");
+}
+
+void partial_walls() {
+    // A small reversed corner crosses the diagonal of a larger panel.
+    // Neither half of that panel may be removed from the depth pass.
+    const WorldVertex a{0,0,0},b{4,0,0},c{4,4,0},d{0,4,0},e{0,2,0},f{3,0,0};
+    WorldMesh mesh;
+    mesh.vertices={a,b,c,a,c,d, a,e,f};
+    mesh.face_flags.resize(3);
+    mesh.light_groups={{{},0,9}};
+    std::vector<CityVertexRange> partial;
+    auto overlaps=[&] {
+        const auto full=city_face_pairs(mesh,&partial);
+        expect(full.empty(),"partial covers are not full pairs");
+        return !partial.empty();
+    };
+    expect(overlaps() && partial.size()==1 && partial[0].first==0 && partial[0].end==9,
+           "opposite corner overlaps both triangles");
+    for(auto& v:mesh.vertices)v.z=v.x+v.y;
+    expect(overlaps(),"sloping panel");
+    mesh.vertices.back().z+=.001f;
+    expect(!overlaps(),"intersecting planes are not coplanar");
+    mesh.vertices.back().z=f.x;
+    mesh.face_flags.back()=0x100;
+    expect(!overlaps(),"transparent corner is not repainted");
+    mesh.face_flags.back()=0;
+    mesh.light_groups={{{},0,6},{{},6,3}};
+    expect(!overlaps(),"separate placement or material");
+    mesh.light_groups.clear();
+    expect(!overlaps(),"moving mesh retains the exact-pair rule");
+    mesh.light_groups={{{},0,9}};
+    std::swap(mesh.vertices[7],mesh.vertices[8]);
+    expect(!overlaps(),"same winding");
+    mesh.vertices={a,b,c,a,c,d, a,f,{0,-2,0}};
+    expect(!overlaps(),"only a shared edge");
+    mesh.vertices.back()=b;
+    expect(!overlaps(),"zero area");
+    mesh.vertices={a,b,c,a,c,d, {5,5,0},{5,3,0},{3,5,0}};
+    expect(!overlaps(),"only a shared point despite overlapping bounds");
+    mesh.vertices={a,b,c,a,c,d, {-1,2,0},{2,5,0},{5,2,0}};
+    expect(overlaps(),"crossing edges without a shared vertex");
 }
 
 void drawn(const std::filesystem::path& assets) {
@@ -104,6 +186,8 @@ void drawn(const std::filesystem::path& assets) {
 }
 int main(int argc,char** argv) try {
     rule();
+    city_pairs();
+    partial_walls();
     if(argc>1)drawn(argv[1]);
     std::cout<<checks-failures<<" of "<<checks<<" checks passed\n";
     return failures!=0;

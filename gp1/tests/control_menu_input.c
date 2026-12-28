@@ -72,11 +72,16 @@ static void check_style(const char *style){
     click_at(325,34);check_debug_heading();click_at(447,TOP+10);click_at(447,TOP+10);assert(!strcmp(preview_id,id1));
     assert(gp_config_int(&ui.draft,"Controller","Vibration"));
     click_at(250,TOP+4*HEIGHT+10);
+    assert(!gp_config_int(&ui.draft,"Controller","ForceFeedback"));
+    click_at(425,TOP+5*HEIGHT+10);
+    click_at(425,TOP+6*HEIGHT+10);
     click_at(415,230);assert(!ui.active && !*preview_id);
     GPConfig saved;assert(!gp_config_read(&saved,path,NULL,0));
     assert(!strcmp(gp_config_string(&saved,"Frontend","Style"),style));
     assert(!strcmp(gp_config_string(&saved,"Controller","Device"),id1));
     assert(!gp_config_int(&saved,"Controller","Vibration"));
+    assert(gp_config_int(&saved,"Controller","ForceFeedback"));
+    assert(gp_config_int(&saved,"Controller","ForceStrengthPercent")==55);
     assert(gp_config_int(&saved,"MouseBindings","Fire")==259);
     assert(gp_config_int(&saved,"DebugMouse","DemoPointer")==11);
     unsigned before=applies;open_page();click_at(202,230);
@@ -96,6 +101,8 @@ static void check_style(const char *style){
     open_page();click_at(325,34);click_at(202,230);click_at(415,230);
     assert(!gp_config_read(&saved,path,NULL,0));
     assert(gp_config_int(&saved,"Controller","Vibration"));
+    assert(!gp_config_int(&saved,"Controller","ForceFeedback"));
+    assert(gp_config_int(&saved,"Controller","ForceStrengthPercent")==50);
     assert(gp_config_int(&saved,"PadMap","FireSecondary")==73);
     assert(gp_config_int(&saved,"PadMap","WeaponSelectUp")==15);
     assert(gp_config_int(&saved,"PadMap","WeaponSelectDown")==14);

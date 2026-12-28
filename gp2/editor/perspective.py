@@ -28,6 +28,7 @@ in vec3 position;
 in vec2 uv;
 in vec3 tint;
 uniform mat4 camera;
+uniform vec2 cityDepth;
 uniform vec2 starCanvas;
 uniform vec4 pose;
 uniform vec2 turn;
@@ -39,6 +40,7 @@ void main() {
     vec3 p=vec3(turn.x*position.x+turn.y*position.z,position.y,
                 -turn.y*position.x+turn.x*position.z)+pose.xyz;
     gl_Position=camera*vec4(p,1.0);
+    if(cityDepth.x!=0.0)gl_Position.z=cityDepth.y-cityDepth.x*gl_Position.w;
     texCoord=uv; color=tint; depth=gl_Position.w; scenePosition=p;
     if(starCanvas.x>0.0 && gl_Position.w>0.0){
         vec2 halfSize=starCanvas*vec2(0.5,-0.5);
@@ -395,7 +397,7 @@ class PerspectiveView:
         try:
             self.failure=None
             g=self.gl=GL(getattr(self,"lookup",None));self.preview=Preview(g);self.program=g.program(self.fragment);self.shader={k:g.GetAttribLocation(self.program,k.encode()) for k in ("position","uv","tint")}
-            self.shader.update({k:g.GetUniformLocation(self.program,k.encode()) for k in ("camera","turn","pose","haze","background","fogRange","atmosphere","footprint","walls","eye","radial","selectionColor","coverage","gradientTint","starCanvas")})
+            self.shader.update({k:g.GetUniformLocation(self.program,k.encode()) for k in ("camera","cityDepth","turn","pose","haze","background","fogRange","atmosphere","footprint","walls","eye","radial","selectionColor","coverage","gradientTint","starCanvas")})
             g.UseProgram(self.program)
             g.Uniform1i(g.GetUniformLocation(self.program,b"emissionMask"),1)
             g.UseProgram(0)
@@ -695,6 +697,7 @@ class PerspectiveView:
             proj,factor=preview_scene.frustum(values,bool(h.region()),width,height,black)
         self.matrix=native.matrix if native else proj@view;gpu=np.ascontiguousarray(self.matrix.T,dtype='f4')
         g.UniformMatrix4fv(self.shader["camera"],1,0,gpu.ctypes.data)
+        g.Uniform2f(self.shader["cityDepth"],*(native.city_depth if native else (0.,0.)))
         r=h.region()
         if not r and ids is None:
             self.draw_sky(k,proj,view)

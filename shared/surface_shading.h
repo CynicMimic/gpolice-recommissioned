@@ -114,13 +114,19 @@ enum { SURFACE_VIEW_NONE = 0, SURFACE_VIEW_CLASS = 1, SURFACE_VIEW_LAYERS = 2, S
 
 /* Stage 1d. Keep texel_step, levels and bayer identical to
  * tools/shader-design/surface.glsl. Derivatives are supplied by the
- * scene shader, before discard. Black has no hue to rescale. */
+ * scene shader, before discard. Black has no hue to rescale.
+ * Some faces map to a line. Differencing interpolated UVs can still give
+ * them a tiny nonzero determinant. Allow a few float roundoff errors in
+ * each derivative, scaled by its partner in the determinant. Keep the
+ * interpolated light when the inverse would amplify that noise. */
 #define GP_SURFACE_HOLD_GLSL \
 "vec2 texel_step(vec2 uv,vec2 ux,vec2 uy,vec2 size,out float hold){\n" \
 "    vec2 d=(floor(uv*size)+.5)/size-uv;\n" \
 "    float det=ux.x*uy.y-ux.y*uy.x;\n" \
 "    float span=max(length(ux*size),length(uy*size)); /* texels a pixel covers */\n" \
-"    hold=det==0.?0.:1.-smoothstep(.35,.8,span);\n" \
+"    vec2 extent=max(abs(ux),abs(uy));\n" \
+"    float noise=2e-6*max(extent.x,extent.y);\n" \
+"    hold=abs(det)<=noise?0.:1.-smoothstep(.35,.8,span);\n" \
 "    return hold>0.?vec2(d.x*uy.y-d.y*uy.x,d.y*ux.x-d.x*ux.y)/det*hold:vec2(0);\n" \
 "}\n" \
 "/* n levels, with a narrow ramp between two so that noise cannot flicker. */\n" \

@@ -63,13 +63,17 @@ void MissionAudio::briefing_voice(const std::filesystem::path& path) {
     play("briefing",.94,true);
 }
 
-MissionAudio::MissionAudio(const std::filesystem::path& directory,bool remastered) : music_(directory),remastered_(remastered) {
+MissionAudio::MissionAudio(const std::filesystem::path& directory,bool remastered,MissionAudio* owner)
+    : music_(directory),remastered_(remastered),device_owner_(owner) {
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (entry.path().extension() != ".pcm") continue;
         load_clip(entry.path().stem().string(),entry.path());
     }
     if (!clips_.count("engine")) throw std::runtime_error("Missing player engine sample");
-    open_device();
+    if(device_owner_) {
+        device_=device_owner_->device_;
+        SDL_PauseAudioDevice(device_,0);
+    } else open_device();
 }
 
 void MissionAudio::release_device() {
@@ -90,7 +94,10 @@ void MissionAudio::open_device() {
 
 MissionAudio::~MissionAudio() {
     if(s1_enabled())subtitles_.replace();
-    if(device_)SDL_CloseAudioDevice(device_);
+    if(device_owner_) {
+        SDL_ClearQueuedAudio(device_);
+        SDL_PauseAudioDevice(device_,device_owner_->paused_?1:0);
+    } else if(device_)SDL_CloseAudioDevice(device_);
 }
 
 void MissionAudio::subtitle_story(int story) {
@@ -174,12 +181,14 @@ void MissionAudio::pause(bool paused) {
     paused_=paused;
 }
 
-bool MissionAudio::player_engine_running() const {
-    return std::any_of(voices_.begin(),voices_.end(),[](const Voice& v){return v.clip && v.owner==-2;});
+bool MissionAudio::player_engine_running(const std::string& key) const {
+    const auto clip=clips_.find(key);
+    return clip!=clips_.end() && std::any_of(voices_.begin(),voices_.end(),
+        [&](const Voice& v){return v.owner==-2 && v.clip==&clip->second;});
 }
 
-void MissionAudio::player_engine(double left,double right,double pitch) {
-    update_loop(-2,"engine",left,right,pitch,28);
+void MissionAudio::player_engine(double left,double right,double pitch,const std::string& key) {
+    update_loop(-2,key,left,right,pitch,28);
 }
 
 void MissionAudio::cannon_loop(int resource,double left,double right,double pitch) {

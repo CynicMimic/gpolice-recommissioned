@@ -11,8 +11,9 @@ int main(int argc,char**argv)try {
  for(int i=1,n=mission_half(script,4),table=mission_word(script,16);i<n;++i){int at=mission_word(script,table+4*i);script[at+2]=script[at+3]=0;}
  auto t=load_steering_tables(std::filesystem::path(argv[1])/"steering.bin");auto data=load_world(std::filesystem::path(argv[1])/"world.bin");FlightWorld world;world.retail=&data.collision;world.math_tables=&t;world.ground_height=[&](double x,double z){return data.regions[0].ground_at(x,z);};for(auto&r:data.regions)world.dome_domains.push_back(r.domain);
  auto require=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
- for(int role:{15,14})for(bool fall:{false,true}) {
+ for(int role:{15,14})for(bool fall:{false,true})for(int pending:{0,2,3,4,8}) {
   if(role==14&&!fall)continue;
+  if(pending&&!fall)continue;
   Scenario s(script,files.objectives,files.profiles,&world);s.cinematic=true;s.setSteeringTables(t);for(auto&a:s.actors)a.active=false;
   auto&a=s.actors.at(21);require(aircraft_role(a,s.player_id)==15,"Requires Movie3 normal role15 aircraft21");
   if(role==14)a.steering.initial.family=3;
@@ -39,6 +40,14 @@ int main(int argc,char**argv)try {
   while(s.source_clock()<166)s.tick(.02,{},&world);
   require(a.active&&!a.destroyed&&a.lethal_stage==3&&c.crash.active&&c.state==(role==14?26:27),"Next callback did not initialize wreck");
   const int death_until=a.death_until;
+  if(pending) {
+   // Emulate the pending order written by a later individual or group action.
+   // The active lethal command must still own steering until terminal contact.
+   a.order=pending;a.target=s.player_id;++a.order_generation;
+   s.tick(.02,{},&world);
+   require(a.active && a.lethal_stage==3 && c.crash.active && c.state==(role==14?26:27),
+           "A new order interrupted a falling wreck");
+  }
   int fields=0;while(a.active&&fields++<700)s.tick(.02,{},&world);
   require(!a.active&&a.destroyed&&fields<700,"Wreck did not finish at actual city contact");
   require(std::find(s.targetRegistry().begin(),s.targetRegistry().end(),a.id)==s.targetRegistry().end(),"Terminal contact left registry link");
@@ -53,5 +62,5 @@ int main(int argc,char**argv)try {
  require(std::find(s.targetRegistry().begin(),s.targetRegistry().end(),a.id)==s.targetRegistry().end(),"Pre-deadline terminal contact left registry link");
  std::cout<<"PASS actual city contact before10000 AIdeadline at "<<s.source_clock()<<" with no fatal-choice draw\n";}
  world.space=true;Scenario orbital(script,files.objectives,files.profiles,&world);orbital.setSteeringTables(t);auto&ship=orbital.actors.at(21);ship.active=true;ship.hull=ship.max_hull;orbital.damage(21,ship.hull,orbital.player_id);require(!ship.active&&ship.destroyed&&!ship.lethal_stage,"Orbital immediate destruction changed");
- std::cout<<"PASS lethal impact/retained deadline, immediate removal, two-stage falling initialization, active registry through fall and terminal city contact cleanup\n";
+ std::cout<<"PASS lethal impact/retained deadline, immediate removal, two-stage falling initialization, pending orders during fall, active registry and terminal city contact cleanup\n";
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}

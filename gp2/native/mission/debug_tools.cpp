@@ -29,6 +29,20 @@ std::string read_file(const fs::path& path) {
 unsigned flags(const PlayerInput& in) {
     return unsigned(in.previous_weapon)|unsigned(in.confirm)<<1|unsigned(in.pause)<<2|unsigned(in.back)<<3|unsigned(in.restart)<<4|unsigned(in.hover_down)<<5;
 }
+// Check the reconstructed simulation before handing it back to the player.
+// Exclude presentation, sound and the host field counter (which includes menus).
+std::string checkpoint(mission::Session& s) {
+    const auto& f=s.flight;
+    std::ostringstream out;
+    out.precision(17);
+    out<<s.panel.elapsed_fields<<' '<<s.scenario.source_clock()<<' '<<s.scenario.randomState()
+       <<' '<<s.scenario.player_id<<' '<<int(f.inventory.vehicle)<<' '<<f.position.x<<' '<<f.position.y
+       <<' '<<f.position.z<<' '<<f.yaw<<' '<<f.pitch<<' '<<f.hull<<' '<<f.view_mode<<' '<<f.inventory.secondary;
+    for(auto amount:f.inventory.slots)out<<' '<<amount;
+    for(auto objective:s.scenario.objective)out<<' '<<int(objective);
+    for(auto event:s.scenario.fired)out<<' '<<event;
+    return out.str();
+}
 } // namespace
 
 const std::vector<MissionChoice>& mission_choices() {
@@ -66,7 +80,8 @@ std::string demo_text(const Demo& d) {
     char extent[40];
     for(const auto& e:d.entries) {
         std::snprintf(extent,sizeof extent,"%.17g",e.extent);
-        o<<"e "<<e.in.pad<<' '<<e.last_pad<<' '<<e.in.look_yaw<<' '<<e.in.look_pitch<<' '<<flags(e.in)<<' '<<extent<<' '<<e.fov;
+        const unsigned actions=flags(e.in)|(e.skip_training?64u:0u);
+        o<<"e "<<e.in.pad<<' '<<e.last_pad<<' '<<e.in.look_yaw<<' '<<e.in.look_pitch<<' '<<actions<<' '<<extent<<' '<<e.fov;
         for(const auto& [slot,value]:e.ammo)o<<" a "<<slot<<' '<<value;
         o<<'\n';
     }
@@ -101,6 +116,7 @@ std::optional<Demo> parse_demo(std::string_view text,std::string& error,bool all
                 error="invalid field "+std::to_string(d.entries.size());return std::nullopt;
             }
             e.in.previous_weapon=f&1;e.in.confirm=f&2;e.in.pause=f&4;e.in.back=f&8;e.in.restart=f&16;e.in.hover_down=f&32;
+            e.skip_training=f&64;
             std::string tag;
             while(r>>tag) {
                 int slot=0,value=0;
@@ -119,6 +135,7 @@ std::optional<Demo> parse_demo(std::string_view text,std::string& error,bool all
 DebugTools::DebugTools(const Settings& settings,mission::Session& s,mission::MissionAudio& audio,std::string mission_key,int fov,Host host)
     : settings_(settings),s_(s),audio_(audio),mission_key_(std::move(mission_key)),base_fov_(fov),fov_(fov),host_(std::move(host)) {
     hud_visible_=settings_.hud_visible;
+    initial_identity_=s_.simulation_identity();
     camera_speed_=settings_.camera_speed;
     last_frame_=std::chrono::steady_clock::now();
 }
@@ -179,7 +196,13 @@ void DebugTools::simulate(const Entry& e) {
     s_.field(e.in);
     // A tutorial panel opened by the mission is dismissed, as the player did
     // before the next recorded field (that field restores its button state).
-    if(s_.panel.screen==Screen::training) {PlayerInput dismiss;dismiss.confirm=true;s_.field(dismiss);}
+    if(s_.panel.screen==Screen::training) {
+        // The journal stores flight fields only. Run the opening as well
+        // so a restored orbital flight consumes the same dust draws.
+        while(!s_.panel.tutorial_ready())s_.field(0);
+        PlayerInput dismiss;dismiss.confirm=!e.skip_training;dismiss.restart=e.skip_training;s_.field(dismiss);
+        if(catching_up_)audio_.pause(true);
+    }
 }
 
 void DebugTools::begin_catch_up(std::size_t target,bool restart) {
@@ -187,6 +210,94 @@ void DebugTools::begin_catch_up(std::size_t target,bool restart) {
     catch_target_=target;
     catching_up_=true;
     audio_.pause(true);
+}
+
+fs::path DebugTools::quick_path() const {
+    return demo_directory().parent_path()/"quicksaves"/(host_.kind+"-"+std::to_string(host_.number)+".wojquick");
+}
+
+void DebugTools::quicksave() {
+    try {
+        QuickFlight save;
+        save.checkpoint=checkpoint(s_);
+        auto& d=save.journal;
+        d.mission=mission_key_;d.identity=s_.simulation_identity();d.title=s_.mission_title();
+        d.clip_end=journal_.size();
+        d.entries.reserve(d.clip_end+1);
+        d.entries.insert(d.entries.end(),journal_.begin(),journal_.end());
+        d.entries.push_back({{},s_.last_pad(),s_.presentation_extent(),fov_,pending_ammo_});
+        auto snapshot=s_.capture_flight();
+        cached_checksum_=write_quick(quick_path(),save);
+        cached_flight_=std::move(snapshot);
+        toast("Quicksaved "+clock_text(d.seconds()));
+    } catch(const std::exception& e) {
+        notes_.push_back(e.what());
+        toast("Quicksave failed. Check save folder and space.");
+    }
+}
+
+bool DebugTools::quickload() {
+    if((host_.kind!="story" && host_.kind!="bonus") || s_.scenario.cinematic ||
+       playback_ || catching_up_ || list_!=List::none)return false;
+    try {
+        const auto path=quick_path();
+        if(!fs::exists(path)) {toast("No quicksave for this mission");return false;}
+        auto save=read_quick(path);
+        if(save.journal.mission!=mission_key_ || save.journal.title!=s_.mission_title() ||
+           !s_.compatible_quick(save.journal.identity)) {
+            toast("Quicksave needs matching mission and difficulty");
+            return false;
+        }
+        before_load_=s_.capture_flight();
+        loading_=std::move(save);
+    } catch(const std::exception& e) {
+        notes_.push_back(e.what());
+        toast("Cannot read quicksave");
+        return false;
+    }
+    // Keep the old journal until the new endpoint is verified. A key press
+    // starts live play from here, without entering the demo spectator.
+    stop_recording();
+    camera_.reset();time_stopped_=false;
+    if(cached_flight_ && cached_checksum_==loading_->checksum) {
+        cached_flight_();
+        s_.panel.screen=Screen::flight;
+        audio_.restart();
+        catch_done_=0;
+        begin_catch_up(0,false);
+        notes_.push_back("Quickload from memory");
+    } else {
+        s_.select_demo_entry(loading_->journal.identity);
+        catch_source_=&loading_->journal.entries;
+        begin_catch_up(loading_->journal.clip_end,true);
+        notes_.push_back("Quickload from journal");
+    }
+    return true;
+}
+
+void DebugTools::finish_quickload() {
+    auto& d=loading_->journal;
+    auto resume=std::move(d.entries.back());
+    d.entries.pop_back();
+    if(!resume.ammo.empty())s_.set_ammunition(resume.ammo);
+    if(s_.panel.screen!=Screen::flight || checkpoint(s_)!=loading_->checkpoint) {
+        // A change to simulation code can invalidate an otherwise intact file.
+        before_load_();
+        toast("Quicksave mismatch. Previous flight restored.");
+    } else {
+        if(cached_checksum_!=loading_->checksum) {
+            cached_flight_=s_.capture_flight();
+            cached_checksum_=loading_->checksum;
+        }
+        journal_=std::move(d.entries);
+        pending_ammo_=std::move(resume.ammo);
+        s_.set_last_pad(resume.last_pad);
+        set_fov(resume.fov);
+        toast("Quickloaded "+clock_text(d.seconds()));
+    }
+    catch_source_=nullptr;
+    before_load_={};
+    loading_.reset();
 }
 
 void DebugTools::start_recording() {
@@ -331,7 +442,7 @@ void DebugTools::activate_row(int row) {
         const auto& d=demos_[std::size_t(row)];
         if(d.mission!=mission_key_ || !s_.compatible_demo(d.identity)) {
             toast(d.mission!=mission_key_?"Recorded in "+d.title+": start that mission to play it":
-                  "Recorded with other traffic or view settings");
+                  "Unrecognized recording settings for this mission");
             return;
         }
         auto demo=d;
@@ -428,6 +539,9 @@ void DebugTools::seek(long fields) {
     const long target=std::clamp(long(pb.position)+fields,long(pb.demo.clip_start),long(pb.demo.clip_end));
     if(std::size_t(target)==pb.position)return;
     const bool back=std::size_t(target)<pb.position;
+    // Normal playback advances position between seeks. Resume from the next
+    // unplayed field on a forward seek. A backward seek restarts at zero.
+    catch_done_=pb.position;
     pb.position=std::size_t(target);
     catch_source_=&pb.demo.entries;
     begin_catch_up(pb.position,back);
@@ -523,6 +637,16 @@ DebugTools::FieldResult DebugTools::field(Controls& c,FieldInput& in,const Contr
         }
     }
     const bool flight=screen==Screen::flight && !s_.scenario.cinematic;
+    const bool paused=screen==Screen::pause;
+    if((host_.kind=="story" || host_.kind=="bonus") && !s_.scenario.cinematic) {
+        const bool failed=screen==Screen::result && s_.scenario.result==mission::MissionResult::failure;
+        if((flight || paused || failed || screen==Screen::training) &&
+           (c.pressed(QuickLoad) || ((paused || failed) && in.load_game))) {
+            quickload();
+            return r;
+        }
+        if((flight || paused) && (c.pressed(QuickSave) || (paused && in.save_game)))quicksave();
+    }
     if(flight && c.pressed(FreeCamera) && settings_.free_camera) {
         if(camera_) {camera_.reset();c.rearm();toast("Camera returned");}
         else {
@@ -555,9 +679,11 @@ DebugTools::FieldResult DebugTools::field(Controls& c,FieldInput& in,const Contr
     const unsigned last_pad=s_.last_pad();
     const bool simulates=screen==Screen::flight && !p.pause;
     const bool restarting=p.restart && (screen==Screen::pause || screen==Screen::result);
-    if(restarting)stop_recording();
+    if(restarting) {stop_recording();s_.select_demo_entry(initial_identity_);}
     s_.field(p);
     r.simulated=true;
+    if(screen==Screen::training && s_.panel.screen==Screen::flight && !journal_.empty())
+        journal_.back().skip_training=p.restart || (p.pad&~last_pad&0x200);
     if(restarting) {
         // A new run of the mission: a new journal, and the first game's end-of-mission resets.
         journal_.clear();pending_ammo_.clear();
@@ -580,6 +706,9 @@ bool DebugTools::frame(Controls& c,mission::Panel& panel) {
         jumped=true;
         if(catch_done_>=catch_target_) {
             catching_up_=false;
+            if(loading_)finish_quickload();
+        }
+        if(!catching_up_) {
             audio_.silence();
             if(catch_pause_after_) {
                 catch_pause_after_=false;
@@ -638,7 +767,8 @@ bool DebugTools::frame(Controls& c,mission::Panel& panel) {
     if(record_start_)panel.debug_status.push_back("REC "+clock_text(double(journal_.size()-*record_start_)/50));
     if(time_stopped_)panel.debug_status.push_back("TIME STOPPED");
     if(camera_)panel.debug_status.push_back("FREE CAMERA "+std::to_string(camera_speed_));
-    if(catching_up_)panel.debug_status.push_back(playback_?"SEEKING":"RESTORING YOUR FLIGHT");
+    if(catching_up_)panel.debug_status.push_back(playback_?"SEEKING":loading_?
+        "QUICKLOADING "+std::to_string(catch_done_*100/catch_target_)+"%":"RESTORING YOUR FLIGHT");
     if(!toast_.empty() && now<toast_until_)panel.debug_status.push_back(toast_);
     panel.debug_list.reset();
     panel.campaign.reset();
@@ -683,7 +813,7 @@ bool DebugTools::frame(Controls& c,mission::Panel& panel) {
             l.title="MISSION SELECTION";
             for(const auto& m:mission_choices())
                 l.rows.push_back(std::string(m.kind[0]=='s'?"Story ":"Bonus ")+std::to_string(m.number)+"  "+m.title);
-            l.footer="Enter starts the mission at its briefing (the game restarts). Esc closes.";
+            l.footer="Enter opens the mission briefing. Esc closes.";
         }
         l.selected=selected_;l.first=first_;
         panel.debug_list=std::move(l);

@@ -10,6 +10,15 @@
 // intermediate image or dependency on texture filtering.
 namespace woj::mission::hud_instruments {
 
+// Full-range 8-bit Cr = 128 + (R - G)/2 when G == B. Leave room for
+// chroma resampling even when phosphor clips R to 255 (docs/HUD.md).
+// Fade in above the dim rows so the pulsing readout has no colour jump.
+inline void ink(GLubyte red,GLubyte green=0,GLubyte blue=0,float alpha=1.f) {
+    if(!green && !blue)green=blue=std::clamp(red-128,0,10);
+    if(alpha==1.f)glColor3ub(red,green,blue);
+    else glColor4f(red/255.f,green/255.f,blue/255.f,alpha);
+}
+
 struct Point {float x,y;};
 inline void vertex(Point p) {glVertex2f(p.x,p.y);}
 inline void line(float x0,float y0,float x1,float y1) {

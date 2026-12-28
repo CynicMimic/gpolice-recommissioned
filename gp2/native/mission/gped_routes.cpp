@@ -48,7 +48,7 @@ const char* drive(const SteeringTables& tables, const CollisionData& collision, 
                 if (std::abs(goal.p[1]-before[1])>256) return "level";
                 break;
             }
-            if (step>=80 || !car.plan(tables,region,target,4000,false)) return "steering";
+            if (step>=80 || !car.plan(tables,region,target,4000)) return "steering";
             car.advance_clock(car.previous_clock+car.interval);
             const auto after=car.position;
             if (std::abs(after[1]-before[1])>1152) return "step";

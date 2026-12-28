@@ -28,6 +28,25 @@ file(GLOB LIFT CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_*
 # Native callbacks and dispatch own the global register ABI. Only the
 # numbered lifted translation units have entry locals and exit write-backs.
 file(GLOB LIFTED_BODIES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_0*.c")
+# Keep the prepared lift immutable. Redirect only the force checks and the four
+# effect-only random draws in private copies, retaining the original register ABI.
+set(force_dir "${CMAKE_CURRENT_BINARY_DIR}/force")
+foreach(unit 0014 0039 0040 0043 0044 0045 0049 0053 0054 0064 0065 0083 0084 callbacks)
+  set(original "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_${unit}.c")
+  set(copy "${force_dir}/recomp_${unit}.c")
+  list(APPEND force_inputs "${original}")
+  list(APPEND force_copies "${copy}")
+  list(REMOVE_ITEM LIFT "${original}")
+  list(APPEND LIFT "${copy}")
+  if(NOT unit STREQUAL "callbacks")
+    list(REMOVE_ITEM LIFTED_BODIES "${original}")
+    list(APPEND LIFTED_BODIES "${copy}")
+  endif()
+endforeach()
+add_custom_command(OUTPUT ${force_copies}
+  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scripts/force_gates.py" "${force_dir}" ${force_inputs}
+  DEPENDS scripts/force_gates.py ${force_inputs} VERBATIM)
+set_property(SOURCE ${force_copies} APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/generated")
 set_property(SOURCE ${LIFTED_BODIES} APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_LOCAL_REGS)
 if(CMAKE_SIZEOF_VOID_P EQUAL 4)
   set_property(SOURCE ${LIFTED_BODIES} APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_FLAT_MEMORY)
@@ -39,8 +58,17 @@ target_include_directories(hle PUBLIC "${PCRECOMP}/runtime/win32hle" "${PCRECOMP
   "/usr/include/SDL2")
 target_compile_options(hle PRIVATE -Wno-incompatible-pointer-types)
 target_link_libraries(hle PUBLIC ZLIB::ZLIB -l:libSDL2-2.0.so.0 -l:libSDL2_ttf-2.0.so.0 pthread m)
-add_executable(gpolice-native src/app_icon.c src/model_oracle.c src/native_transform.c src/native_faces.c src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/render/native_haze.c src/render/resident_world.c
-    src/render/resident_world_draw.c src/render/surface_lamps.c src/ship_collisions.c src/attract_log.c src/main.c src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c src/keyboard_config.c src/diagnostics.c src/config.c src/presentation_packs.c src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c src/dinput.c src/bindings.c src/movie_kernel.c src/controls.c src/controller_weapons.c src/controls_strafe.c src/bench_input.c ${LIFT})
+add_executable(gpolice-native
+  src/app_icon.c src/model_oracle.c src/native_transform.c src/native_faces.c
+  src/gameplay_menu.c src/control_menu.c src/graphics_settings.c src/graphics_menu.c
+  src/render/native_haze.c src/render/resident_world.c src/render/resident_world_draw.c
+  src/render/surface_lamps.c src/ship_collisions.c src/attract_log.c src/main.c
+  src/projection.c src/mouse_menu.c src/config_store.c src/world_options.c
+  src/keyboard_config.c src/diagnostics.c src/config.c src/presentation_packs.c
+  src/camera_tools.c src/crash.c src/snapshot.c src/compat.c src/music.c
+  src/dinput.c src/force_feedback.c src/stick_force.c src/bindings.c src/movie_kernel.c src/controls.c
+  src/controller_weapons.c src/controls_strafe.c src/bench_input.c
+  ${LIFT})
 # Observe light selection and clip interpolation at the lifted call
 # boundaries. Leave the generated OEM sources and register ABI untouched.
 target_link_options(gpolice-native PRIVATE
@@ -73,7 +101,7 @@ add_library(native-render STATIC src/crash_context.c src/render/native_render.c 
   src/render/hud_text.c src/render/map_text.c src/render/frontend_art.c
   src/render/frontend_background.c src/render/movie_frame.c src/render/fps_overlay.c src/render/bitmap_text.c src/render/engine_rect.c)
 target_include_directories(native-render PUBLIC src/render)
-target_link_libraries(native-render PUBLIC hle)
+target_link_libraries(native-render PUBLIC hle -l:libGL.so.1)
 target_link_libraries(gpolice-native PRIVATE native-render hle)
 target_sources(gpolice-native PRIVATE src/cockpit_extension.c src/loadout_spin.c src/debug_tools.c src/debug_tools_draw.c src/demo_tools.c src/demo_bar.c)
 target_sources(gpolice-native PRIVATE src/resource_overrides.c src/resource_overrides_runtime.c)
@@ -119,6 +147,10 @@ function(gp_test_program target)
   if(arg_LINK)
     target_link_libraries(${target} PRIVATE ${arg_LINK})
   endif()
+  # The compatibility fullscreen pass also runs in standalone renderer fixtures.
+  if("src/render/native_render.c" IN_LIST arg_SOURCES)
+    target_link_libraries(${target} PRIVATE -l:libGL.so.1)
+  endif()
   if(arg_TEST)
     add_test(NAME ${arg_TEST} COMMAND ${target} ${arg_ARGS})
     if(arg_SDL_DUMMY)
@@ -141,7 +173,18 @@ add_test(NAME optional-resource-overrides COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/.
 add_test(NAME hle-host COMMAND hle-host-test)
 set_tests_properties(hle-host PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 gp_test_program(registry-test TEST registry-enumeration SOURCES tests/registry.c LINK hle)
-gp_test_program(input-test TEST input-events SDL_DUMMY SOURCES tests/input.c src/dinput.c src/bindings.c src/config.c LINK hle)
+gp_test_program(input-test TEST input-events SDL_DUMMY SOURCES tests/input.c src/dinput.c src/force_feedback.c src/stick_force.c src/bindings.c src/config.c LINK hle)
+set(force_fixture "${force_dir}/original_test.c")
+add_custom_command(OUTPUT "${force_fixture}"
+  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/force_original.py"
+    "${force_fixture}" "${force_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/generated"
+  DEPENDS tests/force_original.py ${force_copies} generated/recomp_0135.c VERBATIM)
+set_property(SOURCE "${force_fixture}" APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_LOCAL_REGS)
+gp_test_program(force-test TEST native-stick-forces SDL_DUMMY
+  SOURCES tests/force_feedback.c "${force_fixture}" src/dinput.c src/force_feedback.c src/stick_force.c
+    src/bindings.c src/config.c INCLUDE src generated LINK hle)
+target_link_options(force-test PRIVATE "LINKER:--wrap=open" "LINKER:--wrap=close" "LINKER:--wrap=ioctl"
+  "LINKER:--wrap=write" "LINKER:--wrap=SDL_JoystickPath")
 gp_test_program(dialog-test TEST dialog-paint-input SDL_DUMMY SOURCES tests/dialog.c LINK hle)
 add_executable(path-test "${PCRECOMP}/runtime/win32hle/hle_path_selftest.c")
 target_link_libraries(path-test PRIVATE hle)
@@ -199,6 +242,8 @@ set_tests_properties(packaging-installer PROPERTIES TIMEOUT 60)
 
 gp_test_program(config-test TEST native-configuration ARGS "${CMAKE_CURRENT_SOURCE_DIR}/config/GPoliceNative.ini" SOURCES tests/config.c
   src/config.c INCLUDE src)
+add_test(NAME launcher-configuration COMMAND "${Python3_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_config.py" --binary $<TARGET_FILE:gpolice-native>)
 add_test(NAME campaign-resource-boundaries COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/audit_campaign.py")
 
 gp_test_program(camera-tools-state-test TEST native-camera-state SOURCES tests/camera_tools_state.c INCLUDE src LINK m)
@@ -221,7 +266,8 @@ add_test(NAME native-mouse-menu-integration COMMAND "${Python3_EXECUTABLE}" "${C
 # The Python interpreter may be 64-bit even for the i686 build.
 math(EXPR MOUSE_TEST_BITS "8 * ${CMAKE_SIZEOF_VOID_P}")
 add_test(NAME native-mouse-original-hit-testing COMMAND "${Python3_EXECUTABLE}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_menu_hit_original.py" --bits ${MOUSE_TEST_BITS})
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_menu_hit_original.py"
+  --cc "${CMAKE_C_COMPILER}" --bits ${MOUSE_TEST_BITS})
 add_test(NAME native-mouse-original-activity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/mouse_activity_original.py")
 
 gp_test_program(projection-test TEST native-projection SOURCES tests/projection.c src/projection.c INCLUDE src ${GP_PCRECOMP_INCLUDES}

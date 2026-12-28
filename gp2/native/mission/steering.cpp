@@ -1,5 +1,6 @@
 #include "steering.hpp"
 #include "collision.hpp"
+#include "dome_route.hpp"
 #include "flight.hpp"
 #include "player_view.hpp"
 #include <algorithm>
@@ -526,6 +527,9 @@ void Actor::configure(const std::vector<std::uint8_t>& profile,int placement_typ
     // independently propelled/attachable cargo controller (MAING 80070d50).
     for (int special:{108,171,198,237,163,190,121,238,263,249})
         if(type==special)motion.family=4;
+    // After model registration the three ship sections override their
+    // profile's transport family (80071350, 800713f0 and 800714a8).
+    if(type>=233 && type<=235 && !(mode&8))motion.family=4;
     motion.mass=word(64);motion.drag=word(68);
     motion.cruise=motion.maximum=motion.requested=word(72);
     motion.yaw_rate=word(76);motion.pitch_rate=word(80);motion.bank_rate=word(84);
@@ -582,11 +586,12 @@ Paths predict_paths(const SteeringTables& t,Motion& m,Vector position,int speed)
     }
     return samples;
 }
-unsigned path_cost(const std::array<Vector,5>& route,const std::vector<const CollisionVolume*>& volumes) {
+unsigned path_cost(const std::array<Vector,5>& route,int count,const std::vector<const CollisionVolume*>& volumes) {
     unsigned total=0;
     for (const auto* volume:volumes) {
         unsigned peak=0;
-        for(const auto& p:route) {
+        for(int j=0;j<count;++j) {
+            const auto& p=route[j];
             unsigned squared=0;
             bool far=false;
             for(int i=0;i<3;++i) {
@@ -608,7 +613,7 @@ unsigned path_cost(const std::array<Vector,5>& route,const std::vector<const Col
 }
 }
 int avoidance(const SteeringTables& t,Motion& m,const Matrix& frame,Vector position,
-              const CollisionData& city,int region,Avoidance* audit) {
+              const CollisionData& city,int region,Avoidance* audit,const CollisionGate* gate) {
     Avoidance a;
     if(m.family!=3) {
         int previous=m.probe_countdown--;
@@ -633,16 +638,35 @@ int avoidance(const SteeringTables& t,Motion& m,const Matrix& frame,Vector posit
     constexpr int blocked[]{1,8,16,2,4},course[]{32,256,512,64,128};
     int mask=1024,winner=0;
     unsigned best=0x80000000u;
+    const auto center=gate?dome_corridor(*gate):Vector{};
+    const auto half=gate?dome_corridor_half(*gate):Vector{};
+    int missed=31,gate_winner=0;
+    unsigned gate_best=0x80000000u;
     const unsigned threshold=m.family==3?16384:32768;
     for(int j=0;j<5;++j) {
-        unsigned cost=path_cost(a.paths[j],volumes);a.costs[j]=cost;
+        // MAING 800867fc stops before the first sample inside the selected
+        // corridor. Later samples belong to the other side of the gate.
+        int count=5;
+        if(gate)for(int k=0;k<5;++k) {
+            const auto& p=a.paths[j][k];
+            if(std::abs(p[0]-center[0])<=half[0] && std::abs(p[1]-center[1])<=half[1] &&
+               std::abs(p[2]-center[2])<=half[2]) {count=k;break;}
+        }
+        unsigned cost=path_cost(a.paths[j],count,volumes);a.costs[j]=cost;
         if(!(cost&0x80000000u))mask &= ~1024;
         if(cost>threshold)mask|=blocked[j];
-        if(cost<best && (m.family==3 || cost<=threshold)){best=cost;winner=course[j];}
+        if(m.family!=3 && cost>threshold)continue;
+        if(count<5) {
+            // Both fighter turns clear bit 8 (80085510, 800855ac).
+            // Transports clear bit 16 on the second turn (800865d4).
+            missed&=~(m.family!=3 && j==2 ? 8 : blocked[j]);
+            if(cost<gate_best){gate_best=cost;gate_winner=course[j];}
+        } else if(cost<best){best=cost;winner=course[j];}
     }
     if(!(mask&1024))m.braking_speed=-1;
     if(audit)*audit=a;
-    return mask|winner;
+    // 80085780 and 80086724 prefer any eligible path through the gate.
+    return missed!=31 ? missed|gate_winner : mask|winner;
 }
 }
 
@@ -804,8 +828,18 @@ void run_clock(Actor& actor,int now,const std::function<void(int)>& callback,con
         callback(when);
         int delay=m.interval;
         if (orbit) {
-            const int depth=std::abs(actor.visible_depth);
-            delay*=depth>8000000?6:std::max(1,depth*6/8000000)*(depth>4000000?2:1);
+            // Before the first draw the source word may have any bit pattern.
+            const auto depth=std::abs(std::int64_t(actor.visible_depth));
+            delay*=depth>8000000?6:std::max(1,int(depth*6/8000000))*(depth>4000000?2:1);
+            // MAING 80073554–80073708 measures the gap at the callback's
+            // deadline against the preceding published view. Host redraws,
+            // frame interpolation and the time of dispatch do not enter it.
+            if(orbit->view && orbit->view->published_clock>=0) {
+                const int gap=when-orbit->view->published_clock;
+                const int rate=gap>0?1000/gap:30;
+                if(!actor.visible && rate<21)delay=3000;
+                else if(actor.visible && rate<16 && depth>300000)delay=1000;
+            }
         }
         actor.next_callback+=delay;
     }
@@ -813,16 +847,67 @@ void run_clock(Actor& actor,int now,const std::function<void(int)>& callback,con
     else advance_position(actor.position,actor.fraction,m.velocity,now-actor.last_clock);
     actor.last_clock=now;
 }
+// 8007917c maps the loaded profile slots to drawable references. These
+// departures return before even checking whether the threat is still alive.
+int flee_model(int type) {
+    switch(type) {
+    case 117:return 4063;
+    case 179:case 206:return 4260;
+    case 230:return 4212;
+    case 236:return 4203;
+    default:return 0;
+    }
+}
+
+bool flee_course(int& state,Vector position,Vector& goal) {
+    // 80079408 consumes one callback. 80079410 then supplies an absolute
+    // point to the usual flight controller, even in orbital coordinates.
+    if(!state) {state=20;return false;}
+    if(state>=1 && state<=5) {goal={};return true;}
+    if(state!=20)return false;
+    for(int axis=0;axis<3;++axis)
+        goal[axis]=std::int32_t((unsigned(position[axis])-unsigned(goal[axis]))*16u);
+    return true;
+}
+
+// 8007d67c..8007db70. A tug approaches the end of the train along the
+// cargo's heading. Internal command 14 uses the opposite end (Story 20).
+void approach_cargo(Actor& actor,const SteeringTables& t,Vector& goal,const Matrix& orientation,bool reverse) {
+    const int yaw=(t.polar(orientation[8],orientation[6]).angle+(reverse?32768:0))&0xfff0;
+    const bool small=actor.type==247;
+    const int outer=small?16000:32000,inner=small?2942:22000;
+    auto& gap=actor.approach_gap;
+    auto& flags=actor.approach_flags;
+    if(!gap)gap=outer;
+    goal[0]+=t.sine(yaw)*gap/16384;
+    goal[2]+=t.cosine(yaw)*gap/16384;
+    if(small)goal[1]+=1963;
+    if(gap==inner)flags=0x20000|yaw;
+    Vector delta=goal;
+    for(int i=0;i<3;++i)delta[i]-=actor.position[i];
+    const bool close=std::abs(delta[0])<256 && std::abs(delta[1])<256 && std::abs(delta[2])<256;
+    if(!close && (!(flags&0x20000) || distance(delta)>=1024))return;
+    if(gap==inner) {
+        // 8007da58 and 8007db40 signal contact separately from steering.
+        // The script can poll after another movement update has run.
+        actor.cargo_contact=true;
+        gap=outer;flags=0x40000;
+    } else {
+        const int heading=std::uint16_t(actor.motion.yaw),error=std::uint16_t(heading-yaw);
+        flags=yaw | (error>32768?0x100000:error>256?0x200000:0);
+        if(std::abs(heading-yaw)<384) {gap=inner;flags|=0x10000;}
+    }
+}
+
+// MAING 8007d1a8 maps compact level profiles through 80040740..80040850.
+bool cargo_type(int type) {
+    return type==163 || type==190 || type==121 || type==249;
+}
+bool tug_type(int type) {
+    return type==162 || type==247 || type==189;
+}
 bool can_attach(int trailer_type,int parent_type) {
-    // MAING 8007d1a8 maps the compact level profile indices through 80040740..80040850.
-    switch (trailer_type) {
-    case 163: case 190: case 121: case 249: break;
-    default: return false;
-    }
-    switch (parent_type) {
-    case 162: case 163: case 190: case 121: case 249: case 247: case 189: return true;
-    default: return false;
-    }
+    return cargo_type(trailer_type) && (tug_type(parent_type) || cargo_type(parent_type));
 }
 
 void tow(Actor& actor,const Vector& parent_position,const Matrix& parent_orientation,
@@ -846,7 +931,8 @@ void tow(Actor& actor,const Vector& parent_position,const Matrix& parent_orienta
 }
 
 void fly_toward(Actor& actor,const SteeringTables& t,Vector destination,bool landing,
-                const CollisionData* city,int region,unsigned& seed,const Vector* orbital_drift) {
+                const CollisionData* city,int region,unsigned& seed,const Vector* orbital_drift,
+                const CollisionGate* gate) {
     auto& m=actor.motion;
     if (actor.settled) return;
     if(actor.parked) {
@@ -867,9 +953,12 @@ void fly_toward(Actor& actor,const SteeringTables& t,Vector destination,bool lan
     if (actor.state==8) {
         if (landing_order(t,m,delta,command)) {actor.settled=true;actor.parked=true;actor.state=0;}
     } else if(!departure_order(m,actor.state,command,seed)) {
-        if (city && !orbital_drift) m.obstacles=actor.probe_solids?avoidance(t,m,actor.orientation,actor.position,*city,region):0;
+        if (city && !orbital_drift) m.obstacles=actor.probe_solids?
+            avoidance(t,m,actor.orientation,actor.position,*city,region,nullptr,gate):0;
         // 80080ce0 bypasses the entire urban course probe in GP3DSP.
         command=point_target(t,m,delta,seed,orbital_drift==nullptr);
+        command.flags=actor.approach_flags;
+        if(command.flags&0x10000) {command.speed=0;command.yaw=std::int16_t(command.flags);}
     }
     if(m.family==1) actor.orientation=aircraft(t,m,command,seed,orbital_drift!=nullptr);
     else if(m.family==3) {

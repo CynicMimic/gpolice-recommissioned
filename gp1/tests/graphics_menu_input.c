@@ -16,6 +16,7 @@ void gp_subtitle_pc_configure(const GPConfig *config){last_subtitles=*config;++s
 Uint32 SDL_GetWindowFlags(SDL_Window *w){(void)w;return 0;}
 int SDL_GetWindowDisplayIndex(SDL_Window *w){(void)w;return -1;}
 const char *hle_screen_settings(int *bars,int *fullscreen){(void)bars;*fullscreen=0;return "sharp";}
+void (*hle_screen_settings_hook)(const char *,int,int);
 void hle_screen_fullscreen(int on){(void)on;}
 int gp_render_is_legacy(void){return 0;}
 int gp_render_msaa_supported(int samples){return samples==2||samples==4;}

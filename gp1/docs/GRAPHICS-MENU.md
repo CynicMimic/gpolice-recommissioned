@@ -1,5 +1,14 @@
 # Graphics Setup
 
+<a id="desktop-safe"></a>
+## Window Mode and the desktop · 26 December 2026
+
+Open **Options → Graphics Setup**. Choose **Windowed** with Left or **Fullscreen** with Right. Choose **Resolution**, select **OK** and confirm with **Keep** within 15 seconds. Revert, Escape, focus loss or timeout cancels a preview. F11 and Alt+Enter switch for the session. The menu starts with the active window mode. Saving another row alone preserves the stored preference. [INI, launch and recovery](NATIVE-CONFIG.md#desktop-safe)
+
+Both fullscreen choices use the existing desktop resolution. **Desktop** draws at the full drawable size. A lower fixed size selects the number of pixels the game draws. For example, 800 × 600 on a 1600 × 900 desktop fills 1200 × 900 with a 200-pixel strip on each side. Select a size with the desktop's aspect ratio to fill it. This avoids resizing other applications during play, even if the game leaves via the original ExitProcess path.
+
+[graphics_menu.c](../src/graphics_menu.c) checks the SDL size list against the current desktop. A saved unsupported fullscreen size falls back to Desktop in memory. The fixed window can use other valid sizes. If the chosen size fills the desktop, the window manager may maximize the window to leave space for the title bar. Select a smaller resolution to see other windows alongside it. The menu retains the previous picture size and window dimensions until confirmation. It restores those on rejection or a write conflict. The host's existing desktop fullscreen toggle owns F11 and Alt+Enter. Its settings callback restores the fixed window size on leaving fullscreen. The SDL window carries a pointer to the active picture size independent of the draft.
+
 <a id="presentation-20261226"></a>
 **26 December 2026.** The [current source build](../BUILDING.md#menu-artwork-and-crt) includes every presentation pack. The older notes on missing assets explain the fallback when a file is unavailable.
 

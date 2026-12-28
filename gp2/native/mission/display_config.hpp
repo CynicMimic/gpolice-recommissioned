@@ -308,14 +308,14 @@ enum class Source { builtin, file, created };
 struct Loaded {
     Settings settings;
     Source source=Source::builtin;
-    std::filesystem::path path;      // empty for built-in defaults
+    std::filesystem::path path;      // inspect retains the default path even before creation
     std::string text;                // bytes as read; used for conflict checks
     Parsed parsed;
 };
-// Resolves the path (explicit > WOJ_CONFIG > default), creating the default
-// file from the template with exclusive creation when it is missing. An
-// explicitly requested file must exist. Throws std::runtime_error on failure.
-Loaded load(const std::optional<std::filesystem::path>& explicit_path, bool use_file);
+// Both launch and inspect require a file named by the caller or WOJ_CONFIG.
+// Only launch creates a missing default. Builtin skips path lookup altogether.
+enum class LoadMode { launch, inspect, builtin };
+Loaded load(const std::optional<std::filesystem::path>& explicit_path, LoadMode mode=LoadMode::launch);
 
 std::string read_text(const std::filesystem::path&);
 // Writes beside the target and renames over it, after checking that the file

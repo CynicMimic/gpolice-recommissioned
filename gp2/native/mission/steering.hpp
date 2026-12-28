@@ -11,6 +11,7 @@
 
 namespace woj::mission {
 struct CollisionData;
+struct CollisionGate;
 struct Flight;
 struct SteeringTables {
     struct Mount {
@@ -55,6 +56,7 @@ struct OrbitalView {
     Vector eye{};
     Matrix projection{};
     int depth_scale=0, far_depth=11763916;
+    int published_clock=-1;
     static int transverse(int radius);
     int classify(Vector position,int radius,int& visible_depth) const;
 };
@@ -90,13 +92,17 @@ struct Actor {
     std::array<unsigned,10> weapons{};
     Matrix orientation{};
     Vector position{}, fraction{}, formation_offset{};
+    Vector separation_position{}; // Position published on the pilot's last update.
     Vector landing_pad{};
     int landing_spacing=0;
+    int approach_gap=0,approach_flags=0;
+    bool cargo_contact=false; // MOB+8 bit 6, consumed by a tug/container area check.
     bool landing_pad_active=false;
     int type=-1, state=0, placed_flags=0, departure=0, spawn_yaw=0, command=-1, reference=-1, chosen=-1;
     bool parked=false, visible=false, settled=false;
     int next_callback=0,last_clock=0,visible_depth=0,activation_clock=-1;
     unsigned generation=0;
+    std::uint32_t command_clock=0;
     bool active=false, probe_solids=true;
     std::uint64_t schedule_order=0;
     void configure(const std::vector<std::uint8_t>& profile,int placement_type,int heading,int flags=0,int mode=0);
@@ -116,7 +122,7 @@ struct Neighbor {
 Vector separation(const SteeringTables&,int family,Vector position,Vector nose,int cruise,
                   const std::vector<Neighbor>& ordered);
 int avoidance(const SteeringTables&,Motion&,const Matrix&,Vector position,const CollisionData&,int region,
-              Avoidance* audit=nullptr);
+              Avoidance* audit=nullptr,const CollisionGate* gate=nullptr);
 Matrix body_matrix(const SteeringTables&,int bank,int pitch,int yaw);
 Matrix euler(const SteeringTables&,int roll,int pitch,int yaw);
 Matrix heading_matrix(const SteeringTables&,int yaw);
@@ -129,12 +135,18 @@ Target point_target(const SteeringTables&, Motion&, Vector delta,unsigned& rando
 void run_clock(Actor&,int now,const std::function<void(int)>& callback,const OrbitalTiming* orbital=nullptr,
                const std::function<void(int)>& advance={});
 void fly_toward(Actor&,const SteeringTables&,Vector destination,bool landing,
-                const CollisionData*,int region,unsigned& random_seed,const Vector* orbital_drift=nullptr);
+                const CollisionData*,int region,unsigned& random_seed,const Vector* orbital_drift=nullptr,
+                const CollisionGate* gate=nullptr);
+int flee_model(int type);
+bool flee_course(int& state,Vector position,Vector& goal);
+void approach_cargo(Actor&,const SteeringTables&,Vector& goal,const Matrix& orientation,bool reverse);
 bool landing_order(const SteeringTables&,Motion&,Vector delta,Target&);
 bool departure_order(Motion&,int& state,Target&,unsigned& seed);
 Matrix aircraft(const SteeringTables&,Motion&,Target,unsigned& random_seed,bool space=false);
 void advance_position(Vector& position,Vector& fraction,const Vector& velocity,int clock_delta);
 Matrix transport(const SteeringTables& tables,Motion& motion,Target target,int level);
+bool cargo_type(int type);
+bool tug_type(int type);
 bool can_attach(int trailer_type,int parent_type);
 void tow(Actor&,const Vector& parent_position,const Matrix& parent_orientation,
          int parent_type,unsigned& random_seed);

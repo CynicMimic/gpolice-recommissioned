@@ -1,3 +1,4 @@
+#include "../../../shared/fullscreen.h"
 #include "video.hpp"
 #include "subtitle_clock.hpp"
 #include "crash_log.hpp"
@@ -8,27 +9,18 @@
 #include "graphics.hpp"
 #include "controls.hpp"
 #include <SDL.h>
-#include <cerrno>
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-extern char** environ;
 #include <SDL_opengl.h>
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
-#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
 
 namespace woj::mission {
 namespace {
-struct SDLGuard { SDLGuard(){if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_GAMECONTROLLER))throw std::runtime_error(SDL_GetError());} ~SDLGuard(){SDL_Quit();} };
 struct AudioGuard { SDL_AudioDeviceID id=0; ~AudioGuard(){if(id)SDL_CloseAudioDevice(id);} };
 struct TextureGuard { GLuint id=0; ~TextureGuard(){if(id)glDeleteTextures(1,&id);} };
 class Video {
@@ -124,7 +116,7 @@ public:
     // picture at its original display aspect, as large as the drawable allows.
     bool widescreen=false;int screen_x=0,screen_y=0;
     void draw(SDL_Window* window) {
-        int w,h;SDL_GL_GetDrawableSize(window,&w,&h);if(!w || !h)return;
+        int w,h;gp_picture_size(window,&w,&h);if(!w || !h)return;
         monitor_.begin(GP_CRT_MOVIE,w,h);
         const auto frame=std::min(frames_-1,elapsed_*fps_/50);
         if(monitor_.active() && frame==drawn_ && w==last_w_ && h==last_h_) {
@@ -169,7 +161,7 @@ public:
         subtitles_.present(device_.id,window);
     }
     void capture(SDL_Window* window,const std::filesystem::path& path) {
-        draw(window);int w,h;SDL_GL_GetDrawableSize(window,&w,&h);
+        draw(window);int w,h;gp_picture_size(window,&w,&h);
         std::vector<unsigned char> pixels(std::size_t(w)*h*3);glPixelStorei(GL_PACK_ALIGNMENT,1);
         glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
         std::ofstream out(path,std::ios::binary);out.exceptions(std::ios::badbit|std::ios::failbit);
@@ -199,7 +191,7 @@ int play_live(Video& movie,woj::display::Window& window,Monitor& monitor,woj::co
         const auto now=Clock::now();if(now<next) {
             if(monitor.animating() && now>=next_camera) {
                 movie.draw(window.get());
-                SDL_GL_SwapWindow(window.get());
+                window.swap();
                 next_camera=now+refresh;
             }
             SDL_Delay(1);
@@ -212,7 +204,7 @@ int play_live(Video& movie,woj::display::Window& window,Monitor& monitor,woj::co
             movie.field(in.player.confirm || in.player.pause || in.player.back || in.click ? 1u : 0u);
             next+=step;
         }while(next<=now);
-        movie.draw(window.get());SDL_GL_SwapWindow(window.get());
+        movie.draw(window.get());window.swap();
         if(first) {
             std::cerr<<"[movie] first frame presented\n";
             first=false;
@@ -222,57 +214,9 @@ int play_live(Video& movie,woj::display::Window& window,Monitor& monitor,woj::co
     movie.report();return movie.skipped()?2:movie.finished()?0:3;
 }
 }
-std::filesystem::path prepare_menu_video(const std::filesystem::path& launcher,int number) {
-    // Ask the same importer as --movie to validate/materialize this one cache.
-    // The last menu image stays on the window during a cold disc import.
-    int channel[2];
-    if(pipe2(channel,O_CLOEXEC))throw std::runtime_error("Cannot open movie importer pipe");
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions,channel[1],STDOUT_FILENO);
-    std::array<std::string,4> words={"python3",launcher.string(),"--prepare-movie",std::to_string(number)};
-    char* argv[]={words[0].data(),words[1].data(),words[2].data(),words[3].data(),nullptr};
-    pid_t pid;
-    int error=posix_spawnp(&pid,"python3",&actions,nullptr,argv,environ);
-    posix_spawn_file_actions_destroy(&actions);
-    close(channel[1]);
-    std::string path;
-    char buf[512];
-    ssize_t count;
-    while((count=read(channel[0],buf,sizeof buf))!=0) {
-        if(count>0)path.append(buf,size_t(count));
-        else if(errno!=EINTR)break;
-    }
-    close(channel[0]);
-    int status=0;
-    if(!error) {
-        pid_t done;
-        do {done=waitpid(pid,&status,0);}while(done<0 && errno==EINTR);
-        if(done<0 || !WIFEXITED(status) || WEXITSTATUS(status))error=1;
-    }
-    if(error || path.empty() || path.back()!='\n')throw std::runtime_error("Could not prepare PAL movie "+std::to_string(number));
-    path.pop_back();
-    return path;
-}
-
-int play_menu_video(const std::filesystem::path& directory,woj::display::Window& window,Monitor& monitor,
-                    woj::controls::Controls& controls,const woj::display::Settings& settings) {
-    Video movie(directory,monitor,settings);
-    return play_live(movie,window,monitor,controls);
-}
-int run_video(const std::filesystem::path& directory,const std::filesystem::path& replay,const std::filesystem::path& captures,
-              const woj::display::Settings& settings,const woj::controls::Settings& control_settings,MonitorCamera& camera) {
-    SDLGuard sdl;
-    woj::mission::select_opengl_version(settings.opengl_version);
-    woj::mission::request_opengl_context();
-    woj::mission::request_colour_depth();
-    woj::display::Window window("Weapons of Justice — Movie",settings);
-    for(const auto& note:window.notes())std::cerr<<"[display] "<<note<<'\n';
-    std::unique_ptr<void,decltype(&SDL_GL_DeleteContext)> context(woj::mission::create_opengl_context(window.get()),SDL_GL_DeleteContext);
-    woj::mission::set_vsync(settings.vsync);
-    woj::mission::prepare_colour_output();
-    std::cerr<<"[display] opened: "<<window.state().text()<<'\n';
-    Monitor monitor(camera,settings.crt);
+int play_video(const std::filesystem::path& directory,woj::display::Window& window,Monitor& monitor,
+               woj::controls::Controls& controls,const woj::display::Settings& settings,
+               const std::filesystem::path& replay,const std::filesystem::path& captures) {
     Video movie(directory,monitor,settings);
     if(!replay.empty()) {
         std::ifstream in(replay);if(!in)throw std::runtime_error("Cannot read movie input sequence");
@@ -288,10 +232,6 @@ int run_video(const std::filesystem::path& directory,const std::filesystem::path
         }
         movie.report();return 0;
     }
-    // The first game's movie controls: Esc, Start, Enter, A or a click skips
-    // (docs/CONTROLS.md). Inputs held when the movie starts must be released first.
-    woj::controls::Controls controls(control_settings,window.get());
-    for(const auto& note:controls.take_notes())std::cerr<<"[controls] "<<note<<'\n';
     return play_live(movie,window,monitor,controls);
 }
 }

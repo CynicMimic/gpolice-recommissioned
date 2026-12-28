@@ -101,7 +101,8 @@ template<class Rand> void explosive_contact_effects(std::vector<MeshEffect>& eff
     };
     if(bomb) {if(hit.type>=10 && hit.type<=12)common(!actor && hit.type==11);return;}
     if(actor) {
-        add(4957,13,800,0,164,264+random()%200);
+        const int ring=hit.contact_roll>=0?hit.contact_roll:int(random());
+        add(4957,13,800,0,164,264+ring%200);
         add(4978,1,300,0,764,2);
         add(4942,15,900,100,196,196);
         add(5092,1,200,0,568,4);

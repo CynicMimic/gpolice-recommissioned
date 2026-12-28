@@ -75,7 +75,9 @@ def overlay_custom_maps(second):
     copy(SHARED, second.parent / "shared")
     for name in ("src/render/weapon_fx_assets.h", "scripts/catalog_bloom_gamma.py"):
         copy(GP1 / name, second.parent / "gp1" / name)
-    for name in ("CMakeLists.txt", "tools/build-gamma-reference.py", "pal_disc.py"):
+    for name in ("CMakeLists.txt", "tools/build-gamma-reference.py", "pal_disc.py",
+                 "native/mission/surface_classes.txt", "verification/native-checks.py",
+                 "verification/campaign/partial/story-07-rhino.pad"):
         copy(GP2 / name, second / name)
     for folder, extensions in (("editor", {".py"}), ("verification", {".cpp", ".hpp"}),
                                ("native/mission", {".py", ".cpp", ".hpp", ".inc", ".cmake", ".in", ".glsl"})):
@@ -83,6 +85,70 @@ def overlay_custom_maps(second):
             rel = path.relative_to(GP2)
             if path.suffix in extensions and not any(p.startswith(".") for p in rel.parts):
                 copy(path, second / rel)
+
+
+def stage_subtitles(tree):
+    # Only these compiled tracks belong in the export. Never copy .local wholesale.
+    for game in ("gp1", "gp2"):
+        rel = Path(game) / ".local/subtitles" / f"{game}.en.gps"
+        copy(GP2.parent / rel, tree / rel)
+
+
+def check_source_inputs(tree, exported_shared):
+    """Check the staged sources before the deliberate Python 3.10 edits."""
+    root = GP2.parent
+    paths = ["shared", "gp2/native/mission", "gp2/editor", "gp2/examples", "gp2/cmake",
+             "gp2/config", "gp2/assets/fonts", "gp2/assets/icons", "gp2/tools/author-*-cockpit.py",
+             "gp2/tools/bundle-first-game-cockpit.py", "gp2/tools/build-gamma-reference.py",
+             "gp2/verification/*.cpp", "gp2/verification/*.hpp"]
+    # The original Beta 2 pin has its own GP1 source and profile schema.
+    if exported_shared:
+        paths += ["gp1/CMakeLists.txt", "gp1/src", "gp1/cmake", "gp1/config", "gp1/scripts",
+                  "gp1/requirements.txt", "gp1/disc-tables.sha256", "gp1/assets/cockpit", "gp1/tests",
+                  "gp2/host"]
+    tracked = subprocess.check_output(["git", "-C", root, "ls-files", "-z", "--", *paths])
+    if not tracked:
+        raise ValueError("No tracked release inputs found in the development checkout")
+    required = set(tracked.decode().split("\0")[:-1])
+    required.update(("gp1/.local/subtitles/gp1.en.gps", "gp2/.local/subtitles/gp2.en.gps",
+                     "gp2/CMakeLists.txt", "gp2/play", "gp2/GPed", "gp2/pal_disc.py",
+                     "gp2/verification/native-checks.py", "gp2/verification/native-rhino-audio.cpp",
+                     "gp2/verification/campaign/partial/story-07-rhino.pad"))
+    missing = [name for name in sorted(required)
+               if not (tree / name).is_file() or digest(tree / name) != digest(root / name)]
+    if missing:
+        raise ValueError("Missing or stale installer inputs:\n" + "\n".join(missing))
+    return len(required)
+
+
+PC_PRESENTATION = (
+    "assets/menus/GPoliceMenus.bin",
+    "assets/monitor/GPoliceMonitor.bin",
+    "assets/monitor/GPoliceMonitor.motion",
+    "assets/fonts/GPoliceMenuFonts.bin",
+    "assets/hud/GPoliceHUD.bin",
+)
+
+
+def stage_pc_presentation(first, exported_shared):
+    """Check the masters here. Only ship their compiled packs and digests."""
+    if not exported_shared:
+        return  # The pinned Beta 2 script never prepares development artwork.
+    prepare = first / "scripts/prepare-dev.sh"
+    contents = prepare.read_text()
+    command = "bash scripts/prepare-presentation.sh\n"
+    if contents.splitlines(keepends=True).count(command) != 1:
+        raise ValueError("Review the changed PC presentation preparation step")
+    subprocess.run(["python3", "tests/frontend_assets.py"], cwd=GP1, check=True)
+    subprocess.run(["python3", "scripts/build_monitor_pack.py", "--check"], cwd=GP1, check=True)
+    records = []
+    for name in PC_PRESENTATION:
+        expected = digest(GP1 / name)
+        if not (first / name).is_file() or digest(first / name) != expected:
+            raise ValueError(f"Missing or stale PC presentation pack {name}")
+        records.append(f"{expected}  {name}\n")
+    (first / "presentation.sha256").write_text("".join(records))
+    prepare.write_text(contents.replace(command, "sha256sum --check presentation.sha256\n"))
 
 
 def copy_pc_profile(first):
@@ -120,7 +186,7 @@ def build(args):
             # The overlaid sequel sources below include the shared headers.
             copy(SHARED, tree / "shared")
         overlay_custom_maps(tree / "gp2")
-        subprocess.run(["patch", "--batch", "--fuzz=0", "-s", "-p1", "-d", tree, "-i", HERE / "python310.patch"], check=True)
+        stage_subtitles(tree)
         first, second = tree / "gp1", tree / "gp2"
         for location in (lib, first / "scripts", second / "editor"):
             copy(HERE / "stream_hash.py", location / "stream_hash.py")
@@ -142,6 +208,10 @@ def build(args):
                      "native/mission/hud_emblems.cpp", "native/mission/main.cpp",
                      "assets/fonts", "assets/icons", "tools/release-ui.sha256"):
             copy(GP2 / name, second / name)
+        count = check_source_inputs(tree, exported_shared)
+        stage_pc_presentation(first, exported_shared)
+        print(f"Verified {count} installer inputs before compatibility patch")
+        subprocess.run(["patch", "--batch", "--no-backup-if-mismatch", "--fuzz=0", "-s", "-p1", "-d", tree, "-i", HERE / "python310.patch"], check=True)
         copy(GP2 / "build/WOJMonitor.bin", lib / "WOJMonitor.bin")
         for line in (GP2 / "tools/release-ui.sha256").read_text().splitlines():
             expected, name = line.split()

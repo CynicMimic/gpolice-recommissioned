@@ -1,5 +1,11 @@
 # G-Police: Weapons of Justice
 
+**29 December 2026 · Flight saves and replay.** After [preparing your game](#prepare-your-game-libraries), run `./build.sh --native` and `./play --menu`. In a story or bonus flight, **F6** saves one point per mission and **F9** loads it at the same difficulty. [Quicksaves](docs/DEBUG-TOOLS.md#quick-flight) are separate from campaign slots.
+
+To try the [replay fix](docs/DEBUG-TOOLS.md#demo-seek), assign Demo browser, Demo play / pause and Seek forward under **Options → Controls → Mouse and keyboard**. These actions start unbound. Play a recording, pause it and skip five seconds. You can skip directly from the current position without first returning to the beginning. Existing version 1 recordings work with the matching mission data.
+
+This build also updates mission orders, traffic and collision handling, restores Rhino sounds in flight and stabilises overlapping walls in *Hostage situation*. [Fullscreen settings](docs/DISPLAY.md) keep other windows at their usual desktop resolution. Rebuild the [GPed players](docs/GPED.md) with the game.
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · HD artwork included.** [Build the native player](#build-the-native-player), [prepare your libraries](#prepare-your-game-libraries) and start `./play --menu`. The shipped settings select **Graphics Setup → HUD → HD** and **Menus → Recommissioned**. Existing choices stay in effect. The source now carries all five menu backgrounds, five loading portraits, blue emblem, dispatch-room artwork and motion, seven typefaces and application icons. Remastered sound remains a separate option as in [Beta 2](tools/beta2/INSTALL.md). The 18 December description of absent artwork below applies to the earlier checkout. [Check file versions and recover a missing file](../shared/PRESENTATION.md).
 

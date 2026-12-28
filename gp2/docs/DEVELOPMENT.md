@@ -1,5 +1,22 @@
 # Weapons of Justice public development record
 
+<a id="mission-2-seek"></a>
+## 29 December 2026 · Mission 2 replay and Mission 8 walls
+
+Used a fresh Linux x86-64 Release build of the source update following `f9d396e`. From `gp2` ran `cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release` and `cmake --build "$build" --target woj-demo-seek-check woj-city-flicker-check check-native --parallel 5`. The native suites and launcher checks passed. Used English PAL SCES_016.25, boot SHA-256 `8c89fea443bb78b28a403a2a88b7eb02efab3804b760fb46f7a7bb26847256cb`, private home, XDG directories, card and absolute configuration copied from the template, offscreen software OpenGL and silent SDL audio.
+
+| Executable | SHA-256 |
+| --- | --- |
+| `woj-native-mission` | `6dedf5417c19606f7ec79a9229e27a9803fbfeb778ac5b583ad1b49e278fa8da` |
+| `woj-demo-seek-check` | `b555d73bb8da9c698c80edaf9dc999a8d488b2b62b3202c83f900c721d162eaa` |
+| `woj-city-flicker-check` | `f4b695081c58501af5d88a2d39004ff123a156ad2d0b493b810f4ee210ab9e62` |
+
+**Gang Warfare.** Ran [the recording check](DEBUG-TOOLS.md#mission-2-seek) with Normal difficulty, High traffic, original civilian range and 4:3 gameplay. Coast 41 fields, F5, thrust 115 fields, turn right 250, thrust 285. Wait 50 ticks at each training panel and press Enter. Esc, P, Enter, play 115 fields, K, Right, Left, F2, K and 16 further fields, Right, K, End, Home, Esc.
+
+All eight comparisons passed. The first Right advanced field 156 to 406 at bar 365, clock 8444, with the original aircraft position. Left restored 156. The running skip reached 423 and exiting restored the paused flight at 691. Earlier Linux code with the same playback source as `f9d396e` reached 521 at bar 365. Applying only the cursor fix restored 406. The original Windows clip was unavailable.
+
+**Hostage situation.** Ran `timeout 60 "$build/woj-city-flicker-check" "$story8" "$WOJ_CONFIG" --story8` with the imported Mission 8 cache. At High effects, Furthest, shadows off, bloom off and no antialiasing, the three eight-step sweeps passed with peak pixel reversals of 99 outside, 93 inside and 149 oblique. [Renderer and limits](DISPLAY.md#overlapping-city-walls).
+
 <a id="presentation-20261226"></a>
 ## 26 December 2026 · HD artwork on both development branches
 

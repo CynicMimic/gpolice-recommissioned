@@ -48,6 +48,8 @@
 {"Controller","Profile","modern",'E',0,0,"modern|custom|weapons-of-justice|weapons-of-justice-analog2",1},
 {"Controller","InvertPitch","true",'B',0,1,"",1},
 {"Controller","Vibration","true",'B',0,1,"",1},
+{"Controller","ForceFeedback","false",'B',0,1,"",1},
+{"Controller","ForceStrengthPercent","50",'I',0,100,"",1},
 {"Controller","StickDeadzone","5120",'I',0,30000,"",1},
 {"Controller","StickCountsPerSecond","600",'I',50,2000,"",1},
 {"ControllerBindings","Fire","a",'E',0,0,"none|a|b|x|y|back|start|leftshoulder|rightshoulder|leftstick|rightstick|lefttrigger|righttrigger",1},

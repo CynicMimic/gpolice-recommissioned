@@ -127,12 +127,14 @@ inline TurretAim placed_turret_fixed_aim(const SteeringTables& t,const GroundTur
 struct GroundTurret {
     int yaw=0,pitch=-15000,yaw_rate=0,pitch_rate=0,body_pitch=0;
     int burst=1,search_delay=0,last=0,next=0,target=-1;
-    bool initialized=false,release_target=false;
+    bool initialized=false,release_target=false,fired_at_target=false;
     std::uint64_t schedule_order=0;
     int binding_clock=-1;
     // 800ae408 acquired-target and unsuccessful-search branches. Target
     // selection itself is supplied separately by the actor's combat order.
-    int update(const GroundTurretSpec& spec,int elapsed,const TurretAim& aim,bool acquired,unsigned& seed,bool newly_acquired=false) {
+    int update(const GroundTurretSpec& spec,int elapsed,const TurretAim& aim,bool acquired,unsigned& seed,bool newly_acquired=false,
+               bool* report_attack=nullptr) {
+        if(report_attack)*report_attack=false;
         release_target=false;if(!elapsed)return -1;
         const unsigned flags=spec.flags()>>4;const int period=spec.period();
         if(spec.row==15 && (!acquired || newly_acquired))pitch_rate=0;
@@ -172,6 +174,9 @@ struct GroundTurret {
         if(aim.range>=120000 || outside) {
             search_delay-=period;if(search_delay< -3000){release_target=true;if(flags&1)yaw_rate=pitch_rate=0;}return -1;
         }
+        // 800ae9c8 checks bit 0x200 before the burst selector. A
+        // rest in the burst still reports a live target in range.
+        if(report_attack)*report_attack=!(flags&32);
         int shot=-1;
         if(burst<6) {
             if(!(burst&1) && !(flags&16)) {if(flags&6)shot=1;}

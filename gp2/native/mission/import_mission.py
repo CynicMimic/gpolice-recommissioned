@@ -5,14 +5,15 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import struct
 import tempfile
 
 from disc_assets import MissionDisc, ROOT, form1_data
-from collision_assets import authored_substitutions, export_collision
+from collision_assets import authored_substitutions, export_collision, placed_records
 from steering_assets import export_steering
 from ambient_traffic_assets import export_ambient
 from catalog import catalog, movie_catalog
-from pal_disc import DEFAULT_CUE, data_track
+from pal_disc import BOOT_HASH, BOOT_NAME, BOOT_SIZE, DEFAULT_CUE, checked_member, data_track
 from presentation_assets import export_presentation
 from remaster_assets import INDEX as AUDIO_INDEX
 from frontend_assets import export_frontend
@@ -22,9 +23,29 @@ from gamma_assets import export_gamma
 from hierarchy_assets import export_hierarchies
 from cockpit_assets import BUNDLE as COCKPIT_BUNDLE, CORSAIR as CORSAIR_COCKPIT, RAPTOR as RAPTOR_COCKPIT, RHINO as RHINO_COCKPIT, export_cockpit_completion
 
+def orbital_cache(disc,mission):
+    # The loader's final RES.RDT read replaces the top of the MAING image.
+    # The 50-sector cache is aligned on absolute disc sectors.
+    start=disc.files['RES.RDT'][0]
+    last=start+max((offset+20+size-1)//2048 for offset,size in disc.group(mission.group).values())
+    first=(last//50*50-start)*2048
+    if first<0 or first+50*2048>len(disc.archive):
+        return b''
+    # SCES_016.25 80018a30–58 selects the collision capacity before any
+    # drawable is allocated. Read the comparisons from the verified boot.
+    with disc.track.open('rb') as stream:
+        boot=checked_member(stream,disc.files,BOOT_NAME,BOOT_SIZE,BOOT_HASH)
+    base=2048-struct.unpack_from('<I',boot,24)[0]
+    def immediate(pc):
+        return struct.unpack_from('<H',boot,base+pc)[0]
+    capacity=immediate(0x80018a54 if mission.selector==immediate(0x80018a34) else 0x80018a50)
+    return struct.pack('<4sI',b'ORC1',capacity)+disc.archive[first:first+50*2048]
+
 def export_program(disc,mission,stage):
     profiles = [rid for rid in disc.group(mission.group) if disc.resource_type(mission.group,rid)==1733]
     shapes={old for old,_,_,_,_ in authored_substitutions(disc,mission.group)}
+    # Class 16 uses an orbital compound at +16, not a damaged city shape.
+    shapes.update(struct.unpack_from("<I",s,off+12)[0] for s,off in placed_records(disc,mission.group,16))
     for rid in (mission.script_id,mission.objective_id,*profiles,*sorted(shapes)):
         (stage/f"{rid}.bin").write_bytes(disc.resource(mission.group,rid))
     title = mission.title if mission.title==mission.database_name else f"{mission.title} — {mission.database_name}"
@@ -36,6 +57,9 @@ def export_program(disc,mission,stage):
         # drawable depth. No RAM capture or actor-specific values enter assets.
         with disc.track.open('rb') as image:
             (stage/'orbital-residue.bin').write_bytes(form1_data(image,*disc.files['MAING.BIN']))
+        cache=orbital_cache(disc,mission)
+        if cache:
+            (stage/'orbital-cache.bin').write_bytes(cache)
 
 
 def prepare(cue, cache, category="story", number=1, progress=None):

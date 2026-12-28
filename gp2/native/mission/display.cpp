@@ -1,4 +1,6 @@
 #include "display.hpp"
+#include "frontend_gl_state.hpp"
+#include "../../../shared/fullscreen_gl.h"
 #include <algorithm>
 #include <iostream>
 #include <sstream>
@@ -29,7 +31,8 @@ ModeList modes_for(int monitor) {
     for(int i=0;i<count;++i) {
         SDL_DisplayMode m{};
         if(SDL_GetDisplayMode(list.monitor,i,&m) || m.w<min_width || m.h<min_height ||
-           m.w>max_dimension || m.h>max_dimension)continue;
+           m.w>max_dimension || m.h>max_dimension ||
+           (list.desktop.w && (m.w>list.desktop.w || m.h>list.desktop.h)))continue;
         if(!list.offers(m.w,m.h))list.modes.push_back({m.w,m.h});
     }
     // Refresh rates share one entry; deterministic order by pixel area, then width.
@@ -62,14 +65,27 @@ void print_modes(std::ostream& out,const Settings& settings) {
 
 std::string WindowState::text() const {
     std::ostringstream out;
-    out<<"monitor "<<monitor<<", "<<(fullscreen?(exclusive?"exclusive fullscreen":"desktop fullscreen"):"windowed")
+    out<<"monitor "<<monitor<<", "<<(fullscreen?"desktop fullscreen":"windowed")
        <<", window "<<window_w<<"x"<<window_h<<", drawable "<<drawable_w<<"x"<<drawable_h
        <<", display mode "<<mode_w<<"x"<<mode_h;
     if(refresh)out<<"@"<<refresh;
+    if(picture_w!=drawable_w || picture_h!=drawable_h)out<<", scaled from "<<picture_w<<"x"<<picture_h;
     return out.str();
 }
 
-Window::Window(const char* title,const Settings& requested) : settings_(requested) {
+struct Window::Output {
+    SDL_Point fixed{};
+    GPBackbufferScale scale{};
+};
+Window::~Window()=default;
+Window::Window(Window&&) noexcept=default;
+Window& Window::operator=(Window&&) noexcept=default;
+
+void Window::update_picture() {
+    output_->fixed=settings_.resolution==ResolutionMode::fixed ? SDL_Point{settings_.width,settings_.height} : SDL_Point{};
+}
+
+Window::Window(const char* title,const Settings& requested) : output_(std::make_unique<Output>()), settings_(requested) {
     settings_.monitor=checked_monitor(settings_.monitor,&notes_);
     const auto list=modes_for(settings_.monitor);
     if(settings_.resolution==ResolutionMode::fixed && settings_.fullscreen && !list.offers(settings_.width,settings_.height)) {
@@ -87,7 +103,7 @@ Window::Window(const char* title,const Settings& requested) : settings_(requeste
     if(!settings_.fullscreen) {
         flags|=SDL_WINDOW_RESIZABLE;
         if(settings_.resolution==ResolutionMode::desktop)flags|=SDL_WINDOW_MAXIMIZED;
-    } else if(settings_.resolution==ResolutionMode::desktop) {
+    } else {
         flags|=SDL_WINDOW_FULLSCREEN_DESKTOP;
         w=std::max(list.desktop.w,1);h=std::max(list.desktop.h,1);
     }
@@ -111,33 +127,22 @@ Window::Window(const char* title,const Settings& requested) : settings_(requeste
             SDL_FreeSurface(icon);
         } else notes_.push_back("Application icon unavailable; using the desktop default");
     }
-    fullscreen_=settings_.fullscreen && settings_.resolution==ResolutionMode::desktop;
-    // enter_fullscreen() records any fallback to Desktop or to a window.
-    if(settings_.fullscreen && settings_.resolution==ResolutionMode::fixed)enter_fullscreen();
-    if(settings_.fullscreen && !(SDL_GetWindowFlags(window_.get())&(SDL_WINDOW_FULLSCREEN|SDL_WINDOW_FULLSCREEN_DESKTOP))) {
+    update_picture();
+    gp_set_fullscreen_size(get(),&output_->fixed);
+    fullscreen_=(SDL_GetWindowFlags(get())&SDL_WINDOW_FULLSCREEN)!=0;
+    if(settings_.fullscreen && !fullscreen_)
         notes_.push_back("Fullscreen could not be entered; continuing in a window");
-        fullscreen_=false;
-    }
 }
 
 bool Window::enter_fullscreen() {
-    SDL_Window* w=window_.get();
-    const int monitor=SDL_GetWindowDisplayIndex(w)>=0?SDL_GetWindowDisplayIndex(w):settings_.monitor;
-    if(settings_.resolution==ResolutionMode::fixed) {
-        SDL_DisplayMode want{},got{};
-        want.w=settings_.width;want.h=settings_.height;
-        SDL_ClearError();
-        if(SDL_GetClosestDisplayMode(monitor,&want,&got) && got.w==want.w && got.h==want.h &&
-           !SDL_SetWindowDisplayMode(w,&got) && !SDL_SetWindowFullscreen(w,SDL_WINDOW_FULLSCREEN)) {
-            // Check the monitor's actual mode, not only the window's requested mode.
-            SDL_DisplayMode current{};
-            if(!SDL_GetCurrentDisplayMode(monitor,&current) && current.w==want.w && current.h==want.h) {fullscreen_=true;return true;}
-        }
-        notes_.push_back("The display did not switch to "+std::to_string(want.w)+"x"+std::to_string(want.h)+
-                         (SDL_GetError()[0]?std::string(" (")+SDL_GetError()+")":std::string())+"; using Desktop");
-        SDL_SetWindowFullscreen(w,0);
+    SDL_Window* w=get();
+    const int monitor=SDL_GetWindowDisplayIndex(w);
+    if(settings_.resolution==ResolutionMode::fixed &&
+       !modes_for(monitor).offers(settings_.width,settings_.height)) {
+        notes_.push_back("Fixed size unavailable on this monitor; using Desktop");
         settings_.resolution=ResolutionMode::desktop;
     }
+    update_picture();
     if(!SDL_SetWindowFullscreen(w,SDL_WINDOW_FULLSCREEN_DESKTOP)) {fullscreen_=true;return true;}
     notes_.push_back(std::string("Desktop fullscreen failed: ")+SDL_GetError());
     fullscreen_=false;
@@ -164,15 +169,16 @@ void Window::preview_resolution(const Settings& s) {
     const bool fixed=s.resolution==ResolutionMode::fixed;
     windowed_w_=fixed?s.width:desktop.w;windowed_h_=fixed?s.height:desktop.h;
     if(s.fullscreen) {
-        SDL_SetWindowFullscreen(w,0);
         enter_fullscreen();
     } else {
         SDL_RestoreWindow(w);enter_windowed();
         if(!fixed)SDL_MaximizeWindow(w);
     }
     const auto actual=state();
-    if(actual.fullscreen!=s.fullscreen || (fixed && (actual.window_w!=s.width || actual.window_h!=s.height ||
-       (s.fullscreen && !actual.exclusive)))) {
+    const bool matches=s.fullscreen
+        ? settings_.resolution==s.resolution && actual.picture_w==s.width && actual.picture_h==s.height
+        : actual.window_w==s.width && actual.window_h==s.height;
+    if(actual.fullscreen!=s.fullscreen || (fixed && !matches)) {
         finish_preview(false);
         throw std::runtime_error("The display could not use that resolution.");
     }
@@ -184,6 +190,10 @@ void Window::finish_preview(bool keep) {
     settings_=previous.settings;
     windowed_w_=previous.windowed_w;windowed_h_=previous.windowed_h;
     SDL_Window* w=get();
+    if(previous.state.fullscreen && fullscreen_) {
+        update_picture();
+        return;
+    }
     SDL_SetWindowFullscreen(w,0);SDL_RestoreWindow(w);
     SDL_SetWindowPosition(w,previous.x,previous.y);
     fullscreen_=false;
@@ -216,14 +226,33 @@ WindowState Window::state() const {
     SDL_Window* w=window_.get();
     const Uint32 flags=SDL_GetWindowFlags(w);
     s.monitor=std::max(SDL_GetWindowDisplayIndex(w),0);
-    s.fullscreen=(flags&(SDL_WINDOW_FULLSCREEN|SDL_WINDOW_FULLSCREEN_DESKTOP))!=0;
-    s.desktop=(flags&SDL_WINDOW_FULLSCREEN_DESKTOP)==SDL_WINDOW_FULLSCREEN_DESKTOP;
-    s.exclusive=s.fullscreen && !s.desktop;
+    s.fullscreen=(flags&SDL_WINDOW_FULLSCREEN)!=0;
+    gp_picture_size(w,&s.picture_w,&s.picture_h);
     SDL_GetWindowSize(w,&s.window_w,&s.window_h);
     SDL_GL_GetDrawableSize(w,&s.drawable_w,&s.drawable_h);
     SDL_DisplayMode mode{};
     if(!SDL_GetCurrentDisplayMode(s.monitor,&mode)) {s.mode_w=mode.w;s.mode_h=mode.h;s.refresh=mode.refresh_rate;}
     return s;
+}
+
+// The game, HUD, pointer and films share the same source rectangle. Scale
+// only after the last overlay. Replays still read the original game pixels.
+void Window::swap() {
+    if(fullscreen_ && output_->fixed.x) {
+        int dw,dh,w,h;
+        SDL_GL_GetDrawableSize(get(),&dw,&dh);
+        gp_picture_size(get(),&w,&h);
+        if(w!=dw || h!=dh) {
+            // Loading screens can interrupt offscreen world setup.
+            frontend::WindowTarget backbuffer(true);
+            if(!gp_scale_backbuffer(&output_->scale,w,h,dw,dh)) {
+                std::cerr<<"[display] Cannot allocate fullscreen texture; using Desktop\n";
+                settings_.resolution=ResolutionMode::desktop;
+                update_picture();
+            }
+        }
+    }
+    SDL_GL_SwapWindow(get());
 }
 
 } // namespace woj::display

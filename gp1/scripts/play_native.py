@@ -170,6 +170,45 @@ def preflight(snapshot,data,saves,binary):
             'saves':str(saves),'binary':str(binary),'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest()}
 
 
+def validate_config(binary, path):
+    """Use the selected player's parser, including on the first --check."""
+    if not path.is_file():
+        raise ValueError(f'Expected a native configuration file: {path}')
+    result = subprocess.run([binary, '--check-config', str(path)], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f'Invalid native configuration: {path}')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def prepare_config(binary, explicit, legacy, check_only):
+    """Return the live path, the file actually checked and its digest."""
+    profile = 'GPoliceLegacy.ini' if legacy else 'GPoliceNative.ini'
+    # Both player widths share the same desktop settings.
+    live = explicit or ROOT / 'build' / profile
+    if explicit or live.exists() or live.is_symlink():
+        live = live.resolve(strict=True)
+        return live, live, validate_config(binary, live)
+
+    template = ROOT / 'config' / profile
+    if check_only:
+        return live, template, validate_config(binary, template)
+
+    if not template.is_file():
+        raise ValueError(f'Expected a native configuration template: {template}')
+    # Validate a complete candidate before making it visible. A concurrent
+    # first launch can win the link, but neither launch can replace an edit.
+    live.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=live.parent, prefix=f'.{profile}.') as candidate:
+        candidate.write(template.read_bytes())
+        candidate.flush()
+        digest = validate_config(binary, Path(candidate.name))
+        try:
+            os.link(candidate.name, live)
+        except FileExistsError:
+            digest = validate_config(binary, live)
+    return live, live, digest
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--snapshot',type=Path,default=ROOT/'local/original-v2.gpn')
@@ -179,7 +218,7 @@ def main():
     parser.add_argument('--audio',choices=['system','isolated'],default='system')
     parser.add_argument('--skip-startup',action='store_true',help='Send the original startup Play button command')
     parser.add_argument('--setup',action='store_true',help='Show the original setup dialog even when the INI skips it')
-    parser.add_argument('--config',type=Path,help='Native INI; defaults to GPoliceNative.ini beside the executable')
+    parser.add_argument('--config',type=Path,help='Existing native INI. Both architectures default to build/GPoliceNative.ini')
     parser.add_argument('--controls',type=Path,default=ROOT/'config/mod-controls.json',help='Saved mod controls imported once per native save directory')
     parser.add_argument('--check',action='store_true',help='Validate inputs and print paths without launching or creating saves')
     parser.add_argument('--notification',choices=['auto','none'],default='auto',help='Show a desktop error on failure; none is for private automated tests')
@@ -202,18 +241,16 @@ def main():
             native = (maps / '.current').resolve(strict=True) / '.native/data'
             if native.is_dir():
                 args.data = native
-    try:report=preflight(args.snapshot,args.data,args.saves,ROOT/('build32/gpolice-native' if args.bits32 else 'build/gpolice-native'))
-    except (OSError,ValueError) as error:
-        if not args.check and args.notification=='auto':show_failure('G-Police: Recommissioned could not start.\n\n'+str(error))
+    try:
+        binary = ROOT / ('build32' if args.bits32 else 'build') / 'gpolice-native'
+        report = preflight(args.snapshot, args.data, args.saves, binary)
+        config, checked, digest = prepare_config(report['binary'], args.config, args.legacy, args.check)
+    except (OSError, ValueError) as error:
+        if not args.check and args.notification == 'auto':
+            show_failure('G-Police: Recommissioned could not start.\n\n' + str(error))
         parser.error(str(error))
-    profile='GPoliceLegacy.ini' if args.legacy else 'GPoliceNative.ini'
-    config=(args.config or ROOT/'build'/profile).resolve()
-    if not config.exists() and args.config:parser.error('Native configuration does not exist: '+str(config))
-    report.update(video=args.video,audio=args.audio,check_only=args.check,config=str(config))
-    if config.exists():
-        checked=subprocess.run([report['binary'],'--check-config',str(config)],capture_output=True,text=True)
-        if checked.returncode:parser.error(checked.stderr.strip() or 'Invalid native configuration')
-        report['config_sha256']=hashlib.sha256(config.read_bytes()).hexdigest()
+    report.update(video=args.video, audio=args.audio, check_only=args.check,
+                  config=str(config), config_checked=str(checked), config_sha256=digest)
     if args.check:
         print(json.dumps(report,indent=2));return 0
     runs=Path(os.environ.get('GP_RUN_DIR') or ROOT/'local/play-runs').resolve()
@@ -225,12 +262,6 @@ def main():
     audio=None;exit_code=1
     try:
         Path(report['saves']).mkdir(parents=True,exist_ok=True)
-        if not config.exists():
-            try:
-                config.parent.mkdir(parents=True,exist_ok=True)
-                with config.open('xb') as stream:stream.write((ROOT/'config'/profile).read_bytes())
-            except FileExistsError:pass # A simultaneous launch already installed it.
-        report['config_sha256']=hashlib.sha256(config.read_bytes()).hexdigest()
         if args.controls.exists():
             from import_mod_controls import install
             report['controls_import']=install(args.controls,Path(report['data']),Path(report['saves']))

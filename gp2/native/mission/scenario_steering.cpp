@@ -1,6 +1,7 @@
 #include "npc_projectile.hpp"
 #include "projectile_visual.hpp"
 #include "scenario.hpp"
+#include "scene_timing.hpp"
 #include "transport_attack.hpp"
 #include "steering_traffic.hpp"
 #include "flight_geometry.hpp"
@@ -24,10 +25,27 @@ namespace woj::mission {
 namespace {
 constexpr double tau=6.2831853071795864769;
 constexpr double velocityScale=1040.0/256;
+// MAING 800b4b2c. The Rhino carries a rotating row-16 gun.
+constexpr GroundTurretSpec rhino_gun{16};
 steering::Vector to_integer(Vec3 p) { return {int(p.x),int(p.y),int(p.z)}; }
+// A PAL transform keeps the low eight bits separately. Read its signed
+// high word for a turn or a hit, including positions just below zero.
+steering::Vector projectile_position(Vec3 p) {
+    return {int(std::floor(p.x)),int(std::floor(p.y)),int(std::floor(p.z))};
+}
 int mission_region(const FlightWorld& world,steering::Vector p) {
     if(world.space && world.retail)return world.retail->orbital_region(p);
     return world.urban_region(p);
+}
+// An aircraft in a tunnel can be outside the inset playable area.
+// Keep ownership up to the full dome boundary.
+int dome_at(const FlightWorld& world,const steering::Vector& p,int fallback) {
+    for(std::size_t i=0;i<world.dome_domains.size();++i) {
+        const auto& box=world.dome_domains[i];
+        if(p[0]>=box.min.x && p[0]<box.max.x && p[2]>=box.min.z && p[2]<box.max.z)
+            return int(i);
+    }
+    return fallback;
 }
 bool urban_body(const MissionActor& a,const FlightWorld& world) {
     return !world.space && world.retail && (a.actor_class==1 || a.actor_class==3)
@@ -69,13 +87,28 @@ steering::Vector position_at(const MissionActor& actor,int when) {
     steering::advance_position(p,fraction,c.motion.velocity,when-c.last_clock);
     return p;
 }
+// 800deedc confines flight goals to the aircraft's current dome.
+void clamp_city_course(const FlightWorld& world,int region,steering::Vector& destination) {
+    const auto& bounds=world.dome_domains.empty()?world.domain:world.dome_domains[region];
+    for(int axis:{0,2}) {
+        const int lo=int(axis==0?bounds.min.x:bounds.min.z);
+        const int hi=int(axis==0?bounds.max.x:bounds.max.z);
+        if(destination[axis]<lo)destination[axis]=lo+1;
+        if(destination[axis]>hi)destination[axis]=hi-1;
+    }
+    const int floor=world.region_ground_height?
+        world.region_ground_height(region,destination[0],destination[2]):
+        world.ground_height(destination[0],destination[2]);
+    destination[1]=std::max(floor,std::min(destination[1],int(bounds.max.y)));
+}
 void sync_pilot(MissionActor& actor,int player,int when) {
     auto& p=actor.duel;
     const auto& c=actor.steering;
     p.role=aircraft_role(actor,player);
     p.skill=c.departure; p.state=c.state; p.hull=actor.hull;
     p.cruise=c.motion.cruise; p.maximum=c.motion.maximum; p.period=c.motion.period;
-    p.command=actor.order==2?(actor.defender_leader==actor.id?21:6):actor.order==55?23:actor.order==4?8:0;
+    p.command=(actor.order==2 || (actor.order==3 && c.command==2))?(actor.defender_leader==actor.id?21:6):actor.order==55?23:
+              actor.order==4?8:actor.order==35?14:actor.order==8?4:actor.order==3?7:actor.order==48?16:0;
     p.position=position_at(actor,when);
     p.velocity=c.active?c.motion.velocity:to_integer(flight_math::scale(actor.velocity,1/velocityScale));
     p.orientation=c.orientation;
@@ -85,6 +118,12 @@ steering::Vector movement_destination(const MissionActor& mover,const MissionAct
     if(mover.order==55 && !mover.ground_mode)
         for(int axis=0;axis<3;++axis)result[axis]+=mover.move_offset[axis];
     return result;
+}
+bool road_command(int order) {
+    return order==2 || order==3 || order==4 || order==8 || order==35 || order==48 || order==55;
+}
+bool aircraft_move(int order) {
+    return order==4 || order==35 || order==48 || order==55;
 }
 }
 void Scenario::reserveLandingPad(MissionActor& a,steering::Vector destination) {
@@ -123,6 +162,30 @@ void Scenario::resolveAttackSide(MissionActor& actor,steering::Vector origin) {
     actor.target=selected;
     actor.order=selected<0?0:2;
 }
+
+std::optional<CameraView> Scenario::scriptedView() const {
+    if(!view_mode || !steering_tables_ || viewpoint<0 || view_target<0) return std::nullopt;
+    const auto& camera=actors.at(viewpoint);
+    const auto& target=actors.at(view_target);
+    if(!camera.active) return std::nullopt;
+    // Script keys use the integral PAL clock. A rounded steering update
+    // may already be one tick ahead of it. Sample both ends of the view
+    // at the key time without moving the actors or rerunning their AI.
+    const int now=int(source_clock());
+    auto sample=[now](const MissionActor& actor) {
+        const auto& c=actor.steering;
+        const bool aircraft=c.active && (actor.actor_class==1 || actor.actor_class==3);
+        const int updated=c.road.active?c.road.previous_clock:c.last_clock;
+        if((c.road.active || aircraft) && updated==now+1 &&
+           (c.road.active?c.road.position:c.position)==flight_math::fixed(actor.position))
+            return position_at(actor,now);
+        return flight_math::fixed(actor.position);
+    };
+    const auto aim=target.active || objects[target.id].kind==-2?sample(target):flight_math::fixed(target.spawn);
+    return scripted_camera(*steering_tables_,sample(camera),aim,
+                           camera.actor_class,objects[camera.id].camera_clearance,view_mode,view_offset);
+}
+
 void Scenario::steer(double dt, const FlightWorld* world) {
     using namespace flight_math;
     updateDefenseOrders();
@@ -142,11 +205,14 @@ void Scenario::steer(double dt, const FlightWorld* world) {
         if (a.id==player_id && !cinematic) continue;
         if(a.order==32 && (a.actor_class!=1 && a.actor_class!=3))
             resolveAttackSide(a,to_integer(a.position));
-        if (a.death_until) {
-            if(int(std::lround(clock*1040))>=a.death_until) {
+        // PAL 800a29e8 can queue a group order on a falling aircraft.
+        // The active lethal command still dispatches to 8007aa28 at
+        // 80073c78, even when the pending order has changed.
+        if (a.death_until || a.lethal_stage==3) {
+            if(a.death_until && int(std::lround(clock*1040))>=a.death_until) {
                 a.death_until=0;a.active=false;a.destroyed=true;a.hull=0;a.lethal_stage=0;removePlaced(a);
                 if(objects[a.id].team>=0)updateTeam(objects[a.id].team,a.id,false);
-            } else if(controlled && steering_tables_) steer_crash(a,*world);
+            } else if(controlled && steering_tables_ && a.actor_class!=16) steer_crash(a,*world);
             continue;
         }
         if(city && steering_tables_ && queued_aircraft(a,*world)) {
@@ -176,11 +242,14 @@ void Scenario::steer(double dt, const FlightWorld* world) {
                                    !a.ground_mode && a.order==0))continue;
         }
         if(a.actor_class==4 && city && steering_tables_ && a.steering.type==133 && a.turret_initialized) {
-            if(a.order==2)a.opportunistic_target=live(a.target);
+            // A falling OffRoad parent binds its Attack target at the
+            // first driving callback (800b77b4). Its child can wake sooner.
+            if(a.order==2 && (a.ground_mode!=22 || a.ground_start_phase==2))
+                a.opportunistic_target=live(a.target);
             if(!a.ground_mode || a.ground_mode==3)steer_paired_turret(a,int(std::lround(clock*1040)));
         }
         if(a.actor_class==4 && city && steering_tables_ && !a.ground_mode &&
-           !a.ground_spawn_road && !a.steering.road.active && a.order!=4 && a.order!=55 && a.order!=2 &&
+           (!a.ground_spawn_road || !a.order) && !a.steering.road.active && !road_command(a.order) &&
            a.model!=3933 && a.model!=3942 && steer_ground_motion(a,nullptr,*world,true))continue;
         if(a.actor_class==4 && city && steering_tables_ && a.ground_mode) {
             if(a.ground_mode==3) {a.velocity={};continue;}
@@ -211,28 +280,32 @@ void Scenario::steer(double dt, const FlightWorld* world) {
         }
         auto& controller=a.steering;
         const bool aircraft=a.actor_class==1 || a.actor_class==3;
-        const bool waypoint=(a.order==4 || a.order==48 || a.order==55) && (controller.motion.family!=4 || orbital);
+        const bool waypoint=aircraft_move(a.order);
         const bool formation=a.order==3 && controller.motion.family!=4;
         const bool attack=a.order==2 && a.target>=0 && objects[a.target].kind!=-2;
-        const int parent=a.order==4?live(a.target):-1;
-        const bool towing=parent>=0 && steering::can_attach(controller.type,actors[parent].steering.type);
-        const bool dropship_departure=a.order==8 && controller.type==179;
         if(controlled && steering_tables_ && aircraft && controller.type>=0 &&
-           (waypoint || formation || attack || towing || dropship_departure || a.order==32)) {
+           (waypoint || formation || attack || a.order==8 || a.order==32)) {
             // Pending commands and random group choices belong to the AI
             // callback, not the enclosing simulation field.
             steer_aircraft(a,*world);
             continue;
         }
+        if(city && a.actor_class==4 && controller.road.active && !a.order) {
+            auto& road=controller.road;
+            road.advance_clock(int(std::lround(clock*1040)));
+            a.position=world_vec(road.position);a.velocity=world_vec(road.velocity,velocityScale);
+            a.yaw=road.yaw*tau/65536;
+            continue;
+        }
         if(a.target<0)continue;
         const auto target=live(a.target);
         controller.chosen=target;
-        if(target<0 || target==a.id)continue;
+        if(target<0 || (target==a.id && a.order!=48))continue;
         auto& b=actors[target];
         controller.active=false;
         const bool infantry=a.model==3933 || a.model==3942;
         if (city && steering_tables_ && a.actor_class==4 && !infantry &&
-            (a.order==4 || a.order==55 || a.order==2) && steer_road(a,b,*world)) continue;
+            road_command(a.order) && steer_road(a,b,*world)) continue;
         steer_other(a,b,dt,world);
     }
     if(city && steering_tables_)steer_civilians(world->region,int(std::lround(clock*1040)));
@@ -258,6 +331,7 @@ void Scenario::updateDefenseOrders() {
             actor.defender_leader=-1;
             // 800a4694 distributes internal commands 8, 7 and 20 at the team callback.
             actor.order=id==team.leader?(order.code==2?2:4):3;
+            actor.epp_attack=false;
             actor.target=id==team.leader?order.target:team.leader;
             ++actor.order_generation;
             actor.steering.team_formation_generation=id!=team.leader && actor.actor_class!=4 ? actor.order_generation : 0;
@@ -346,7 +420,7 @@ void Scenario::updateDefenseOrders() {
                 enemy.id==player_id?10:enemy.combat_strength);
             for(const auto& d:defenders) {
                 auto& member=actors[d.id];member.defender_leader=d.leader;
-                if(d.assigned) {member.order=2;member.target=d.pending_target;++member.order_generation;}
+                if(d.assigned) {member.order=2;member.epp_attack=false;member.target=d.pending_target;++member.order_generation;}
                 else member.target=d.target;
             }
             if(!available)break;
@@ -369,6 +443,18 @@ void Scenario::steer_crash(MissionActor& a,const FlightWorld& world) {
         steering::advance_position(c.position,c.fraction,c.motion.velocity,until-c.last_clock);
         c.last_clock=until;
     };
+    if(a.ship_section() && a.death_until) {
+        // 80077ae8 subtracts four fixed-point units on each sinking tick.
+        while(c.next_callback<=now) {
+            advance(c.next_callback);
+            c.motion.velocity[1]-=4;
+            c.next_callback+=50;
+        }
+        advance(now);
+        a.position=flight_math::world_vec(c.position);
+        a.velocity=flight_math::world_vec(c.motion.velocity,velocityScale);
+        return;
+    }
     if (!crash.active && c.next_callback<=now) {
         const int when=std::max(c.last_clock,c.next_callback);
         advance(when);
@@ -431,12 +517,10 @@ bool Scenario::queued_aircraft(const MissionActor& a,const FlightWorld& world) c
     if(a.order==13)return false;
     if(a.order==0 || a.order==32)return true;
     const auto& c=a.steering;
-    const bool waypoint=(a.order==4 || a.order==48 || a.order==55) && c.motion.family!=4;
+    const bool waypoint=aircraft_move(a.order);
     const bool formation=a.order==3 && c.motion.family!=4;
     const bool attack=a.order==2 && a.target>=0 && objects[a.target].kind!=-2;
-    const int parent=a.order==4?live(a.target):-1;
-    const bool towing=parent>=0 && steering::can_attach(c.type,actors[parent].steering.type);
-    return c.type>=0 && (waypoint || formation || attack || towing || (a.order==8 && c.type==179));
+    return c.type>=0 && (waypoint || formation || attack || a.order==8);
 }
 
 void Scenario::prepare_aircraft(MissionActor& a,const FlightWorld& world) {
@@ -447,7 +531,32 @@ void Scenario::prepare_aircraft(MissionActor& a,const FlightWorld& world) {
         const auto shape=model_scales_->find(a.model);
         if (shape!=model_scales_->end()) {
             const int radius=shape->second*0x125c>>8;
-            controller.visible=steering_view_.drawable_visible(to_integer(a.position),radius);
+            // Before the first draw, city aircraft still have their initial
+            // offscreen flags. Both city entry cameras retain them through
+            // the 150 deadline. Movies have a separate startup batch.
+            const bool loading=(cinematic && controller.next_callback<=200) ||
+                               ((entry==Entry::tracking || entry==Entry::chase) &&
+                                controller.next_callback<=150);
+            // A moving escort that enters the frustum on a due field still
+            // takes its pending callback at the previous visibility rate.
+            const bool pending=cinematic && a.order==3 && a.id==view_target &&
+                controller.active && !controller.visible && controller.next_callback<=now;
+            // A transport approaching a group also finishes its due move
+            // at the old rate when the camera pans away. The next field
+            // can switch it from 50 to 250 clocks (PAL 29750 / 29800).
+            const bool leaving=cinematic && controller.active && controller.visible &&
+                controller.motion.family==3 && a.order==4 && a.target>=0 &&
+                objects[a.target].kind==-1 && controller.next_callback<=now;
+            controller.visible=leaving || (!pending && !loading &&
+                steering_view_.drawable_visible(to_integer(a.position),radius));
+            // At a cut the last completed PAL draw may precede the host
+            // frustum by several fields. Use the observed callback period
+            // only at the matching pilot deadline, never to cull graphics.
+            if(shot_ && shot_->flight && controller.active && controller.next_callback<=now) {
+                const int age=controller.next_callback-controller.activation_clock;
+                if(const auto* step=shot_->flight->find(a.id,age))
+                    controller.visible=step->preceding!=PilotDraw::slow;
+            }
         }
     }
     if(!controller.active) {
@@ -455,12 +564,14 @@ void Scenario::prepare_aircraft(MissionActor& a,const FlightWorld& world) {
         a.guns.role=controller.initial.family==1?15:14;
         a.guns.skill=controller.departure;
         a.guns.profile=controller.profile_flags;
+        if(steering::guided_type(a.guns.profile))a.guns.missiles=20;
         for (unsigned gun=0;gun<controller.weapons.size();++gun) {
             const auto mount=steering_tables_->mounts.find({a.hierarchy,gun});
             if (mount==steering_tables_->mounts.end() || !(controller.weapons[gun]&3)) break;
             a.guns.mounts[gun]=(controller.weapons[gun]&65535)|(unsigned(mount->second.local_x)<<16);
         }
         controller.motion=controller.initial;controller.position=to_integer(a.position);controller.fraction={};
+        controller.separation_position=controller.position;
         controller.motion.velocity=to_integer(scale(a.velocity,1/velocityScale));
         controller.motion.yaw=std::int16_t(std::lround(a.yaw*65536/tau));
         if(controller.command!=-1)controller.parked=false;
@@ -468,6 +579,29 @@ void Scenario::prepare_aircraft(MissionActor& a,const FlightWorld& world) {
         controller.state=0;controller.active=true;
         controller.orientation=steering::heading_matrix(*steering_tables_,controller.motion.yaw);
     }
+}
+
+void Scenario::approach_attack(MissionActor& a,const MissionActor& b,int when,
+                               const steering::Vector& origin,const steering::Vector& destination) {
+    // 800b86cc clears the road latch on accepting a new command.
+    // Aircraft clear it on acquisition, including a group replacement.
+    if(a.actor_class==4 && a.steering.generation!=a.order_generation) {
+        a.steering.generation=a.order_generation;
+        objects[a.id].flags&=~8;
+    }
+    // 8007b50c, 8007b7f4, 8007bbbc, 800b9510 and 800bea14 use 80021394 and
+    // latch MOB+8 bit 3 on the first callback below 100000.
+    if((objects[a.id].flags&8) || steering::distance({origin[0]-destination[0],
+            origin[1]-destination[1],origin[2]-destination[2]})>=100000)return;
+    const auto previous=action_clock_;
+    action_clock_=when;
+    attacked(a.id,b.id);
+    action_clock_=previous;
+    if(a.side!=b.side) {
+        addAggressor(b.id,a.id,when);
+        if(objects[b.id].team>=0)addAggressor(objects[b.id].team,a.id,when);
+    }
+    objects[a.id].flags|=8;
 }
 
 void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until,bool prepared) {
@@ -478,9 +612,9 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
     steering::OrbitalTiming orbital;
     if (world.space) {
         orbital.view=&orbital_view_;
-        // MAING80072508 uses the active camera (80051a18) when the player
-        // overlay is absent during Database movies.
-        orbital.player=cinematic?orbital_view_.eye:to_integer(actors[player_id].position);
+        // The tracking camera also drives near/far callback timing while
+        // the player is in another sector (MAING 80072508).
+        orbital.player=cinematic || view_mode?orbital_view_.eye:to_integer(actors[player_id].position);
         if (model_scales_) {
             auto model=model_scales_->find(a.model);
             if (model!=model_scales_->end())
@@ -506,15 +640,25 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
     steering::run_clock(controller,now,[&](int when) {
         auto& m=controller.motion;
         if(!a.active)return;
+        // 80084084 reads the neighbours' registered positions. A slow
+        // pilot can go five fields or more without refreshing its entry.
+        controller.separation_position=controller.position;
         if(a.lethal_stage)a.hull=-1; // 80073b44, retained command1 callback.
         if(a.lethal_stage==1) {
+            // A delayed crash from the preceding shot must not consume
+            // the incoming pilots' draws. The victim itself can be older.
+            const bool in_exchange=cast_combat() && a.lethal_in_cast && a.lethal_clock>=shot_start_;
             controller.state=0;a.lethal_clock=when;
             const bool asteroid=world.space && a.scripted_asteroid();
             if(asteroid && world.asteroid_death)
                 world.asteroid_death(a,controller.position,when,steering_random_);
-            if(asteroid || !steering::aircraft_lethal_falls(aircraft_role(a,player_id),controller.type,false,steering_random_)) {
+            auto& random=in_exchange && !asteroid?movement_random(when):steering_random_;
+            if(asteroid || !steering::aircraft_lethal_falls(aircraft_role(a,player_id),controller.type,false,random)) {
                 controller.state=21;a.active=false;a.destroyed=true;a.hull=0;a.lethal_stage=0;
+                // Timers armed by this loss inherit the lethal AI deadline.
+                const auto previous=action_clock_;action_clock_=when;
                 removePlaced(a);
+                action_clock_=previous;
                 if(objects[a.id].team>=0)updateTeam(objects[a.id].team,a.id,false);
             } else {a.lethal_stage=2;controller.state=22;}
             return;
@@ -529,70 +673,227 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
             if(role==14)a.death_until=a.lethal_clock+5000;
             return;
         }
+        auto& dodge=a.evasion;
+        if(dodge.mode) {
+            // MAING 80079508 retains the original order while command 11
+            // runs. A new order supersedes it even with the same target.
+            if(dodge.generation!=a.order_generation || a.disabled || when>dodge.end ||
+               (!cinematic && entry==Entry::none)) {
+                dodge.mode=0;
+                controller.reference=-1;
+                controller.state=0;
+            } else {
+                m.cruise=m.maximum;
+                controller.approach_flags=0;
+                controller.state=0;
+                const int region=world.space?world.region:mission_region(world,controller.position);
+                if(when>dodge.next) {
+                    dodge.choose(*steering_tables_,controller,when,combat_random(a,when));
+                    if(!world.space)clamp_city_course(world,region,dodge.goal);
+                    return;
+                }
+                m.avoidance_force={};
+                controller.probe_solids=true;
+                steering::fly_toward(controller,*steering_tables_,dodge.goal,false,world.retail,region,
+                                     combat_random(a,when),world.space?&relative_motion:nullptr);
+                return;
+            }
+        }
         if(a.order==32) resolveAttackSide(a,controller.position);
         const bool changed=controller.reference!=a.target || controller.generation!=a.order_generation;
+        const bool epp=a.order==2 && a.epp_attack;
         const bool group=a.target>=0 && objects[a.target].kind==-1;
+        const bool epp_team=epp && a.target>=0 && objects[a.target].kind==-5;
+        // The fighter at 8007b3cc drops disabled targets. The hovering
+        // attack at 8007b944 keeps its lock through the next EPP volley.
+        // A fresh search at 80076218/800762a8 skips disabled craft in both.
+        const auto eligible=[&](int id) {
+            const auto& foe=actors[id];
+            // A filmed exchange keeps its lock through the crash decision.
+            // The next burst can still destroy a falling craft (80073b44).
+            if(cinematic && !cast_combat() && a.order==2 && foe.lethal_stage && foe.steering.motion.family==1)return false;
+            return foe.active && !(epp && foe.disabled);
+        };
+        const auto retained=[&](int id){return eligible(id) || (epp && m.family==3 && actors[id].active);};
         const bool lost=controller.chosen>=0 && objects[controller.chosen].kind!=-2 &&
-                        (!actors[controller.chosen].active || actors[controller.chosen].destroyed);
-        if(changed || (group && lost)) {
+                        (!retained(controller.chosen) || actors[controller.chosen].destroyed);
+        const bool intercepting=a.order==3 && controller.command==2;
+        // Losing a filmed attack lock consumes a callback. Both fighters
+        // and transports coast until the next order acceptance. An evasion
+        // or replacement order can still intervene before the group search.
+        if(cinematic && !changed && group && lost && (m.family==1 || m.family==3) && a.order==2) {
+            controller.chosen=controller.reference=-1;
+            controller.state=0;
+            return;
+        }
+        if(changed || ((group || epp_team || intercepting) && lost)) {
             controller.generation=a.order_generation;
+            controller.command_clock=when;
             controller.settled=false;
             controller.reference=a.target;
             controller.command=a.order;
+            controller.approach_gap=controller.approach_flags=0;
             objects[a.id].flags&=~8;
             controller.state=0;
             m.cruise=m.maximum;
             if(group && !a.disabled) {
                 std::vector<steering::GroupTarget> choices;
                 for(int id:members(a.target))choices.push_back({id,objects[id].kind==-2,
-                    actors[id].active,actors[id].destroyed});
-                controller.chosen=steering::group_target(choices,steering_random_);
+                    eligible(id),actors[id].destroyed});
+                const bool timed=(shot_ && shot_->cast==Cast::retarget && m.family==1) ||
+                    (cast_arrival(controller.activation_clock) && (cast_combat() || shot_->group_search()));
+                auto& random=timed?movement_random(when):steering_random_;
+                controller.chosen=steering::group_target(choices,random);
+            } else if(epp_team && !a.disabled) {
+                // Teams use linked-list order, without the group random draw.
+                controller.chosen=-1;
+                for(int id:members(a.target))if(eligible(id) && !actors[id].destroyed) {
+                    controller.chosen=id;
+                    break;
+                }
             } else controller.chosen=a.disabled?-1:live(a.target);
         }
         auto* tracked=controller.chosen>=0 && !a.disabled && a.order!=0 &&
-                      (objects[controller.chosen].kind==-2 || actors[controller.chosen].active) &&
+                      (objects[controller.chosen].kind==-2 || retained(controller.chosen)) &&
                       controller.chosen!=a.id?&actors[controller.chosen]:nullptr;
-        if(a.order==8 && controller.type==179) {
-            //8007917c: the dropship departure only changes its drawable
-            //binding (80044b04 = SHP4260). Its existing velocity persists.
-            a.presentation_model=4260;
-            return;
+        const bool fleeing=a.order==8 && !a.disabled;
+        if(fleeing) {
+            if(const int model=steering::flee_model(controller.type)) {
+                a.presentation_model=model;
+                return;
+            }
+            // 800792a0: cargo detaches and stops instead of flying away.
+            if(steering::cargo_type(controller.type)) {
+                m.velocity={};controller.chosen=-1;
+                return;
+            }
+            if(!tracked) {controller.reference=-1;return;}
         }
         if (!tracked) {
+            // Coast through the end of a filmed intercept after losing the lock.
+            if(cinematic && a.order==2 && controller.chosen>=0 && !a.disabled)return;
             const auto drift=world.space?relative_motion:steering::Vector{};
             if(a.disabled)steering::brake_disabled(m.velocity,drift);
             else m.velocity=drift;
             return;
         }
         auto& b=*tracked;
-        const bool attached=a.order==4 && steering::can_attach(controller.type,b.steering.type);
-        const bool formation=a.order==3 && controller.motion.family!=4;
-        const bool attack=a.order==2 && objects[b.id].kind>=0;
+        // 800781bc processes the newest threat to the escorted actor, but
+        // only after 800739b4 has timestamped this Patrol. 80073ca8 changes
+        // the current command, leaving Patrol pending for when the foe dies.
+        if(controller.command==3 && controller.team_formation_generation!=a.order_generation &&
+           objects[b.id].kind!=-2 && b.actor_class!=6) {
+            const auto roster=aggressors.find(b.id);
+            if(roster!=aggressors.end() && !roster->second.empty()) {
+                const auto& foe=roster->second.front();
+                if(foe.clock>controller.command_clock && foe.actor!=a.id && actors[foe.actor].active) {
+                    controller.command=2;controller.chosen=foe.actor;
+                    controller.state=0;controller.settled=false;
+                    objects[a.id].flags&=~8;
+                    m.cruise=m.maximum;
+                    return;
+                }
+            }
+        }
+        const bool attached=aircraft_move(a.order) && steering::can_attach(controller.type,b.steering.type);
+        const bool formation=controller.command==3 && controller.motion.family!=4;
+        const bool attack=controller.command==2 && objects[b.id].kind>=0;
         const int target=b.id;
         auto destination=movement_destination(a,b,when);
-        controller.probe_solids=true;
-        a.guns.forward_contact=false;
-        if(attack && !(objects[a.id].flags&8) && steering::distance(
-                {controller.position[0]-destination[0],controller.position[1]-destination[1],
-                 controller.position[2]-destination[2]})<100000) {
-            // 8007b808 registers the engagement with the protected actor/team.
-            addAggressor(target,a.id);
-            if(objects[target].team>=0)addAggressor(objects[target].team,a.id);
-            objects[a.id].flags|=8;
+        if(a.ship_section() && m.family==4 && aircraft_move(a.order)) {
+            // 8007d2ac selects front, middle or rear. Only the middle
+            // computes propulsion (80081240). Its callback publishes one
+            // velocity to all three bodies at the same clock (80081390).
+            if(controller.type!=234)return;
+            steering::fly_toward(controller,*steering_tables_,destination,false,
+                                 nullptr,0,steering_random_,world.space?&relative_motion:nullptr);
+            for(int section:{0,2}) {
+                const int id=ship_sections_[section];
+                if(id<0)continue;
+                auto& part=actors[id];
+                if(!part.active || part.death_until || part.lethal_stage)continue;
+                auto& c=part.steering;
+                if(!c.active)prepare_aircraft(part,world);
+                if(c.last_clock<when) {
+                    steering::advance_position(c.position,c.fraction,c.motion.velocity,when-c.last_clock);
+                    c.last_clock=when;
+                }
+                c.motion.velocity=m.velocity;
+                part.position=world_vec(c.position);
+                part.velocity=world_vec(m.velocity,velocityScale);
+            }
+            return;
         }
-        auto fire_at=[&](MissionActor& foe) {
+        if(fleeing) {
+            if(!steering::flee_course(controller.state,controller.position,destination))return;
+            if(!world.space && controller.state==20) {
+                // 800deedc uses the fleeing actor's dome, even off camera.
+                const int region=mission_region(world,controller.position);
+                clamp_city_course(world,region,destination);
+            }
+        }
+        controller.probe_solids=!(cinematic && a.order==4 && a.guns.forward_contact);
+        a.guns.forward_contact=false;
+        if(attack)approach_attack(a,b,when,controller.position,destination);
+        auto fire_at=[&](MissionActor& foe,bool pursuit=false) {
             sync_pilot(a,player_id,when);
             const auto foe_position=position_at(foe,when);
             const auto& self=a.duel;
+            // 8007c8dc selects 8007ec44 instead of the gun dispatcher.
+            // One normal EPP leaves the craft centre directly toward the
+            // target's current position, independent of gun arcs and mounts.
+            if(epp) {
+                if(when<a.guns.secondary_ready_at)return;
+                auto direction=foe_position;
+                for(int i=0;i<3;++i)direction[i]-=self.position[i];
+                const auto basis=steering::direction_basis(*steering_tables_,direction);
+                steering::Vector velocity{};
+                for(int i=0;i<3;++i)
+                    velocity[i]=((40000*basis[6+i])>>14)+(world.space?world.relative_motion[i]:0);
+                Round shot{world_vec(self.position),world_vec(velocity,velocityScale),4000./1040,a.id};
+                shot.weapon=FlightWeapon::epp;shot.damage=1;shot.wall_half=100;shot.launch_pose=basis;
+                launch_round(std::move(shot),when);
+                a.guns.secondary_ready_at=when+5000;
+                return;
+            }
+            // 8007c8c4 checks a centreline launcher before the ordinary
+            // guns. A refused shot leaves the magazine and deadline intact.
+            if(pursuit && foe.arn_collision && steering::guided_lock(*steering_tables_,a.guns,self,foe_position,when)) {
+                const int type=steering::guided_type(a.guns.profile);
+                const auto profile=world.weapon_assets.missiles.find(type);
+                if(profile!=world.weapon_assets.missiles.end() && profile->second.period>0) {
+                    const auto& p=profile->second;
+                    const int speed=npc_missile_speed(*steering_tables_,self.velocity,p.launch_speed);
+                    steering::Vector velocity{};
+                    for(int i=0;i<3;++i)
+                        velocity[i]=((speed*self.orientation[6+i])>>14)+(world.space?world.relative_motion[i]:0);
+                    // 80094a58 halves both the life and steering limit for NPCs.
+                    const int life=(world.space?p.space_life:p.urban_life)/2;
+                    Round shot{world_vec(self.position),world_vec(velocity,velocityScale),life/1040.,a.id};
+                    shot.weapon=FlightWeapon::missile;shot.type=type;shot.damage=p.damage;
+                    shot.actor_half=(p.flags&0x400)?6000:700;shot.wall_half=100;
+                    shot.launch_pose=self.orientation;shot.phase=1;shot.guide_period=p.period;
+                    shot.paired_target=foe.id;
+                    launch_round(std::move(shot),when);
+                    a.guns.secondary_ready_at=when+5000;
+                    --a.guns.missiles;
+                }
+            }
+            const bool mounted=shot_ && shot_->cast==Cast::armed_group &&
+                cast_arrival(controller.activation_clock);
+            auto& gun_random=mounted?cast_random_:combat_random(a,when);
+            auto start_check=[&]() -> unsigned& {
+                return mounted?movement_random(when):gun_random;
+            };
             auto emit=[&](const steering::GunRequest& request) {
                 const auto mount=steering_tables_->mounts.find({a.hierarchy,request.slot});
                 if(mount==steering_tables_->mounts.end())return false;
                 const auto shot=steering::muzzle_round(*steering_tables_,mount->second,request,self.position,
-                    controller.fraction,self.orientation,foe_position,steering_random_);
-                return emit_gun_round(a,request,shot,world,when);
+                    controller.fraction,self.orientation,foe_position,gun_random);
+                return emit_gun_round(a,foe.id,request,shot,world,when);
             };
             steering::fire_guns(*steering_tables_,a.guns,self.position,self.orientation,foe_position,
-                when,0,steering_random_,[&] {
+                when,0,start_check,[&] {
                     const int region=world.space?world.retail->orbital_region(self.position):world.region;
                     return world.retail->visible(region,foe_position,self.position);
                 },emit);
@@ -610,6 +911,11 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
             m.yaw=b.steering.active?b.steering.motion.yaw:std::int16_t(std::lround(b.yaw*65536/tau));
             return;
         }
+        if(aircraft_move(a.order) && steering::tug_type(controller.type) && steering::cargo_type(b.steering.type)) {
+            const auto orientation=b.steering.active?b.steering.orientation:
+                steering::heading_matrix(*steering_tables_,std::lround(b.yaw*65536/tau));
+            steering::approach_cargo(controller,*steering_tables_,destination,orientation,a.order==35);
+        }
         if (formation && !controller.parked && (controller.state==0 || controller.state==18)) {
             steering::EscortTarget reference;
             reference.space=world.space;
@@ -618,7 +924,9 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
             reference.waypoint=objects[target].kind==-2;
             reference.active=b.active;
             reference.placement_class=b.actor_class;
-            reference.role=aircraft_role(b,player_id);
+            // Ground escorts use the road vehicle role (16/17). As in
+            // 800781bc they never take the alternate, higher flight slot.
+            reference.role=b.actor_class==4?16:aircraft_role(b,player_id);
             reference.position=destination;
             if (model_scales_) {
                 const auto model=model_scales_->find(b.model);
@@ -631,6 +939,9 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
             m.cruise=move.speed;
         }
         if(attack && m.family==3) {
+            // A transport can engage with its own mounts even while the
+            // hovering controller holds position. Attack excludes waypoints.
+            fire_at(b);
             const bool mutual=b.steering.motion.family==3 &&
                               (b.steering.chosen>=0?b.steering.chosen:b.target)==a.id;
             const int height=b.actor_class==6?int(b.collision_half.y)-500:0;
@@ -649,11 +960,11 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
             }
             const int previous=controller.state;
             const bool mutual=(b.steering.chosen>=0?b.steering.chosen:b.target)==a.id;
-            auto decision=steering::duel(*steering_tables_,a.duel,b.duel,mutual,when,world.space?100:50,steering_random_);
+            auto decision=steering::duel(*steering_tables_,a.duel,b.duel,mutual,when,world.space?100:50,combat_random(a,when));
             controller.state=a.duel.state;
             if (b.duel.role==15) b.steering.state=b.duel.state;
             m.cruise=a.duel.cruise;
-            if (decision.requests_gun) fire_at(b);
+            if (decision.requests_gun) fire_at(b,true);
             if (decision.route==steering::DuelDecision::Route::none) return;
             destination=decision.point;
             if (decision.route==steering::DuelDecision::Route::terrain_clamped) {
@@ -675,23 +986,75 @@ void Scenario::steer_aircraft(MissionActor& a,const FlightWorld& world,int until
             }
         }
         std::vector<steering::Neighbor> nearby;
-        if (m.family!=3)
-            nearby.push_back({to_integer(actors[player_id].position),false,true,player_id});
-        for (const auto& other:actors) {
+        // 800704c4/80071d6c switch the non-transport separation list
+        // while the three-section ship is present. 800723b8 and 80084100
+        // link its middle, front and rear bodies in place of the target list.
+        if(m.family!=3)nearby.push_back({to_integer(actors[player_id].position),false,true,0});
+        const int front=ship_sections_[0];
+        if(m.family!=3 && front>=0 && actors[front].active) {
+            for(int index:{1,0,2}) {
+                const int id=ship_sections_[index];
+                if(id>=0 && actors[id].active)
+                    nearby.push_back({to_integer(actors[id].position),false,false,0x8000});
+            }
+        } else for(const auto& other:actors) {
             if (!other.active || other.id==player_id || other.steering.chosen!=target) continue;
-            nearby.push_back({to_integer(other.position),other.id==a.id,false,other.id});
+            const auto& pilot=other.steering;
+            // 8008418c reads the linked entry even after camera handover.
+            // The body may already have moved since that pilot's callback.
+            const bool registered=pilot.active &&
+                (other.actor_class==1 || other.actor_class==3);
+            nearby.push_back({registered?pilot.separation_position:to_integer(other.position),other.id==a.id,false,0});
         }
         const auto& orientation=controller.orientation;
         m.avoidance_force=steering::separation(*steering_tables_,m.family,controller.position,
             {orientation[6],orientation[7],orientation[8]},m.cruise,nearby);
-        const bool landing=objects[target].kind==-2 && (objects[target].flags&1);
+        // In a tunnel the inset used by urban_region no longer contains
+        // the aircraft. Keep the source dome up to its actual boundary.
+        // MAING 8007dc90 aims at the corridor before the final pad.
+        const CollisionGate* corridor=nullptr;
+        int region=world.space?world.region:mission_region(world,controller.position);
+        // 80075f6c checks the landing bit before entering the urban
+        // gate search. A plain waypoint can be inside the tunnel itself.
+        if(!world.space && world.retail && aircraft_move(a.order) && !fleeing &&
+           objects[target].kind==-2 && (objects[target].flags&1) && world.dome_domains.size()>1) {
+            region=dome_at(world,controller.position,region);
+            const auto& gates=world.retail->gates;
+            const int gate=dome_route(gates,region,world.urban_region(destination),int(world.dome_domains.size()));
+            if(gate>=0) {
+                corridor=&gates[gate];
+                destination=dome_corridor(*corridor);
+            }
+        }
+        const bool landing=!fleeing && !corridor && objects[target].kind==-2 && (objects[target].flags&1);
         if(controller.parked)controller.landing_pad_active=false;
         else if(landing && (!controller.state || controller.state==7 || controller.state==8)) {
             if(!controller.landing_pad_active)reserveLandingPad(a,destination);
             destination=controller.landing_pad;
         }
+        const bool timed=shot_ && !shot_->group_search() &&
+            (a.id==view_target || cast_companion(a.id) ||
+             (shot_->cast!=Cast::appearance && cast_arrival(controller.activation_clock)));
+        // A pilot continuing across a cut still consumes its own movement
+        // draws. Isolate them from the new group's asynchronous searches.
+        unsigned pilot_random=0;
+        const auto* step=shot_ && shot_->flight?
+            shot_->flight->find(a.id,when-controller.activation_clock):nullptr;
+        const bool scheduled=step && step->preceding!=PilotDraw::slow;
+        if(scheduled)for(int i=0;i<step->preceding;++i)steering::next_random(pilot_random);
+        auto& random=scheduled?pilot_random:timed?movement_random(when):steering_random_;
         steering::fly_toward(controller,*steering_tables_,destination,landing,
-                             world.retail,world.space?world.region:mission_region(world,controller.position),steering_random_,world.space?&relative_motion:nullptr);
+                             world.retail,region,random,world.space?&relative_motion:nullptr,corridor);
+        // 800728d0: return fire without abandoning MoveTo. Either end
+        // of the camera pair can be the gun. Acquiring a target alone
+        // doesn't provoke a reply before the turret's first shot.
+        if(!changed && cinematic && a.order==4 && m.family==1) {
+            const int gun=a.id==view_target?viewpoint:(cast_combat()?view_target:-1);
+            if(gun>=0 && actors[gun].active && actors[gun].actor_class==5) {
+                const auto& mount=actors[gun].ground_turret[0];
+                if(mount.fired_at_target && mount.target==a.id)fire_at(actors[gun]);
+            }
+        }
         if (formation) m.cruise=m.maximum;
     },world.space?&orbital:nullptr,body_advance);
     const auto& p=controller.position;const auto& v=controller.motion.velocity;
@@ -712,17 +1075,29 @@ void Scenario::launch_round(Round shot,int when,bool turret) {
         shot.world_contact=npc_world_contact(shot.weapon,origin,eye,shot.wall_region,
                                              cinematic?mission_region(*world_,eye):world_->region);
     }
-    round_launches_.push_back({shot.position,shot.weapon,shot.collision_class,
-        to_integer(flight_math::scale(actors[shot.shooter].velocity,1/velocityScale)),turret,when});
+    const auto& owner=actors[shot.shooter];
+    const auto muzzle_velocity=shot.guide_period?owner.steering.motion.velocity:
+        to_integer(flight_math::scale(owner.velocity,1/velocityScale));
+    round_launches_.push_back({shot.position,shot.weapon,shot.collision_class,muzzle_velocity,turret,when});
     rounds_.push_back(std::move(shot));
 }
 
-bool Scenario::emit_gun_round(MissionActor& a,const steering::GunRequest& request,
+bool Scenario::emit_gun_round(MissionActor& a,int target,const steering::GunRequest& request,
                               const steering::GunRound& muzzle,const FlightWorld& world,int when,
                               const steering::Matrix* turret_basis,bool inherit_velocity,int damage,unsigned cannon_flags,bool special_cannon) {
     const auto spec=npc_projectile_spec((request.descriptor>>2)&63,world.space,world.weapon_assets,cannon_flags);
     if(!spec.type)return false;
     Round shot{flight_math::world_vec(muzzle.origin),{},spec.lifetime/1040.,a.id};
+    // MAING excludes ordinary pairs at 8002723c and explicitly registers
+    // the intended victim at 80026c84. A miss can still strike the world.
+    // The penetrating missile retains its multi-contact sweep.
+    if(spec.weapon!=FlightWeapon::missile || spec.type!=10)shot.paired_target=target;
+    // A straight type 5 missile has a half-life counter (80094ab4), but
+    // the first expiry check (80095964) runs at the full profile deadline.
+    if(spec.weapon==FlightWeapon::missile && spec.type==5) {
+        const auto& profile=world.weapon_assets.missiles.at(spec.type);
+        shot.remaining=(world.space?profile.space_life:profile.urban_life)/1040.;
+    }
     shot.weapon=spec.weapon;shot.type=spec.type;shot.damage=damage<0?spec.damage:damage;
     shot.actor_half=spec.half;shot.actor_half_y=spec.half_y;shot.wall_half=spec.wall_half;
     shot.phase=spec.phase;shot.launch_pose=turret_basis?*turret_basis:steering::direction_basis(*steering_tables_,muzzle.direction);
@@ -755,7 +1130,7 @@ void Scenario::fire_bike(MissionActor& a,const MissionActor& b,const FlightWorld
         }
         const auto shot=steering::muzzle_round(*steering_tables_,mount,request,position,
             road.active?road.fraction:steering::Vector{},frame,target,steering_random_);
-        return emit_gun_round(a,request,shot,world,when);
+        return emit_gun_round(a,b.id,request,shot,world,when);
     };
     const bool infantry=a.model==3933 || a.model==3942;
     steering::road_fire(*steering_tables_,a.guns,position,frame,target,when,0,steering_random_,
@@ -770,7 +1145,7 @@ RoadTraffic Scenario::road_traffic(int id,int when) {
         const int h=((gate.yaw+8192)>>14)&3,axis=(h&1)?0:2;
         auto center=gate.position;center[1]+=10240;center[axis]+=h>=2?-229376:229376;
         RoadTraffic::Point half{gate.width*32768,31480,gate.width*32768};half[axis]=65536;
-        traffic.gates.push_back({center,half,h,gate.open});
+        traffic.gates.push_back({center,half,h,gate.open,gate.destination});
     }
     auto add=[&](int other,const RoadDriver& p) {
         if(other==id || !p.active)return;
@@ -791,6 +1166,9 @@ void Scenario::steer_civilians(int region,int now,bool single) {
     auto& pop=civilians;
     if(pop.slots.empty() || !has_steering_view_)return;
     AmbientTraffic::View view{steering_view_.eye,steering_view_.nose};
+    // 80070008 selects the incoming grid at the cut. 800c6cf0 still
+    // reads the last published camera until the callback batch ends.
+    if(view_mode)region=steering_tables_->roads.camera_region(view.eye);
     view.cone=civilian_spawn_cone_;
     if(civilian_range_.extended()) {
         view.suppress=civilian_range_.suppress;view.radius=civilian_range_.radius;view.order=&civilian_order_;
@@ -810,6 +1188,18 @@ void Scenario::steer_civilians(int region,int now,bool single) {
         if(next->wake>now)break;
         auto& s=*next;auto& d=s.road;
         const int when=s.wake,family=int(s.flying),id=AmbientTraffic::first_id+int(next-pop.slots.begin());
+        // Model one PAL field from the script deadline. Two wakes drained
+        // in the same native field can lie on opposite sides of publication.
+        if(view_mode && traffic_cut_) {
+            if(std::uint32_t(when)-traffic_cut_->issued<=pal_clock(1)) {
+                view.eye=traffic_cut_->eye;
+                view.nose=traffic_cut_->nose;
+            } else {
+                traffic_cut_.reset();
+                view.eye=steering_view_.eye;
+                view.nose=steering_view_.nose;
+            }
+        }
         const bool active=d.active;
         if(active)d.advance_clock(when);
         const bool distant=active && (std::abs(d.position[0]-view.eye[0])>retain ||
@@ -845,7 +1235,7 @@ void Scenario::steer_civilians(int region,int now,bool single) {
            (d.position[2]>>14)!=(d.bucket_position[2]>>14))d.bucket_clock=when;
         d.bucket_position=d.position;
         auto peers=road_traffic(id,when);
-        if(!d.plan(*steering_tables_,region,s.destination,-1,false,&peers)) {
+        if(!d.plan(*steering_tables_,region,s.destination,-1,RoadOrder::move,&peers)) {
             street_signals_.release(d);d={};--pop.population[family];
             s.wake=AmbientTraffic::reschedule(when+4500,steering_random_);
         } else s.wake=d.next_clock=when+d.interval;
@@ -879,8 +1269,10 @@ void Scenario::damageCivilian(int id,int amount,bool player_origin,FlightWeapon 
 
 void Scenario::initialize_ground_turrets(MissionActor& a,int now) {
     const bool placed=a.actor_class==5;
-    const auto specs=placed?std::array<GroundTurretSpec,2>{placed_turret_spec(a.steering.type,a.hierarchy,a.shape_tree,steering_tables_),{}}:
-        ground_turrets(a.steering.type,a.steering.profile_flags);
+    std::array<GroundTurretSpec,2> specs{};
+    if(placed)specs[0]=placed_turret_spec(a.steering.type,a.hierarchy,a.shape_tree,steering_tables_);
+    else if(!cinematic && (a.id==player_id || a.id==player_transfer))specs[0]=rhino_gun;
+    else specs=ground_turrets(a.steering.type,a.steering.profile_flags);
     for(int index=0;index<2;++index) {
         const auto& spec=specs[index];if(placed?index!=0:!spec.row)continue;
         auto& state=a.ground_turret[index];
@@ -895,7 +1287,10 @@ void Scenario::initialize_ground_turrets(MissionActor& a,int now) {
         if(placed && spec.row==2 && world_ && world_->space)period->second=200;
         if(placed && spec.row==15)a.presentation_model=placed_turret_base(steering::next_random(steering_random_));
         state={};state.initialized=true;state.pitch=spec.rotating() && spec.row!=15?-15000:0;
-        state.last=now;state.next=now+period->second+275+steering::next_random(steering_random_)%570;
+        // 800ae120 draws the placed gun's first delay in appearance order.
+        const bool timed=(placed && cast_combat()) || (shot_ && shot_->cast==Cast::appearance);
+        auto& random=timed?movement_random(now):steering_random_;
+        state.last=now;state.next=now+period->second+275+steering::next_random(random)%570;
         state.schedule_order=++turret_schedule_order_;
     }
 }
@@ -926,6 +1321,7 @@ void Scenario::steer_all_ground_turrets(const FlightWorld& world,int now) {
     //80071cf8 registers the aircraft's callback through80026448.
     auto eligible=[&](const MissionActor& a) {
         if(!a.active || a.disabled || a.death_until)return false;
+        if(a.id==player_id && !cinematic)return a.ground_turret[0].initialized;
         if(a.actor_class==5) {
             const auto spec=placed_turret_spec(a.steering.type,a.hierarchy,a.shape_tree,steering_tables_);
             return placed_turret_supported(spec.row) && spec.hierarchy;
@@ -939,6 +1335,17 @@ void Scenario::steer_all_ground_turrets(const FlightWorld& world,int now) {
         initialize_ground_turrets(a,now);
         if(a.actor_class==4 && !scheduled_binding(a))bind_ground_turret_targets(a);
     }
+    // A road-aligned vehicle keeps its lane controller while waiting for
+    // orders. Register all peers before the first driver looks ahead.
+    std::vector<MissionActor*> waiting;
+    if(!world.space)for(auto& a:actors) {
+        if(!a.active || a.actor_class!=4 || a.order || a.ground_mode ||
+           a.model==3933 || a.model==3942 || a.ground_motion_active)continue;
+        auto& c=a.steering;
+        if(!c.road.active && (!a.ground_spawn_road || !begin_road(a,now)))continue;
+        waiting.push_back(&a);
+    }
+    int epp_clock=int(pal_clock(fields_-1));
     for(;;) {
         MissionActor* next=nullptr;int deadline=now+1;std::uint64_t order=0;
         for(auto& a:actors)if(eligible(a))for(const auto& state:a.ground_turret)
@@ -967,6 +1374,15 @@ void Scenario::steer_all_ground_turrets(const FlightWorld& world,int now) {
              (a.steering.next_callback==deadline && a.steering.schedule_order<order))) {
             aircraft=&a;deadline=a.steering.next_callback;order=a.steering.schedule_order;
         }
+        MissionActor* idle=nullptr;
+        for(auto* a:waiting) {
+            if(!a->active || a->order || a->ground_mode)continue;
+            const auto& c=a->steering;
+            if(c.road.next_clock<=now && (c.road.next_clock<deadline ||
+               (c.road.next_clock==deadline && c.schedule_order<order))) {
+                idle=a;deadline=c.road.next_clock;order=c.schedule_order;
+            }
+        }
         // Deliver a swept impact between the road callbacks on either side of it.
         // A traffic slot can retire or respawn at an earlier deadline in this field.
         AmbientTraffic::Slot* impact=nullptr;
@@ -976,6 +1392,13 @@ void Scenario::steer_all_ground_turrets(const FlightWorld& world,int now) {
                 impact=&slot;
                 deadline=slot.player_contact_due;
             }
+        // The scene queue processes earlier EPP contacts before the next
+        // pilot samples its steering force. At a tie the pilot was queued
+        // first. Leave the rest of the field to the normal round pass.
+        if(deadline<=now && deadline-1>epp_clock && scriptedCamera()) {
+            epp_clock=deadline-1;
+            if(!rounds_.empty())advance_rounds(&world,deadline);
+        }
         if(impact) {
             const int id=AmbientTraffic::first_id+int(impact-civilians.slots.data());
             impact->road.advance_clock(std::max(deadline,impact->road.previous_clock));
@@ -983,6 +1406,26 @@ void Scenario::steer_all_ground_turrets(const FlightWorld& world,int now) {
             impact->player_contact_due=-1;
             if(impact->last_player_contact==deadline)damageCivilian(id,50,true);
             impact->last_player_contact=deadline;
+            continue;
+        }
+        if(idle) {
+            auto& c=idle->steering;
+            auto& road=c.road;
+            road.advance_clock(deadline);
+            if((road.position[0]>>14)!=(road.bucket_position[0]>>14) ||
+               (road.position[2]>>14)!=(road.bucket_position[2]>>14))road.bucket_clock=deadline;
+            road.bucket_position=road.position;
+            auto traffic=road_traffic(idle->id,deadline);
+            traffic.idle_seed=&steering_random_;
+            if(!road.plan(*steering_tables_,road.region,{},-1,RoadOrder::move,&traffic)) {
+                if(road.action==RoadDriver::lost_lane) {
+                    removeRoadVehicle(*idle);
+                    continue;
+                }
+                road.speed=0;road.velocity={};road.interval=120;
+            }
+            road.next_clock+=road.interval;
+            c.schedule_order=++turret_schedule_order_;
             continue;
         }
         if(aircraft) {
@@ -1005,6 +1448,16 @@ void Scenario::steer_all_ground_turrets(const FlightWorld& world,int now) {
 }
 void Scenario::steer_ground_turrets(MissionActor& a,const FlightWorld& world,int now) {
     if(a.disabled)return;
+    if(a.id==player_id && !cinematic) {
+        // The attached gun idles independently of the driver's weapon input.
+        // Use the shared queue so its pitch and yaw draws precede later wakes.
+        auto& state=a.ground_turret[0];
+        state.update(rhino_gun,now-state.last,{},false,steering_random_);
+        state.last=now;
+        state.next=now+rhino_gun.period();
+        state.schedule_order=++turret_schedule_order_;
+        return;
+    }
     initialize_ground_turrets(a,now);
     const bool placed=a.actor_class==5;
     auto specs=placed?std::array<GroundTurretSpec,2>{placed_turret_spec(a.steering.type,a.hierarchy,a.shape_tree,steering_tables_),{}}:
@@ -1025,6 +1478,10 @@ void Scenario::steer_ground_turrets(MissionActor& a,const FlightWorld& world,int
             const auto& road=a.steering.road;
             const int heading=road.active?road.yaw:a.ground_motion_active?a.ground_motion.yaw:std::int16_t(std::lround(a.yaw*65536/tau));
             const auto parent=a.ground_motion_active?a.steering.orientation:steering::heading_matrix(*steering_tables_,heading);
+            // Row 19 uses the steering controller for orbital drift. A live
+            // controller also supplies the drawable and shutter bases. Keep
+            // the parent heading as the PAL turret callback does.
+            if(placed && spec.row==19)a.steering.orientation=parent;
             const auto origin=position_at(a,when);
             const int pitch=spec.rotating()?std::int16_t(state.pitch+state.pitch_rate*elapsed):state.body_pitch;
             auto aim_spec=spec;if(placed)aim_spec.pivot[0]=spec.aim_pivot;
@@ -1060,8 +1517,19 @@ void Scenario::steer_ground_turrets(MissionActor& a,const FlightWorld& world,int
                     ground_turret_aim(*steering_tables_,spec,pivot,position_at(target,when),velocity,heading);acquired=true;
             }
             if(!acquired)state.target=-1; // 800ae408 unlinks a removed target before its idle branch.
-            const int secondary=state.update(spec,elapsed,aim,acquired,steering_random_,newly_acquired);
+            const int victim=state.target;
+            bool report_attack=false;
+            const int secondary=state.update(spec,elapsed,aim,acquired,steering_random_,newly_acquired,&report_attack);
+            // 800ae9e0 requires a mission object at each end. Attached
+            // weapons have no independent MOB and the driver reports.
+            if(placed && report_attack && victim>=0 && std::size_t(victim)<actors.size()) {
+                const auto previous=action_clock_;
+                action_clock_=when;
+                attacked(a.id,victim);
+                action_clock_=previous;
+            }
             if(state.release_target)state.target=-1;
+            if(newly_acquired || state.target<0)state.fired_at_target=false;
             if(secondary<0)continue;
             auto muzzle=ground_turret_mount(*steering_tables_,spec,origin,parent,state.yaw,
                 spec.rotating()?state.pitch:state.body_pitch,secondary);
@@ -1070,7 +1538,9 @@ void Scenario::steer_ground_turrets(MissionActor& a,const FlightWorld& world,int
             const unsigned descriptor=fixed?(spec.row==2?6:66):(spec.flags()&0x400)?58:(spec.flags()&0x800)?unsigned((secondary?16:10)*4+2):6;
             steering::GunRound shot{muzzle.position,{muzzle.basis[6],muzzle.basis[7],muzzle.basis[8]}};
             // Mining row10 passes packet+37=1;8008ba80 selects50 damage.
-            emit_gun_round(a,{secondary,a.steering.departure,0,descriptor,false},shot,world,when,&muzzle.basis,false,spec.row==10?50:-1,fixed && spec.row==2 && world.space?11:3,fixed && spec.row==2);
+            if(emit_gun_round(a,victim,{secondary,a.steering.departure,0,descriptor,false},shot,world,when,&muzzle.basis,
+                              false,spec.row==10?50:-1,fixed && spec.row==2 && world.space?11:3,fixed && spec.row==2))
+                state.fired_at_target=true;
         }
         if(placed && spec.row==19 && a.steering.active) {
             a.position=flight_math::world_vec(position_at(a,now));
@@ -1087,6 +1557,10 @@ void Scenario::steer_paired_turret(MissionActor& a,int now) {
         const auto parent=steering::heading_matrix(*steering_tables_,heading);
         const auto origin=position_at(a,when);
         auto& state=a.paired_turret;
+        if(a.opportunistic_target<0) {
+            state.search(elapsed,steering_random_);
+            continue;
+        }
         const auto pivot=paired_turret_mount(*steering_tables_,origin,parent,
             std::int16_t(state.yaw+state.yaw_rate*elapsed),std::int16_t(state.pitch+state.pitch_rate*elapsed),false).pivot;
         TurretAim aim;
@@ -1117,6 +1591,7 @@ void Scenario::steer_paired_turret(MissionActor& a,int now) {
         Round shot{{double(muzzle.position[0]),double(muzzle.position[1]),double(muzzle.position[2])},velocity,700./1040,a.id};
         shot.damage=200;shot.type=subtype;shot.actor_half=250;shot.actor_half_y=200;shot.wall_half=100;shot.weapon=FlightWeapon::laser;
         shot.launch_pose=muzzle.basis;
+        shot.paired_target=id;
         launch_round(std::move(shot),when,true);
     }
 }
@@ -1288,12 +1763,17 @@ void Scenario::start_ground(MissionActor& a,int when) {
     a.ground_spawn_clock=when;
     if(!steering_tables_ || !world_ || steering_tables_->roads.regions.empty())return;
     auto cell=to_integer(a.spawn);cell[0]=(cell[0]&~4095)+2048;cell[2]=(cell[2]&~4095)+2048;
-    const auto surface=steering_tables_->roads.surface(mission_region(*world_,to_integer(a.spawn)),cell);
+    // GP3DGR 800c3bf4 selects the padded road grid from the unsnapped
+    // placement. Only then does 800b6c70 centre it for lane matching.
+    const auto& map=steering_tables_->roads;
+    const auto surface=map.surface(map.camera_region(to_integer(a.spawn)),cell);
     const int heading=((std::int16_t(a.spawn_yaw)+0x12000)/16384)&3;
     a.ground_spawn_road=false;
     for(int lane=0;lane<3;++lane)
         a.ground_spawn_road|=(steering_tables_->roads.lane(surface,cell,lane)&63)==heading*16+1;
-    a.ground_wake_delay=a.ground_spawn_road?0:steering::next_random(steering_random_)%1000;
+    // Order simultaneous lane callbacks by appearance, including groups.
+    if(a.ground_spawn_road)a.steering.schedule_order=++turret_schedule_order_;
+    a.ground_wake_delay=a.ground_spawn_road?0:steering::next_random(cast_arrival(when)?movement_random(when):steering_random_)%1000;
     a.ground_spawn_ready=true;a.ground_start_phase=0;a.ground_body_field=next_ground_body_field(when);
     a.ground_body_clock=int(pal_clock(a.ground_body_field));
 }
@@ -1301,6 +1781,8 @@ void Scenario::start_ground(MissionActor& a,int when) {
 bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,const FlightWorld& world,bool idle) {
     auto& c=a.steering;auto& m=a.ground_motion;
     const bool infantry=a.model==3933 || a.model==3942;
+    const auto* frames=infantry && shot_ && shot_->body &&
+        a.ground_spawn_clock-shot_start_==shot_->body->appearance ? shot_->body : nullptr;
     auto landing_distances=[&](steering::Vector position,int region) {
         steering::Vector distances;
         constexpr int x[]{0,-400,400},z[]{0,200,200};
@@ -1355,6 +1837,7 @@ bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,co
             if(!a.ground_spawn_ready)start_ground(a,a.ground_spawn_clock);
             if(a.ground_spawn_ready) {
                 c.last_clock=a.ground_spawn_clock;
+                if(frames)a.ground_body_clock=c.last_clock+frames->offsets[0];
                 const int period=m.maximum>0?0x100000/m.maximum:0x100000;
                 c.next_callback=c.last_clock+(a.ground_spawn_road?period:a.ground_wake_delay);
                 if(!a.ground_spawn_road && c.next_callback<a.ground_command_clock)
@@ -1378,10 +1861,9 @@ bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,co
             c.motion.velocity=m.velocity;
         }
     }
-    // Original attachment updates run once per rendered game frame. Use a
-    // separate 25 Hz PAL simulation accumulator, so redraws and host FPS do
-    // not change physics. Retail loading stalls and variable frame times are
-    // deliberately not replayed by the native simulation.
+    // Attachment gravity runs once per game frame. Where the original
+    // script has measured intervals, use them for this appearance only.
+    // The usual 25 Hz accumulator and the host redraw rate stay independent.
     const bool body_schedule=a.ground_spawn_ready;
     auto body_clock=[&] {return a.ground_body_clock;};
     while(c.next_callback<=now || (body_schedule && body_clock()<=now)) {
@@ -1394,11 +1876,18 @@ bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,co
             continue;
         }
         if(!body && idle) {
+            // A road-aligned spawn coasts to the next lane centre before
+            // waiting for orders. Off-road spawns keep settling vertically.
+            if(a.ground_spawn_road && a.ground_start_phase==1) {
+                m.speed=0;m.velocity={};c.motion.velocity={};
+                a.ground_start_phase=2;
+            }
             c.next_callback=when+1000;
             continue;
         }
         if(!body && a.ground_start_phase==1) {
-            m.speed=m.maximum;a.ground_start_phase=2;
+            if(!infantry)m.speed=m.maximum;
+            a.ground_start_phase=2;
         }
         int region=0;
         for(std::size_t i=0;i<world.dome_domains.size();++i) {
@@ -1410,13 +1899,27 @@ bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,co
         const auto ground=world.retail->sweep(region,raw,{0,-256,0},0x400000,{8192,8192,8192},true);
         if(body) {
             a.ground_body_clock+=int(pal_clock(a.ground_body_field+2)-pal_clock(a.ground_body_field));
+            if(frames) {
+                const auto end=frames->offsets+frames->count;
+                const auto next=std::upper_bound(frames->offsets,end,when-a.ground_spawn_clock);
+                if(next!=end)a.ground_body_clock=a.ground_spawn_clock+*next;
+            }
             a.ground_body_field+=2;
             if(!a.ground_spawn_road || a.ground_start_phase==2) {
+                const bool grounded=m.grounded;
                 a.ground_body.update(*steering_tables_,m.clearance,
                     ground.tick==CollisionHit::miss?-1:ground.tick,ground.normal,m.velocity,m.grounded);
+                if(infantry && a.infantry.jump_velocity)m.grounded=grounded;
                 c.orientation=a.ground_body.orientation;c.motion.velocity=m.velocity;
             }
             continue;
+        }
+        // 800b91a4 resolves the combat order separately from the OffRoad
+        // movement target. The initial coast and body ticks skip this call.
+        if(!a.disabled && a.order==2) {
+            const int foe=live(a.target);
+            if(foe>=0 && foe!=a.id && objects[foe].kind>=0)
+                approach_attack(a,actors[foe],when,c.position,position_at(actors[foe],when));
         }
         auto avoidance=steering::ground_paths(*steering_tables_,c.position,m.velocity,m.peak_speed,m.orientation);
         if(steering::distance(m.velocity)) {
@@ -1448,7 +1951,8 @@ bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,co
         }
         m.update(*steering_tables_,delta,target!=nullptr,false,stop_range,
                  ground.tick==CollisionHit::miss?-1:ground.tick,ground.normal,avoidance.mask,int(avoidance.weight),
-                 infantry?&a.infantry:nullptr,&steering_random_,landing);
+                 infantry?&a.infantry:nullptr,cast_arrival(a.ground_spawn_clock) &&
+                 shot_->cast!=Cast::appearance?&movement_random(when):&steering_random_,landing);
         if(infantry) {
             a.infantry.animate(m.velocity[2],when);
             // The parent callback visits its threat links after movement/gait.
@@ -1474,11 +1978,20 @@ bool Scenario::steer_ground_motion(MissionActor& a,const MissionActor* target,co
 }
 
 bool Scenario::steer_ground_return(MissionActor& a,const MissionActor& b,const FlightWorld& world) {
-    a.ground_motion_active=false;
     auto& c=a.steering;
     const auto clearance=steering_tables_->road_clearance.find(a.model);
     if(clearance==steering_tables_->road_clearance.end() || steering_tables_->roads.regions.empty())return false;
     const int now=int(std::lround(clock*1040));
+    int region=0;
+    for(std::size_t i=0;i<world.dome_domains.size();++i) {
+        const auto& d=world.dome_domains[i];
+        if(a.position.x>=d.min.x+131072 && a.position.x<=d.max.x-131072 &&
+           a.position.z>=d.min.z+131072 && a.position.z<=d.max.z-131072) {region=int(i);break;}
+    }
+    const bool fresh=a.ground_spawn_ready && !a.ground_motion_active && !c.active && !c.road.active &&
+        a.ground_spawn_clock==a.ground_command_clock &&
+        (fields_<2 || a.ground_spawn_clock>=int(pal_clock(fields_-2)));
+    a.ground_motion_active=false;
     if(a.ground_applied_generation!=a.ground_generation) {
         a.ground_applied_generation=a.ground_generation;
         street_signals_.release(c.road);c.road={};
@@ -1487,12 +2000,48 @@ bool Scenario::steer_ground_return(MissionActor& a,const MissionActor& b,const F
         c.motion.cruise=int(speeds[a.id]);c.motion.requested=steering::length(*steering_tables_,c.motion.velocity);
         c.motion.yaw=std::int16_t(std::lround(a.yaw*65536/tau));
         c.last_clock=c.next_callback=now;
+        a.ground_start_phase=2;
+        // 800b64c0 constructs the vehicle before 800ba534 accepts OnRoad.
+        // Keep the first lane traverse or the falling wake and one period.
+        // Later orders retain their current pose and never replay the spawn.
+        if(fresh && c.motion.cruise>0 && c.motion.cruise<=0x100000) {
+            RoadDriver first;
+            if(a.ground_spawn_road && first.begin(steering_tables_->roads,region,to_integer(a.spawn),
+                    a.spawn_yaw,c.motion.cruise,clearance->second,a.ground_spawn_clock)) {
+                c.position=first.position;c.motion.velocity=first.velocity;
+                c.motion.requested=first.speed;c.motion.yaw=first.yaw;
+                c.last_clock=first.previous_clock;c.next_callback=first.next_clock;
+            } else if(!a.ground_spawn_road && world.retail) {
+                auto cell=c.position;
+                cell[0]=(cell[0]&~4095)+2048;
+                cell[2]=(cell[2]&~4095)+2048;
+                c.position[1]=steering_tables_->roads.surface(region,cell).height+clearance->second+1000;
+                c.last_clock=a.ground_spawn_clock;
+                c.next_callback=c.last_clock+a.ground_wake_delay+0x100000/c.motion.cruise;
+                c.motion.requested=c.motion.cruise;
+                a.ground_start_phase=1;
+                a.ground_body={};a.ground_body.yaw=c.motion.yaw;
+                a.ground_motion.grounded=true;
+            }
+        }
     }
-    int region=0;
-    for(std::size_t i=0;i<world.dome_domains.size();++i) {
-        const auto& d=world.dome_domains[i];
-        if(a.position.x>=d.min.x+131072 && a.position.x<=d.max.x-131072 &&
-           a.position.z>=d.min.z+131072 && a.position.z<=d.max.z-131072) {region=int(i);break;}
+    // While waiting for the first return callback the attachment still
+    // settles. Never integrate the body beyond this simulation field.
+    if(a.ground_start_phase==1 && world.retail) {
+        while(a.ground_body_clock<=now && a.ground_body_clock<c.next_callback) {
+            const int when=a.ground_body_clock;
+            steering::advance_position(c.position,c.fraction,c.motion.velocity,when-c.last_clock);
+            c.last_clock=when;
+            steering::Vector raw{};
+            for(int i=0;i<3;++i)raw[i]=std::int32_t(std::uint32_t(c.position[i])*256);
+            const auto ground=world.retail->sweep(region,raw,{0,-256,0},0x400000,{8192,8192,8192},true);
+            a.ground_body.update(*steering_tables_,clearance->second+50,
+                ground.tick==CollisionHit::miss?-1:ground.tick,ground.normal,
+                c.motion.velocity,a.ground_motion.grounded);
+            a.ground_body_field+=2;
+            a.ground_body_clock=int(pal_clock(a.ground_body_field));
+        }
+        if(c.next_callback<=now)a.ground_start_phase=2;
     }
     bool joined=false;
     while(c.next_callback<=now) {
@@ -1532,43 +2081,123 @@ bool Scenario::steer_ground_return(MissionActor& a,const MissionActor& b,const F
     return true;
 }
 
+bool Scenario::begin_road(MissionActor& a,int now) {
+    auto& control=a.steering;
+    auto& road=control.road;
+    if (!road.active) {
+        const auto height=steering_tables_->road_clearance.find(a.model);
+        const int region=steering_tables_->roads.camera_region(to_integer(a.position));
+        road.region=region;
+        // A vehicle appearing on a road is already moving when its first
+        // field is drawn. Never backdate a later order or a road rejoin.
+        const bool fresh=a.ground_spawn_ready && a.ground_spawn_road &&
+            !a.ground_motion_active && !control.active &&
+            (fields_<2 || a.ground_spawn_clock>=int(pal_clock(fields_-2)));
+        if (height==steering_tables_->road_clearance.end() ||
+            !road.begin(steering_tables_->roads,region,to_integer(a.position),a.spawn_yaw,
+                        int(speeds[a.id]),height->second,fresh?a.ground_spawn_clock:now)) {
+            // 800b8228 forces a non-road constructor placement into stopped
+            // internal order3 unless an explicit OffRoad/OnRoad order is pending.
+            road.unhandled=true;a.ground_mode=3;a.velocity={};
+            return false;
+        }
+        a.guns={}; a.guns.profile=control.profile_flags;a.guns.mounts=control.weapons;a.guns.skill=control.departure;
+    }
+    return true;
+}
+void Scenario::removeRoadVehicle(MissionActor& a) {
+    // 800bcef0 queues command 1. MoveCarFast preserves it at 800b8968.
+    // 800b7978 then calls 800a2c78 with a real loss, including subscriptions.
+    auto& road=a.steering.road;
+    street_signals_.release(road);
+    road.active=false;
+    a.position=flight_math::world_vec(road.position);
+    a.velocity={};
+    a.active=false;a.destroyed=true;a.hull=0;
+    removePlaced(a);
+    if(objects[a.id].team>=0)updateTeam(objects[a.id].team,a.id,false);
+}
+
+bool Scenario::roadDestination(const FlightWorld& world,const steering::Vector& position,
+                               steering::Vector& destination,bool route) const {
+    // 800bac70 and 800bac7c query the padded grid twice. The gate driver
+    // keeps its own lane region at +0x14d even when the position has crossed.
+    const auto& map=steering_tables_->roads;
+    const int source=map.camera_region(position),target=map.camera_region(destination);
+    if(source==target)return false;
+    if(route) {
+        const int gate=dome_route(world.retail->gates,source,target,int(world.dome_domains.size()));
+        destination=gate<0?position:dome_corridor(world.retail->gates[gate]);
+    }
+    return true;
+}
+
 bool Scenario::steer_road(MissionActor& a,const MissionActor& b,const FlightWorld& world) {
     auto& control=a.steering;
     auto& road=control.road;
     if (road.unhandled) {a.velocity={};return true;}
     if (steering_tables_->roads.regions.empty()) return false;
     const int now=std::lround(clock*1040);
-    if (!road.active) {
-        const auto height=steering_tables_->road_clearance.find(a.model);
-        int region=0;
-        for (std::size_t i=0;i<world.dome_domains.size();++i) {
-            const auto& d=world.dome_domains[i];
-            if (a.position.x>=d.min.x+131072 && a.position.x<=d.max.x-131072 &&
-                a.position.z>=d.min.z+131072 && a.position.z<=d.max.z-131072) {region=int(i);break;}
-        }
-        road.region=region;
-        if (height==steering_tables_->road_clearance.end() ||
-            !road.begin(steering_tables_->roads,region,to_integer(a.position),a.spawn_yaw,
-                        int(speeds[a.id]),height->second,now)) {
-            // 800b8228 forces a non-road constructor placement into stopped
-            // internal order3 unless an explicit OffRoad/OnRoad order is pending.
-            road.unhandled=true;a.ground_mode=3;a.velocity={};
-            return true;
-        }
-        a.guns={}; a.guns.profile=control.profile_flags;a.guns.mounts=control.weapons;a.guns.skill=control.departure;
-    }
+    if(!begin_road(a,now))return true;
     while (road.next_clock<=now) {
         const int when=road.next_clock;
         road.advance_clock(when);
         const bool attack=a.order==2;
-        if(attack && (control.type==125 || control.type==220))fire_bike(a,b,world,when,road.region);
         const auto& t=b.steering.road;
-        const int target_speed=t.active?steering::length(*steering_tables_,t.velocity):-1;
+        int target_speed=t.active?steering::length(*steering_tables_,t.velocity):-1;
+        auto destination=movement_destination(a,b,when);
+        auto order=attack?RoadOrder::attack:RoadOrder::move;
+        const bool escort=a.order==3 && objects[b.id].kind!=-2;
+        const bool fast=a.order==35 || a.order==8 || a.order==48;
+        const bool remote=roadDestination(world,road.position,destination,fast || escort || attack);
+        // 800baac0 leaves the speed sentinel at -1 for a waypoint or
+        // a remote destination. Only a local actor reaches 800bea14.
+        if(attack) {
+            target_speed=-1;
+            if(!remote && objects[b.id].kind>=0 && b.active) {
+                // 800bac30 discards vertical speed even for an airborne
+                // target. The close-following rule consumes this magnitude.
+                auto velocity=t.active?t.velocity:b.steering.active?b.steering.motion.velocity:
+                    to_integer(flight_math::scale(b.velocity,1/velocityScale));
+                velocity[1]=0;
+                target_speed=steering::length(*steering_tables_,velocity);
+                if(!a.disabled)approach_attack(a,b,when,road.position,destination);
+            }
+            if(control.type==125 || control.type==220)fire_bike(a,b,world,when,road.region);
+        }
+        if((fast || escort) && remote)target_speed=-1;
+        if(fast) {
+            // 800b8944 temporarily selects command 4 for MoveCarFast, but
+            // only actual Flee/GoCrazy pass through 800be7dc's reflection.
+            order=RoadOrder::fast;
+            if(a.order!=35 && control.type!=0 && control.type!=19) {
+                for(int axis:{0,2})destination[axis]=2*road.position[axis]-destination[axis];
+                destination[1]=road.position[1];
+            }
+        } else if(escort) {
+            // 800beadc: catch up when behind, slow down when pulling away.
+            order=RoadOrder::patrol;
+            const int x=destination[0]-road.position[0],z=destination[2]-road.position[2];
+            const int range=std::max(std::abs(x),std::abs(z))+std::min(std::abs(x),std::abs(z))/2;
+            const auto dot=std::int64_t(x)*road.velocity[0]+std::int64_t(z)*road.velocity[2];
+            if(!remote) {
+                auto velocity=t.active?t.velocity:to_integer(flight_math::scale(b.velocity,1/velocityScale));
+                velocity[1]=0;
+                target_speed=steering::length(*steering_tables_,velocity);
+            }
+            if(remote || (range>16384 && dot>=0)) {
+                order=RoadOrder::catch_up;target_speed+=1000;
+            } else if(range>16384)target_speed/=2;
+        }
         if((road.position[0]>>14)!=(road.bucket_position[0]>>14) ||
            (road.position[2]>>14)!=(road.bucket_position[2]>>14))road.bucket_clock=when;
         road.bucket_position=road.position;
         auto traffic=road_traffic(a.id,when);
-        if (!road.plan(*steering_tables_,road.region,movement_destination(a,b,when),target_speed,attack,&traffic)) {
+        if (!road.plan(*steering_tables_,road.region,destination,target_speed,order,&traffic)) {
+            if(road.action==RoadDriver::lost_lane) {
+                removeRoadVehicle(a);
+                return true;
+            }
             street_signals_.release(road);
             road.active=false;road.unhandled=true;
             return false;
@@ -1693,18 +2322,28 @@ void Scenario::steer_other(MissionActor& a,const MissionActor& b,double dt,const
     weapon_cooldown[a.id]=.30;
 }
 
-void Scenario::advance_rounds(const FlightWorld* world) {
+void Scenario::advance_rounds(const FlightWorld* world,int before_callback) {
     using namespace flight_math;
-    const int end=source_clock();
     const int field_start=pal_clock(fields_-1);
     for(auto& shot:rounds_) {
+        const bool scripted_epp=shot.weapon==FlightWeapon::epp && scriptedCamera();
+        const bool scripted_missile=shot.weapon==FlightWeapon::missile && scriptedCamera();
+        // Resolve filmed volleys up to the pilot deadline. A transport
+        // needs to see a mount hit before testing its current group lock.
+        // An EPP hit on the same tick goes after the pilot.
+        const bool volley=shot.shooter>=0 &&
+            (shot.weapon==FlightWeapon::cannon || shot.weapon==FlightWeapon::laser) &&
+            ((cast_combat() && actors[shot.shooter].actor_class==1) ||
+             (shot_ && shot_->cast==Cast::armed_group && actors[shot.shooter].actor_class==3));
+        if(before_callback>=0 && !scripted_epp && !scripted_missile && !volley && !shot.guide_period)continue;
+        const int end=before_callback>=0?before_callback-int(scripted_epp):int(source_clock());
         const auto visual=missile_visual(shot.type);
         const bool contact_visible=shot.weapon!=FlightWeapon::missile || !world || !world->effect_visible ||
             world->effect_visible(shot.position,visual.model,visual.scale);
         // Presentation only: an NPC missile contact in the Hor+ side area.
         const bool contact_wide=!contact_visible && world->wide_visible &&
             world->wide_visible(shot.position,visual.model,visual.scale);
-        const int begin=std::max(field_start,shot.launch_clock);
+        const int begin=std::max(field_start,shot.launch_clock+shot.age_clock);
         const int life_left=std::max(0,int(std::lround(shot.remaining*1040)));
         const int ticks_to_run=std::clamp(end-begin,0,life_left);
         const int old_age=shot.age_clock;
@@ -1713,19 +2352,34 @@ void Scenario::advance_rounds(const FlightWorld* world) {
         shot.remaining=(life_left-ticks_to_run)/1040.;
         bool terminated=false;
         while(remaining>1e-10) {
-            const Vec3 delta=scale(shot.velocity,remaining);
-            const int ticks=std::max(1,int(std::lround(remaining*1040)));
+            const int elapsed=int(std::lround(consumed*1040));
+            const int age=old_age+elapsed;
+            int ticks=std::max(1,int(std::lround(remaining*1040)));
+            // Sweep the incoming velocity up to each PAL maintenance
+            // deadline, even when a native field straddles it.
+            if(shot.guide_period)ticks=std::min(ticks,shot.guide_period-age%shot.guide_period);
+            const double interval=shot.guide_period?ticks/1040.:remaining;
+            const Vec3 delta=scale(shot.velocity,interval);
             Vec3 normal{};double first=miss;
             if(shot.world_contact && world && world->retail)first=retail_projectile_world(*world,shot.position,shot.velocity,ticks,shot.wall_half,&normal,shot.wall_region);
             else if(shot.world_contact && world){const auto c=world_crossing(shot.position,delta,*world);first=c.fraction;normal=c.normal;}
             int hit=-1;
-            auto ignored=[&](int id){return std::find(shot.ignored_actors.begin(),shot.ignored_actors.end(),id)!=shot.ignored_actors.end();};
+            auto ignored=[&](int id){
+                return (shot.paired_target>=0 && id!=shot.paired_target) ||
+                    std::find(shot.ignored_actors.begin(),shot.ignored_actors.end(),id)!=shot.ignored_actors.end();
+            };
             const unsigned collision_class=shot.collision_class?shot.collision_class:projectile_class(actors[shot.shooter].collision_class);
             for(auto& a:actors) {
                 if(!a.active || !a.arn_collision || a.id==shot.shooter || a.radius<=0 || ignored(a.id))continue;
+                // steer() already advanced moving aircraft to the field end.
+                // Sweep from the start of the shot's remaining interval.
+                auto start=before_callback>=0 || shot.guide_period?world_vec(position_at(a,begin+elapsed)):
+                    (a.actor_class==1 || a.actor_class==3) && a.steering.active
+                    ?sub(a.position,scale(a.velocity,remaining)):a.position;
+                start.y+=a.collision_y_offset();
                 const double f=world && world->retail
                     ?retail_projectile_actor(*world->retail,collision_class,shot.position,shot.velocity,ticks,shot.actor_half,
-                                             a.collision_class,a.position,a.velocity,a.collision_half,shot.actor_half_y)
+                                             a.collision_class,start,a.velocity,a.collision_half,shot.actor_half_y)
                     :sphere_crossing(shot.position,delta,a.position,a.radius);
                 if(f<first){first=f;hit=a.id;normal={};}
             }
@@ -1740,16 +2394,68 @@ void Scenario::advance_rounds(const FlightWorld* world) {
                     :sphere_crossing(shot.position,delta,position,*std::max_element(profile.half.begin(),profile.half.end()));
                 if(f<first){first=f;hit=id;normal={};}
             }
-            if(first==miss){shot.position=add(shot.position,delta);break;}
-            shot.position=add(shot.position,scale(delta,first));consumed+=remaining*first;remaining*=1-first;
+            if(first==miss) {
+                shot.position=add(shot.position,delta);
+                if(!shot.guide_period)break;
+                consumed+=interval;remaining-=interval;
+                if((age+ticks)%shot.guide_period || !world || !steering_tables_)continue;
+                const auto& profile=world->weapon_assets.missiles.at(shot.type);
+                if(shot.phase==1) {
+                    if(age+ticks>profile.ignition)shot.phase=2;
+                    continue;
+                }
+                const auto& target=actors[shot.paired_target];
+                if(target.active) {
+                    auto aim=position_at(target,begin+elapsed+ticks);
+                    const auto origin=projectile_position(shot.position);
+                    for(int i=0;i<3;++i)aim[i]-=origin[i];
+                    steer_projectile(*steering_tables_,shot.launch_pose,aim,profile.turn_limit/2,0);
+                }
+                steering::Vector velocity{};
+                for(int i=0;i<3;++i)
+                    velocity[i]=((profile.cruise*shot.launch_pose[6+i])>>14)+(world->space?world->relative_motion[i]:0);
+                shot.velocity=world_vec(velocity,velocityScale);
+                shot.phase=3;
+                continue;
+            }
+            shot.position=add(shot.position,scale(delta,first));consumed+=interval*first;remaining-=interval*first;
+            // 800809d8..80080a38 creates four orbiting EPP lights even
+            // outside the shot. Each takes three draws from the same
+            // stream the actors will use for targeting and steering.
+            if(scripted_epp && hit>=0)
+                for(int i=0;i<12;++i)steering::next_random(steering_random_);
+            if((scripted_missile || shot.guide_period) && steering_tables_ && hit>=0 && hit<AmbientTraffic::first_id) {
+                auto& victim=actors[hit];
+                if(victim.steering.active && (victim.actor_class==1 || victim.actor_class==3)) {
+                    // 80074534..80074608 uses the centre at contact, before
+                    // damage. The next pilot update integrates the impulse.
+                    const int at=begin+int(std::lround(consumed*1040));
+                    auto offset=position_at(victim,at);
+                    const auto origin=projectile_position(shot.position);
+                    for(int i=0;i<3;++i)offset[i]-=origin[i];
+                    const auto direction=steering::normalized(*steering_tables_,offset);
+                    for(int i=0;i<3;++i)victim.steering.motion.impulse[i]+=(direction[i]*50000)>>14;
+                }
+            }
             if(hit>=AmbientTraffic::first_id)damageCivilian(hit,shot.damage,false,shot.weapon);
             else if(hit>=0)damage(hit,shot.damage,shot.shooter,shot.weapon==FlightWeapon::epp);
             round_impacts_.push_back({shot.position,shot.velocity,shot.weapon,shot.type,shot.damage,hit,false,normal,false,
                                      old_age+int(std::lround(consumed*1040)),shot.launch_pose,contact_visible,contact_wide});
+            // 80097658 on the guided launcher path. Straight turret
+            // volleys have their own presentation and cast timing.
+            if(hit>=0 && shot.guide_period && contact_visible)
+                round_impacts_.back().contact_roll=steering::next_random(steering_random_);
             if(shot.weapon==FlightWeapon::missile && shot.type==10 && hit>=0) {
                 shot.ignored_actors.push_back(hit);continue;
             }
             shot.remaining=0;terminated=true;break;
+        }
+        // 8007fd1c..80080160 schedules two jittered trail sprites every
+        // 50 clocks. Account for them on simulation time, never per draw.
+        if(scripted_epp) {
+            const int age=terminated?round_impacts_.back().age_clock:shot.age_clock;
+            for(int n=old_age/50;n<age/50;++n)
+                for(int i=0;i<6;++i)steering::next_random(steering_random_);
         }
         if(shot.remaining<=0 && !terminated)
             round_impacts_.push_back({shot.position,shot.velocity,shot.weapon,shot.type,shot.damage,-1,true,{},false,shot.age_clock,shot.launch_pose});

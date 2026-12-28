@@ -61,19 +61,25 @@ def boundaries(bounds, ceiling, gates, wall_indices):
     return records, lid
 
 
-def authored_substitutions(disc,group,*,include_partition=False):
-    """Read each class-6 MOB replacement and the position passed to its constructor."""
+def placed_records(disc, group, actor_class):
+    """Yield placements of one PAL class without interpreting their different +16 fields."""
     script_id,=(rid for rid in disc.group(group) if disc.resource_type(group,rid)==5500)
     script=disc.resource(group,script_id)
     record=u32(script,8)
     for _ in range(u16(script,0)):
         if record<20 or record+12>len(script):raise ValueError("Invalid PAL MOB placement offset")
-        if struct.unpack_from("<i",script,record+4)[0]>=0 and script[record+9]==6:
-            old,new=struct.unpack_from("<2I",script,record+12)
-            row=(old,new,*struct.unpack_from("<3i",script,record+28))
-            yield (*row,u16(script,record+66)) if include_partition else row
+        if struct.unpack_from("<i",script,record+4)[0]>=0 and script[record+9]==actor_class:
+            yield script,record
         record=u32(script,record)
     if record:raise ValueError("Unterminated PAL MOB placement chain")
+
+
+def authored_substitutions(disc,group,*,include_partition=False):
+    """Read each class-6 MOB replacement and the position passed to its constructor."""
+    for script,record in placed_records(disc,group,6):
+        old,new=struct.unpack_from("<2I",script,record+12)
+        row=(old,new,*struct.unpack_from("<3i",script,record+28))
+        yield (*row,u16(script,record+66)) if include_partition else row
 
 
 def sector_data(disc, group_id, grid_id, gate_records=None, replacement_records=None):

@@ -59,6 +59,19 @@ inline void cycle_player_view(Flight& f,const SteeringTables& tables) {
     if(f.view_mode==5)place_flyby(f,tables,true);
 }
 
+// MAING 80087f1c, 80088168 and 80088d20. The controller sets goals.
+// The view follows those, then applies another filter to the eye distance.
+inline void ease_chase_view(Flight& f,int distance,int height,int tilt) {
+    auto ease=[](int value,int goal) {return std::abs(value-goal)<51?goal:value-(value-goal)/8;};
+    f.camera_distance=ease(f.camera_distance,distance);
+    f.camera_height=ease(f.camera_height,height);
+    f.camera_tilt=ease(f.camera_tilt,tilt);
+}
+inline void ease_eye_distance(Flight& f) {
+    const int delta=f.camera_distance-f.camera_eased_distance;
+    f.camera_eased_distance=std::abs(delta)<5?f.camera_distance:(f.camera_distance+f.camera_eased_distance)/2;
+}
+
 inline void advance_player_view(Flight& f,const SteeringTables& tables) {
     if(f.view_mode==5) {
         const auto pos=f.position,eye=f.flyby_eye;
@@ -67,13 +80,9 @@ inline void advance_player_view(Flight& f,const SteeringTables& tables) {
     }
     if(f.view_mode==1) {
         const bool space=f.inventory.vehicle==PlayerVehicle::corsair,rhino=f.inventory.vehicle==PlayerVehicle::rhino;
-        auto ease=[](int value,int goal) {return std::abs(value-goal)<51?goal:value-(value-goal)/8;};
-        f.camera_distance=ease(f.camera_distance,space?20000:10000);
-        f.camera_height=ease(f.camera_height,space?4000:rhino?3500:1000);
-        f.camera_tilt=ease(f.camera_tilt,space?1000:2048);
+        ease_chase_view(f,space?20000:10000,space?4000:rhino?3500:1000,space?1000:2048);
     }
-    const int delta=f.camera_distance-f.camera_eased_distance;
-    f.camera_eased_distance=std::abs(delta)<5?f.camera_distance:(f.camera_distance+f.camera_eased_distance)/2;
+    ease_eye_distance(f);
 }
 
 // MAING rotates the active camera around its own up axis and then its right
@@ -119,12 +128,13 @@ inline SceneView player_camera(const Flight& f,bool external,double shake_yaw=0,
             roll=-(m.mode==1 || m.mode==2 || m.mode==10?m.bank:m.hover_roll)*angle;
         }
         if(rhino && f.rhino.started) {yaw=f.rhino.heading*angle;pitch=roll=0;}
+        const bool opening=mode==1 && f.entry_orbit>=0;
         int tilt=mode==1?f.camera_tilt:space?1000:2048;
-        if(raptor)tilt=f.raptor.aim<=0?f.raptor.aim*6/7:f.raptor.aim+f.raptor.aim/3;
-        rotate_camera_axes(yaw,pitch,roll,shake_yaw,shake_pitch-tilt*angle);
+        if(raptor && !opening)tilt=f.raptor.aim<=0?f.raptor.aim*6/7:f.raptor.aim+f.raptor.aim/3;
+        rotate_camera_axes(yaw,pitch,roll,shake_yaw+(opening?f.entry_orbit*angle:0),shake_pitch-tilt*angle);
         const double height=mode==1?f.camera_height:space?4000:rhino?3500:1000;
         double distance=mode==1?(space?f.camera_distance:f.camera_eased_distance):space?20000:10000;
-        if(raptor && f.raptor.aim<0) {distance=std::max(0,10000+f.raptor.aim/4);eye.y+=-f.raptor.aim/4;}
+        if(raptor && !opening && f.raptor.aim<0) {distance=std::max(0,10000+f.raptor.aim/4);eye.y+=-f.raptor.aim/4;}
         if(space)eye=view_axis_offset(eye,yaw,pitch,roll,{0,height,-distance});
         else {
             eye.y+=height;

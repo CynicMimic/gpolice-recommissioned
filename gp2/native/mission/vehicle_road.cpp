@@ -93,11 +93,26 @@ RhinoMotion::Matrix RhinoMotion::body(const SteeringTables& t) const {
 void RhinoMotion::update(const SteeringTables& t,unsigned pad,int dt,const std::array<RoadProbe,3>& probes) {
     clock+=dt;
     contact(*this,t,probes);
+    // GAME.BIN 80122aa4: latch the skid on brake application, using the
+    // incoming signed speed. Rolling below 2400 cuts a held skid short.
+    if(std::abs(forward)<2400)skid_state=0;
     if(brake) {
-        if(!(pad&0x4c))brake=0;
+        if(!(pad&0x4c))brake=skid_state=0;
     } else if(pad&0x4c) {
         if(forward>0)brake=1;
         else if(forward<0 && ground!=3)brake=2;
+        if(ground!=3) {
+            if(forward>6000 || forward< -2500)skid_state=1;
+            else if(forward>4000 || forward< -1666)skid_state=2;
+        }
+    }
+    // 8012378c plays SKIDHIT at counter 0, 9, 19, ... for this skid.
+    skid_pitch=0;
+    if(!skid_state)skid_fields=0;
+    else {
+        if(skid_fields==0 || skid_fields%10==9)
+            skid_pitch=skid_state==2 ? 256 : 346+steering::next_random(skid_seed)%20;
+        ++skid_fields;
     }
     const int previous_delta=forward-previous_forward;
     if(ground==3) {

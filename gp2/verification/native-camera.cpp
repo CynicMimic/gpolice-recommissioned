@@ -8,7 +8,7 @@ int main(int argc,char** argv) try {
     int kind,flags,mode,count=0;
     while(std::cin>>kind>>flags>>mode) {
         for(auto* v:{&eye,&target,&offset}) for(auto& n:*v) std::cin>>n;
-        auto view=scripted_camera(tables,eye,target,kind,flags,mode,offset);
+        auto view=scripted_camera(tables,eye,target,kind,flags==1,mode,offset);
         for(auto n:flight_math::fixed(view.eye)) {int value; if(!(std::cin>>value) || value!=n) return 1;}
         for(auto n:view.basis) {int value; if(!(std::cin>>value) || value!=n) return 1;}
         ++count;

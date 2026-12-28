@@ -19,6 +19,27 @@ Vec3 view_coordinates(Vec3 point, double yaw, double pitch, double roll) {
 int approximate_distance(int a, int b) {
     return std::max(a,b) + (std::min(a,b) >> 1);
 }
+
+// 800214e0 and 80021658 shift each product before summing the row.
+CorsairMotion::Vector dust_transform(const CorsairMotion::Matrix& basis,
+                                     CorsairMotion::Vector v,bool to_world) {
+    CorsairMotion::Vector out{};
+    for(int i=0;i<3;++i)for(int j=0;j<3;++j)
+        out[i]+=(v[j]*basis[to_world?3*j+i:3*i+j])>>14;
+    return out;
+}
+
+// GTE RTPS with H=250. The normalized reciprocal estimate is refined once.
+int dust_scale(int depth) {
+    if(depth<=125)return 0x1ffff;
+    int numerator=250;
+    while(depth<0x8000) {depth*=2;numerator*=2;}
+    const int index=(depth-0x7fc0)>>7;
+    const int estimate=std::max(257,((0x40000/(index+256))+1)>>1);
+    const int correction=(0x2000080-depth*estimate)>>8;
+    const int reciprocal=(128+correction*estimate)>>8;
+    return std::min(0x1ffff,int((0x8000+std::int64_t(numerator)*reciprocal)>>16));
+}
 } // namespace
 
 double orbital_draw_limit(const std::vector<SpaceScenery>& regions,Vec3 eye,bool unlocked) {
@@ -68,12 +89,46 @@ void apply_space_transform(const SpacePart& part) {
     glMultMatrixd(model);
 }
 
-int SpaceDust::next_random() {
-    random_ = random_*12345u+1;
-    return int(random_ & 0x7fff);
+void SpaceDust::Particle::move(const DustMotion& motion) {
+    // GP3DSP 800c7b98..800c7cb4. Only slots visited by the draw loop
+    // advance their timestamp. Unvisited ones catch up on their next turn.
+    const std::uint32_t dt=motion.clock-clock;
+    clock=motion.clock;
+    if(!dt)return;
+    auto step=[&](int axis) {
+        const std::uint32_t value=dt*std::uint32_t(motion.velocity[axis])+fraction[axis];
+        fraction[axis]=std::uint8_t(value);
+        return std::int32_t(value)>>8;
+    };
+    position.x+=step(0);
+    position.y+=step(1);
+    position.z+=step(2);
 }
 
-void SpaceDust::advance(const SteeringTables& tables, Vec3 eye, double yaw, double pitch, double roll) {
+bool SpaceDust::project(CorsairMotion::Vector view,int forward,Pixel& pixel) {
+    // GP3DSP 800c7ddc..800c7fd4. The distance check bounds coordinates to
+    // the first shift range. Negative surge bypasses three edge tests. The
+    // fourth returns the surge itself on overflow, so it still fails == 1.
+    const auto [x,y,z]=view;
+    if(z<0 && forward>0)return false;
+    const int scale=dust_scale(z>>3);
+    auto screen=[scale](int origin,int component) {
+        return std::clamp(origin+(((component>>3)*scale)>>16),-1024,1023);
+    };
+    pixel={screen(256,x),256-screen(128,y),std::clamp((50000-z)*255/50000,50,255)};
+    return pixel.y<=306 && (forward<0 || (pixel.x>=-50 && pixel.x<=562 && pixel.y>=-50));
+}
+
+void SpaceDust::advance(const SteeringTables& tables, Vec3 eye, double yaw, double pitch, double roll,
+                        const DustMotion& motion) {
+    advance(tables,eye,yaw,pitch,roll,random_,motion);
+}
+
+void SpaceDust::advance(const SteeringTables& tables, Vec3 eye, double yaw, double pitch, double roll,
+                        unsigned& random, const DustMotion& motion) {
+    auto next_random=[&]{return steering::next_random(random);};
+    const auto* basis=original_projection()?motion.basis:nullptr;
+    if(basis)eye={std::floor(eye.x),std::floor(eye.y),std::floor(eye.z)};
     const Vec3 ex=view_coordinates({1,0,0},yaw,pitch,roll);
     const Vec3 ey=view_coordinates({0,1,0},yaw,pitch,roll);
     const Vec3 ez=view_coordinates({0,0,1},yaw,pitch,roll);
@@ -89,16 +144,30 @@ void SpaceDust::advance(const SteeringTables& tables, Vec3 eye, double yaw, doub
             x=int((std::int64_t(x)*factor*50000)>>14);
             y=int((std::int64_t(y)*factor*50000)>>14);
             z=int((std::int64_t(z)*factor*50000)>>14);
-            particle.position={eye.x+ex.x*x+ex.y*y+ex.z*z, eye.y+ey.x*x+ey.y*y+ey.z*z,
-                               eye.z+ez.x*x+ez.y*y+ez.z*z};
+            if(basis) {
+                const auto offset=dust_transform(*basis,{x,y,z},true);
+                particle.position={eye.x+offset[0],eye.y+offset[1],eye.z+offset[2]};
+            } else {
+                particle.position={eye.x+ex.x*x+ex.y*y+ex.z*z, eye.y+ey.x*x+ey.y*y+ey.z*z,
+                                   eye.z+ez.x*x+ez.y*y+ez.z*z};
+            }
+            particle.clock=motion.clock;
+            particle.fraction={};
             particle.active=true;
             continue;
         }
+        particle.move(motion);
         Vec3 delta{particle.position.x-eye.x,particle.position.y-eye.y,particle.position.z-eye.z};
         // Discard far-away slots before narrowing the signed 32-bit retail coordinates.
         if (std::max({std::abs(delta.x),std::abs(delta.y),std::abs(delta.z)})>50100 ||
             steering::length(tables,{int(delta.x),int(delta.y),int(delta.z)})>50000) {
             particle.active=false;
+            continue;
+        }
+        if(basis) {
+            const auto view=dust_transform(*basis,{int(delta.x),int(delta.y),int(delta.z)},false);
+            if(!project(view,motion.forward,pixels_[count_])) {particle.active=false;continue;}
+            pixel_particle_[count_++]=std::uint8_t(i);
             continue;
         }
         const auto view=view_coordinates(delta,yaw,pitch,roll);

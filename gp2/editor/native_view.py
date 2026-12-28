@@ -26,6 +26,7 @@ class Frame:
     colour: np.ndarray
     depth: np.ndarray
     timings: tuple
+    city_depth: tuple = (0., 0.)
 
 
 class Session:
@@ -202,7 +203,9 @@ class Session:
             self.effective = row[10:17]
             self.caps = values["Native.OpenGLVersion"], bool(int(row[17])), bool(int(row[18])), float(row[19])
             self.caps += (frozenset(n for n,ok in zip((2,4),row[20:22]) if int(ok)),)
-            self.device = " ".join(row[22:])
+            # Optional capability in the free-text device tail of preview 1.
+            self.city_depth = row[22] == "city-depth"
+            self.device = " ".join(row[23:] if self.city_depth else row[22:])
         return True
 
     def request(self, key, pose, region, tick, wait=.016, actors=True):
@@ -232,6 +235,13 @@ class Session:
                 projection[3,2] /= 16384.
                 view[3,:3] /= 16384.
                 matrix = (projection.T.astype("f4") @ view.T.astype("f4")).astype(float)
+                city_depth = (0., 0.)
+                if self.city_depth:
+                    # Match city_depth.hpp after scaling into editor units.
+                    # Keep the equivalent row in double for CPU unprojection.
+                    city_depth = projection[2,2], projection[3,2]
+                    matrix[2] = -city_depth[0]*matrix[3]
+                    matrix[2,3] += city_depth[1]
                 if not np.isfinite(matrix).all() or not np.any(matrix[3,:3]):
                     raise ValueError("Invalid camera transform")
                 w,h = self.config[0]
@@ -239,7 +249,7 @@ class Session:
                 pixels = np.ndarray((h,w,4),"u1",self.mapping,offset)
                 depth = np.ndarray((h,w),"f4",self.mapping,offset+w*h*4)
                 timing = (*map(float,reply[3:6]),1000*(monotonic()-sent))
-                self.frame = Frame(key,self.serial,field,matrix,pixels,depth,timing)
+                self.frame = Frame(key,self.serial,field,matrix,pixels,depth,timing,city_depth)
             else:
                 self.frame = None
                 # A delayed reply belongs to another pose. Submit the current

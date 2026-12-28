@@ -1,5 +1,14 @@
 # GPed implementation guide
 
+<a id="timer-order"></a>
+## 29 December 2026 · GP2 mission runtime
+
+Test Play shares [event dispatch](../native/mission/scenario.cpp) for tests 1, 3 and 38. Timers due together follow arming order. Repeated activation preserves a running timer. Cancelling and reactivating gives it a new place in the order. This state lasts only during play.
+
+[compile_gp2](../editor/build.py) writes an empty `gped-conditions` marker for authored logic, including version 1 scripts using the campaign executable. [MissionFiles](../native/mission/mission_files.cpp) recognises a regular file. [Session](../native/mission/session.cpp) uses 250 clock units for the first deadline and period. Unified maps retain the custom objective mask. Rebuild the playtest to refresh the marker.
+
+Rebuild `gped-player` together with `woj-native-mission` for each architecture. The [Native worker](../native/mission/gped_live.cpp) and [Play](../editor/build.py) share the [city drawing changes](DISPLAY.md#overlapping-city-walls). The project format and preview interface are unchanged. Use the [handbook](GPED.md#timer-order) to check vehicle sound. [Source checks](DEVELOPMENT.md#mission-2-seek) covered the campaign wall case. A custom placement with the same overlap still needs a separate test.
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · Public runtime data.** The [presentation inventory](../../shared/PRESENTATION.md) covers the shared typeface, [editor icon](../assets/icons/gped.png), game artwork and typefaces. The native build uses the existing campaign and Custom Player targets, preview library and route checker. Their protocols and the editor's renderer selection are unchanged. Use the [source checks](DEVELOPMENT.md#presentation-20261226) after replacing any helper.
 

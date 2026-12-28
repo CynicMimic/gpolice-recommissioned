@@ -150,9 +150,11 @@ public:
     void anchor(const double eye[3]);  // radial distance and haze horizon origin, eye space
     void haze(const Haze*);            // this frame's atmosphere, or none
     // Furthest only. Columns of the camera rotation take eye rays back
-    // to world axes by dot product. Bounds are relative to the camera.
-    void dome(const double view[16],const float walls[4],float roof,float veil);
+    // to world axes by dot product. Walls and roof are relative to the
+    // camera, height is the region's full ceiling height above world zero.
+    void dome(const double view[16],const float walls[4],float roof,float height,float veil);
     void lattice(const float reveal[3]);
+    void city_depth(bool);
     void sky(bool);                    // draw the haze of empty sky instead of a surface
     // Bloom: a texture's emission gain and optional R8 texel mask (0 = every
     // texel). Unregistered textures do not glow; untextured draws glow only

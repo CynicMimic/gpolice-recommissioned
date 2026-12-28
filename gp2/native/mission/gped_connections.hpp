@@ -27,7 +27,7 @@ inline int probe_connections(const std::filesystem::path& package) {
         else if(std::abs(car.position[1]-start[1])>256) result="start height mismatch";
         else for(int i=0;i<steps;++i) {
             const auto before=car.position;
-            if(!car.plan(tables,region,target,4000,false)) {result="lane ends";break;}
+            if(!car.plan(tables,region,target,4000)) {result="lane ends";break;}
             if(car.heading!=h) {result="turn needs review";break;}
             car.advance_clock(car.previous_clock+car.interval);
             auto velocity=car.position;

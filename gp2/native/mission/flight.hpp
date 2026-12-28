@@ -37,6 +37,8 @@ struct FlightTarget {
     int target_classification = 1,target_hud_depth = 800000;
     bool collidable=true;
     bool ambient_civilian=false;
+    int collision_y_offset=0;
+    Vec3 contact_position() const {return {position.x,position.y+collision_y_offset,position.z};}
 };
 
 struct CollisionData;
@@ -51,6 +53,8 @@ struct FlightWorld {
     std::vector<Aabb> dome_domains;
     bool space = false;
     bool external_view = false;
+    enum class GyroMode { active, tracking, direct };
+    GyroMode gyro_mode=GyroMode::active;
     std::array<int,3> relative_motion{};
     std::function<void(int,const std::array<int,3>&,unsigned&)> spawn_asteroids;
     std::function<void(int,int,std::array<int,3>,std::array<int,3>&)> asteroid_contact;
@@ -65,6 +69,7 @@ struct FlightWorld {
     FlightTarget player_target; // blast collision only; ordinary rounds exclude their owner
     // Ground elevation at world X/Z on the city's 16,384-unit road grid.
     std::function<double(double,double)> ground_height;
+    std::function<double(int,double,double)> region_ground_height;
     // Prior-field presentation view, reconstructed each simulation field.
     // An absent callback preserves standalone physics-fixture visibility.
     std::function<bool(Vec3,int,int)> effect_visible;
@@ -160,6 +165,7 @@ struct FlightImpact {
     bool presentation_visible=true; // preceding drawable visibility; collision/damage are independent
     bool wide_visible=false; // rejected by the original view but inside the Hor+ side area
     bool from_corsair=false; // presentation only: FlightProjectile::from_corsair
+    int contact_roll=-1; // visible NPC actor hit, already consumed on the simulation clock
 };
 
 struct FlightBlast {
@@ -206,6 +212,7 @@ struct Flight {
     bool cockpit_visible=true;
     Vec3 flyby_eye{};
     int camera_distance=0,camera_eased_distance=0,camera_height=200,camera_tilt=0;
+    int entry_orbit=-1; // local yaw in PAL angle units, only during the opening chase
     Vec3 raptor_head_offset{0,-500,0};
     VenomActuators venom;
     VenomVelocity venom_velocity;
@@ -225,6 +232,7 @@ struct Flight {
     unsigned collision_fields = 0, contact_seed = 0;
     int collision_clock = 0, last_contact_clock = -1, repeated_contacts = 0;
     bool ignore_inside = false;
+    int entered_gate = -1;
     std::vector<FlightProjectile> projectiles;
     std::vector<FlightBlast> blasts;
     // Hit events produced by the most recent step; apply them to live scenario actors.
@@ -243,7 +251,7 @@ struct Flight {
     void dock(Vec3 position,int heading_quarter);
     // Where a muzzle of the craft is now, with the craft's axes.
     FlightLaunch muzzle_now(Muzzle,const FlightWorld&) const;
-    void step(double seconds, const FlightInput& input, const FlightWorld& world);
+    void step(double seconds, const FlightInput& input, const FlightWorld& world, GyroPass* gyro=nullptr);
     Vec3 forward() const;
     int gyro_throttle() const {return inventory.vehicle==PlayerVehicle::havoc?throttle_:venom.throttle;}
     int gyro_gear() const {return inventory.vehicle==PlayerVehicle::havoc?(throttle_>100?1:throttle_<-100?2:3):venom.grade;}
@@ -262,7 +270,7 @@ struct Flight {
 
 private:
     friend class FrameInterpolation; // drawn target markers only; docs/FRAME-RATE.md
-    void tick(const FlightInput& input, const FlightWorld& world);
+    void tick(const FlightInput& input, const FlightWorld& world, GyroPass* gyro);
     void weapons(const FlightInput& input, const FlightWorld& world);
     void project_targets(const FlightWorld& world);
     void fire_request(const WeaponRequest&,const FlightWorld&);
@@ -272,11 +280,12 @@ private:
     int side_command_ = 0, throttle_ = 0, pitch_units_ = 0, pitch_rate_ = 0;
     int turn_bank_ = 0, yaw_hold_ = 0, pitch_hold_ = 0;
     int previous_thrust_ = 0, since_forward_ = 1000, since_reverse_ = 1000;
-    int bob_clock_ = 0;
-    int venom_fields_ = 0;
-    int venom_clock_ = 1000; // deployed game clock is past the initial boost window
+    GyroHover havoc_hover_;
+    int direct_bob_=0;
+    int gyro_fields_ = 0;
+    int gyro_clock_ = 1000; // deployed game clock is past the initial boost window
     bool boosted_ = false;
-    unsigned weapon_random_=1, venom_random_=1;
+    unsigned weapon_random_=1, gyro_random_=1;
     int last_smart_target_=-1;
     std::vector<TargetProjection> target_projection_;
     double cannon_delay_ = 0, cannon_recharge_ = 0, seeker_delay_ = 0;

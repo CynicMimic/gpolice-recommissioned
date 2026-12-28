@@ -66,7 +66,7 @@ def main():
         from media import PC_ROOT
         from project import load
         p=load(args.map)
-        if p["game"]=="gp1":
+        if p.get("game")=="gp1":
             sys.path.insert(0,str(PC_ROOT/"scripts"))
             from private_audio import PrivateAudio
             audio=pool.enter_context(PrivateAudio(base/"audio"))
@@ -93,6 +93,13 @@ def main():
         def shot(name):
             subprocess.run(["import","-window","root",str(base/(name+".png"))],check=True)
         def key(*args):subprocess.run(["xdotool",*args],check=True)
+        def start_test():
+            # Focus a viewport. The editor leaves F5 alone in text entries.
+            host.workspace.views[host.workspace.active].grab_focus()
+            key("windowfocus",str(host.get_window().get_xid()))
+            key("key","F5")
+            until(lambda:host.playview.window is not None)
+
         def capture_debug(event_id, name):
             def widgets(widget):
                 yield widget
@@ -142,14 +149,14 @@ def main():
             host.path=base/"edited.gped";assert host.save();host.install(load(host.path),host.path)
             assert (marker in host.scene)==(not args.exact_map)
             host.check();assert host.status.get_text().startswith("Check passed")
-            host.play_btn.clicked();until(lambda:host.playview.window is not None)
+            start_test()
             until(lambda:host.playview.window.get_geometry().width>=640,10)
             game=host.playview.window
             tree=subprocess.check_output(["xwininfo","-tree","-id",str(host.get_window().get_xid())],text=True)
             (base/"embedded.txt").write_text(tree)
             assert hex(game.id) in tree
             key("windowfocus",str(game.id))
-            if p["game"]=="gp1":
+            if p.get("game")=="gp1":
                 from observe_native import NativeObserver
                 observer=NativeObserver(host.child.pid,PC_ROOT/"build/gpolice-native")
                 def guest_bytes(address,length):
@@ -280,6 +287,12 @@ def main():
                     shot("flight")
                     pixels=Image.open(base/"flight.png").convert("RGB").crop((340,140,1000,690)).resize((50,40))
                     return max(ImageStat.Stat(ImageChops.difference(baseline,pixels)).mean)>16
+                if p["version"]>=2:
+                    state=host.run_dir/"mission-state.json"
+                    until(lambda:state.is_file() and state.stat().st_size>0,45)
+                    data=json.loads(state.read_text())
+                    assert "result" in data and "objectives" in data
+                    (base/"mission-state.json").write_text(json.dumps(data,indent=2))
                 pump(2);key("keydown","w");pump(1.6);key("keyup","w")
                 until(native_frame,45)
             (base/"native.log").write_bytes((host.run_dir/"play.log").read_bytes())
@@ -293,7 +306,7 @@ def main():
                 assert idx in trace.data.get("latched",[]),trace.data
                 (base/"debug.json").write_text(json.dumps(trace.data,indent=2))
                 capture_debug(idx, "debugger")
-            host.play_btn.clicked();until(lambda:host.playview.window is not None)
+            start_test()
             pid=host.child.pid;host.playview.header.get_children()[1].clicked()
             until(lambda:host.child and host.child.pid!=pid and host.playview.window is not None)
             host.playview.header.get_children()[2].clicked();until(lambda:host.child is None)

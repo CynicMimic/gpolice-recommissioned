@@ -30,6 +30,46 @@ using Pixels=std::vector<unsigned char>;
 Pixels pixels(){Pixels p(W*H*3);glReadPixels(0,0,W,H,GL_RGB,GL_UNSIGNED_BYTE,p.data());return p;}
 void save(const fs::path& p,const Pixels& data){std::ofstream f(p,std::ios::binary);f<<"P6\n"<<W<<' '<<H<<"\n255\n";for(int y=H-1;y>=0;--y)f.write(reinterpret_cast<const char*>(data.data()+y*W*3),W*3);}
 unsigned diff(const Pixels& a,const Pixels& b,int tolerance=1){unsigned n=0;for(unsigned i=0;i<a.size();i+=3)if(std::abs(int(a[i])-b[i])>tolerance||std::abs(int(a[i+1])-b[i+1])>tolerance||std::abs(int(a[i+2])-b[i+2])>tolerance)++n;return n;}
+// The orthographic, fixed-function fixtures cannot detect a rounding
+// difference between the city shader and the GL_EQUAL receiver replay.
+void city_replay(const GraphicsCaps& caps) {
+    std::string why;
+    auto scene=SceneShader::create(caps,{},why);
+    if(!scene)throw std::runtime_error(why);
+    woj::display::Settings cfg;cfg.shadows=5;cfg.shadow_opacity=70;
+    StencilShadows shadows(cfg);
+    check(shadows.available() && shadows.supports_city_depth(),"city depth replay available");
+    constexpr float x=3750000,z=1230000;
+    auto road=quad(x-8192,x+8192,z-8192,z+8192,0);
+    auto caster=quad(x-3000,x+3000,z-3000,z+3000,1600);
+    glViewport(0,0,W,H);glMatrixMode(GL_PROJECTION);glLoadIdentity();
+    glFrustum(-327.68,327.68,-253.952,262.144,512,1200434);
+    glMatrixMode(GL_MODELVIEW);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);
+    glDisable(GL_BLEND);glDisable(GL_TEXTURE_2D);glColor3f(.8f,.8f,.8f);
+    // This patch lies entirely inside the footprint at every angle. A
+    // failed depth match leaves a bright pixel even with perfect stencil.
+    std::array<unsigned char,128*96*3> patch;
+    auto sample=[&](int expected){
+        glReadPixels(W/2-64,H/2-48,128,96,GL_RGB,GL_UNSIGNED_BYTE,patch.data());
+        return std::count_if(patch.begin(),patch.end(),[&](int c){return std::abs(c-expected)>1;});
+    };
+    unsigned plain=0,missed=0;
+    for(int i=0;i<24;++i) {
+        const double angle=i*3.75,rad=angle*std::acos(-1.)/180,d=8000+i*13;
+        const Vec3 eye{x-.8*d*std::sin(rad),.6*d,z+.8*d*std::cos(rad)};
+        glLoadIdentity();glTranslated(0,0,-d);glRotated(std::atan2(3.,4.)*180/std::acos(-1.),1,0,0);
+        glRotated(angle,0,1,0);glTranslated(-x,0,-z);
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+        scene->begin();scene->city_depth(true);shadows.begin(eye,1200434);
+        draw(road);shadows.capture(road,0,6,0,0,{});
+        shadows.capture(caster,0,6,1,2,{x,1600,z},false);
+        plain+=sample(204);
+        shadows.finish(true);scene->end();
+        missed+=sample(61);
+    }
+    std::cout<<"city replay mismatched channels "<<plain<<" unshadowed, "<<missed<<" shadowed\n";
+    check(!plain && !missed,"solid city shadow stays filled through a perspective turn");
+}
 int main(int argc,char** argv)try{
     if(argc<2 || argc>3)return 2;
     if(argc==3)select_opengl_version(std::stoi(argv[2]));const fs::path out=fs::absolute(argv[1]);fs::create_directories(out);
@@ -37,6 +77,7 @@ int main(int argc,char** argv)try{
     auto* window=SDL_CreateWindow("Private stencil checks",0,0,W,H,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);auto context=SDL_GL_CreateContext(window);
     if(!context)throw std::runtime_error(SDL_GetError());prepare_colour_output();
     const auto caps=query_caps();
+    if(caps.scene_shaders)city_replay(caps);
     for(auto aa:{woj::display::AntiAliasing::off,woj::display::AntiAliasing::smaa,woj::display::AntiAliasing::msaa4}){
         if(aa!=woj::display::AntiAliasing::off && !caps.framebuffers)continue;
         SceneTarget target(aa,caps);

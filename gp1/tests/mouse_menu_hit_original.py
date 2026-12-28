@@ -21,7 +21,9 @@ def check_hash(label,text,expected):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bits',type=int,choices=(32,64),default=8*struct.calcsize('P'))
-    bits=parser.parse_args().bits
+    parser.add_argument('--cc', default='cc', help='C compiler for the target architecture')
+    args=parser.parse_args()
+    bits=args.bits
     s=(ROOT/'generated/recomp_0027.c').read_text()
     hit=re.search(r'^void sub_0042D008\(void\) \{.*?^\}',s,re.M|re.S)[0]
     check_hash('Gamepad-aware hit test',hit,'763da33da7b07e6e5970df961cc5c5e7acdcc0d6129ed2ac7ddee1144abdc192')
@@ -113,7 +115,7 @@ int main(void){
         d=Path(d);(d/'oracle.c').write_text(source)
         target=[f'-m{bits}',f'-DGP_MOUSE_TEST_BITS={bits}']
         if bits==32:target.extend(['-DRECOMP_FLAT_MEMORY','-no-pie'])
-        subprocess.run(['cc',*target,'-std=gnu11','-O1','-UNDEBUG','-DRECOMP_X87_EXTENDED=1','-DRECOMP_STRICT_DISPATCH=1',
+        subprocess.run([args.cc,*target,'-std=gnu11','-O1','-UNDEBUG','-DRECOMP_X87_EXTENDED=1','-DRECOMP_STRICT_DISPATCH=1',
           '-I'+str(ROOT/'src'),'-I'+str(ROOT/'src/render'),'-I'+str(ROOT/'generated'),
           '-I'+str(ROOT/'third_party/pcrecomp/runtime/win32hle'),'-I'+str(ROOT/'third_party/pcrecomp/runtime/recomp32'),
           str(d/'oracle.c'),'-lm','-o',str(d/'oracle')],check=True)

@@ -7,19 +7,16 @@
 
 namespace woj::mission {
 
-// GP2 replaces the executable between several frontend pages and films. Keep
-// the optical state at the last displayed frame while the next route loads.
+// One optical state follows the live window through every scene.
 class MonitorCamera {
 public:
     gp_crt_view frame(gp_crt_mode mode,int width,int height);
     void movie_skipped() {skipped_=true;}
-    void pass_to_next_route(bool skipped=false) const;
     bool animating() const;
 private:
     gp_crt_state state_{};
     double last_time_=0;
     bool skipped_=false;
-    void restore(double now);
 };
 
 class Monitor {

@@ -8,6 +8,7 @@
 #include "native_smaa.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
+#include "../../../shared/fullscreen_gl.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -419,18 +420,24 @@ static int valid_options(const gp_render_options *options){
        return fail("Unsupported native render configuration");
     return 1;
 }
+static GPBackbufferScale legacy_scale;
+static SDL_atomic_t scale_failed;
 #include "legacy_render.inc"
 static void (*output_draw)(int,int);
 static int (*output_refresh)(void);
 void gp_render_output_hook(void (*draw)(int,int),int (*refresh)(void)){
     output_draw=draw;output_refresh=refresh;
 }
-static void output_swap(SDL_Window *window){
-    if(output_draw){
-        int width=0,height=0;
-        SDL_GL_GetDrawableSize(window,&width,&height);
-        if(width>0&&height>0)output_draw(width,height);
+/* Called by the GL owner. A queued frame carries its own source size so
+ * the render thread need not consult a later menu draft or F11 state. */
+static void output_swap(SDL_Window *window,SDL_Point source){
+    int width=0,height=0;
+    SDL_GL_GetDrawableSize(window,&width,&height);
+    if(source.x && !gp_scale_backbuffer(&legacy_scale,source.x,source.y,width,height)){
+        if(!SDL_AtomicSet(&scale_failed,1))
+            fprintf(stderr,"[display] Cannot allocate fullscreen texture, using Desktop\n");
     }
+    if(output_draw&&width>0&&height>0)output_draw(width,height);
     SDL_GL_SwapWindow(window);
 }
 #include "render_queue.inc"
@@ -573,6 +580,7 @@ void gp_render_close(void){
     if(!r.context)return;
     if(SDL_ThreadID()!=r.thread){fail("Native renderer must close on its owning thread");return;}
     queue_stop();gpu_frames_close();timer_close();
+    legacy_scale=(GPBackbufferScale){0};SDL_AtomicSet(&scale_failed,0);
     if(r.frame_open)flush_draws();
     free(world_effects.bytes);memset(&world_effects,0,sizeof world_effects);
     if(r.event_watch){SDL_DelEventWatch(refresh_event,NULL);r.event_watch=0;}
@@ -660,7 +668,7 @@ static int render_begin(gp_render_phase phase,int logical_width,int logical_heig
     if(batch.error)return fail("Previous native batch submission failed");
     if(r.frame_open || batch.index_count || stream.command_count || (phase!=GP_RENDER_GAME && phase!=GP_RENDER_FRONTEND) || logical_width<=0 || logical_height<=0 || !clear_rgb)return fail("Invalid native frame boundary");
     for(int i=0;i<3;i++)if(!isfinite(clear_rgb[i]) || clear_rgb[i]<0 || clear_rgb[i]>1)return fail("Invalid clear colour");
-    SDL_GL_GetDrawableSize(r.window,&r.info.drawable_width,&r.info.drawable_height);
+    gp_picture_size(r.window,&r.info.drawable_width,&r.info.drawable_height);
     int width=r.info.drawable_width,height=r.info.drawable_height;
     if(width<=0 || height<=0)return fail("Drawable is empty");
     unsigned samples=phase==GP_RENDER_GAME?r.options.msaa:0;
@@ -747,7 +755,7 @@ void gp_render_present(void){
         gl_Disable(GL_SCISSOR_TEST);gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         gl_ClearColor(0,0,0,1);gl_Clear(GL_COLOR_BUFFER_BIT);
         uint64_t swap=present_clock();
-        queue_swap();r.ready=0;r.info.presented_frames++;
+        queue_swap((SDL_Point){0,0});r.ready=0;r.info.presented_frames++;
         r.info.last_present_phase=GP_RENDER_FRONTEND;r.info.last_present_ns=SDL_GetTicks64()*1000000u;
         present_observed(GP_RENDER_FRONTEND,1,ready,swap);
         return;
@@ -759,7 +767,7 @@ void gp_render_present(void){
         uint64_t now=SDL_GetTicks64(),last=r.info.last_present_ns/1000000u;
         if(r.info.presented_frames&&now-last<16)SDL_Delay((Uint32)(16-(now-last)));
         uint64_t swap=present_clock();
-        queue_swap();r.ready=0;r.info.presented_frames++;
+        queue_swap((SDL_Point){r.info.drawable_width,r.info.drawable_height});r.ready=0;r.info.presented_frames++;
         r.info.last_present_phase=r.frame_phase;r.info.last_present_ns=SDL_GetTicks64()*1000000u;
         present_observed(r.frame_phase,0,ready,swap);return;
     }
@@ -779,10 +787,18 @@ void gp_render_present(void){
     parts_finish();
     uint64_t ready=present_clock();
     gl_BindFramebuffer(GL_READ_FRAMEBUFFER,r.present_framebuffer);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
-    gl_BlitFramebuffer(0,0,r.info.drawable_width,r.info.drawable_height,0,0,r.info.drawable_width,r.info.drawable_height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    int dw,dh;SDL_GL_GetDrawableSize(r.window,&dw,&dh);
+    int w=r.info.drawable_width,h=r.info.drawable_height;
+    SDL_Rect dst=gp_picture_rect(w,h,dw,dh);
+    if(dst.w!=dw||dst.h!=dh){
+        gl_Disable(GL_SCISSOR_TEST);gl_ColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        gl_ClearColor(0,0,0,1);gl_Clear(GL_COLOR_BUFFER_BIT);
+    }
+    gl_BlitFramebuffer(0,0,w,h,dst.x,dst.y,dst.x+dst.w,dst.y+dst.h,GL_COLOR_BUFFER_BIT,
+                       w==dst.w&&h==dst.h?GL_NEAREST:GL_LINEAR);
     if(!check_gl("presentation"))return;
     uint64_t perf_swap=perf.enabled?SDL_GetPerformanceCounter():0,swap=present_clock();
-    queue_swap();crt_presented();r.ready=0;r.info.presented_frames++;
+    queue_swap((SDL_Point){0,0});crt_presented();r.ready=0;r.info.presented_frames++;
     r.info.last_present_phase=r.frame_phase;
     uint64_t ticks=SDL_GetTicks64();
     r.info.last_present_ns=ticks>UINT64_MAX/1000000u?UINT64_MAX:ticks*1000000u;

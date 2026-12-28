@@ -3,6 +3,7 @@
 // virtual controller stand in for the hardware.
 // Build: cmake --build build --target woj-controls-check; run it with no arguments.
 #include "controls.hpp"
+#include "controls_page.hpp"
 #include "display_config.hpp"
 #include "debug_tools.hpp"
 #include <SDL.h>
@@ -109,10 +110,33 @@ int main() {
     {
         const auto d=defaults();
         bool unbound=true;
-        for(int a=first_debug_action;a<action_count;++a)
+        for(int a=first_debug_action;a<QuickSave;++a)
             unbound=unbound && d.bindings[a].key==SDL_SCANCODE_UNKNOWN && !d.bindings[a].mouse && !d.bindings[a].pad;
         expect(unbound && d.fov_numpad && d.free_camera && d.camera_speed==30000 && d.hud_visible,
-               "debug tools start unbound with the first game's [Debug], [FreeCamera] and [HUD] defaults");
+               "original debug tools start unbound with the first game's defaults");
+        expect(d.bindings[QuickSave].key==SDL_SCANCODE_F6 && d.bindings[QuickLoad].key==SDL_SCANCODE_F9 &&
+               !d.bindings[QuickSave].pad && !d.bindings[QuickLoad].pad,"quick keys leave flight bumpers free");
+        const auto old=parse("[Keyboard]\nSaveGame = KEY_F7\nLoadGame = KEY_W\n");
+        expect(old.settings.bindings[QuickSave].key==SDL_SCANCODE_F7 &&
+               old.settings.bindings[QuickLoad].key==SDL_SCANCODE_UNKNOWN &&
+               old.settings.bindings[IncreaseThrust].key==SDL_SCANCODE_W,"inherit safe campaign keys only");
+        const auto quick=parse("[DebugKey]\nQuickSave = KEY_F5\nQuickLoad = KEY_NONE\n[DebugMouse]\nQuickLoad = 3\n[PadMap]\nQuickSave = 8\n");
+        expect(quick.problems.empty() && quick.settings.bindings[QuickSave].key==SDL_SCANCODE_F5 &&
+               quick.settings.bindings[QuickLoad].key==SDL_SCANCODE_UNKNOWN && quick.settings.bindings[QuickLoad].mouse==3 &&
+               quick.settings.bindings[QuickSave].pad==8,"custom flight overrides, unbind, mouse and pad");
+        expect(!conflicting_bindings(QuickSave,SaveGame) && !conflicting_bindings(LoadGame,QuickLoad) &&
+               conflicting_bindings(QuickLoad,SaveGame) && conflicting_bindings(QuickLoad,StrafeRight) &&
+               conflicting_bindings(QuickSave,QuickLoad),"only matching campaign keys may overlap");
+        mission::ControlEditor editor;
+        editor.begin(std::string(display::default_template()));
+        auto roundtrip=[&] {
+            return parse(display::apply_changes(editor.opened,editor.changes())).settings==editor.draft;
+        };
+        editor.draft.bindings[SaveGame].key=SDL_SCANCODE_F7;
+        expect(roundtrip(),"moving the campaign key retains the quick key shown in the editor");
+        editor.begin("[Config]\nVersion = 1\n[Keyboard]\nLoadGame = KEY_W\n");
+        editor.draft.bindings[IncreaseThrust].key=SDL_SCANCODE_Z;
+        expect(roundtrip(),"freeing a flight key does not silently enable quickload");
         const auto p=parse("[DebugKey]\nFreeCamera = KEY_F2\nCamForward = KEY_W\nHUD = KEY_F3\nTimeStop = KEY_F3\n"
                            "[Keyboard]\nRecord = KEY_F5\n[DebugMouse]\nDemoPointer = 3\n[FreeCamera]\nSpeed = 500\n[HUD]\nVisible = false\n");
         expect(p.settings.bindings[FreeCamera].key==SDL_SCANCODE_F2,"[DebugKey] binds a debug tool");
@@ -170,6 +194,13 @@ int main() {
         push_key(SDL_SCANCODE_F,false);
         drain(c);c.field(Context::flight,true);
         expect(c.trace().keys==0,"released debug and flight actions clear the input log");
+        push_key(SDL_SCANCODE_F9,true);drain(c);
+        const auto load=c.field(Context::flight,true);
+        expect(c.pressed(QuickLoad) && !load.load_game && load.player.pad==0 &&
+               (c.trace().keys & (std::uint64_t{1}<<QuickLoad)),"F9 in flight is a quickload edge only");
+        c.field(Context::flight,true);
+        expect(!c.pressed(QuickLoad),"holding F9 does not repeat");
+        push_key(SDL_SCANCODE_F9,false);drain(c);c.field(Context::flight,true);
     }
     {
         Controls c(defaults(),nullptr);

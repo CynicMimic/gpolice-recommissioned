@@ -1,5 +1,7 @@
 # G-Police Recommissioned
 
+**29 December 2026 · Development builds.** Rebuild from `beta-3` or `gped` for [Weapons of Justice demo seeking and quicksaves](gp2/docs/DEBUG-TOOLS.md), [GPed Test Play changes](gp2/docs/GPED.md) and optional [G-Police flight stick forces](gp1/docs/FORCE-FEEDBACK.md). Both games now keep the desktop resolution when running fullscreen. This source update leaves the downloadable releases unchanged.
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · HD artwork.** Both `gped` and `beta-3` include the HUD, lettering, menus, animated CRT rooms and icons. The expansion also includes the loading portraits and emblem. Follow [G-Police setup](gp1/BUILDING.md) and [Weapons of Justice setup](gp2/README.md#build-the-native-player) with your original media. Keep the hidden `.local/ui` and `.local/subtitles` folders when copying games. Remastered sound remains a separate optional download for each game, as in [Beta 2](gp2/tools/beta2/INSTALL.md).
 

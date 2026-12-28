@@ -80,7 +80,7 @@ int live_preview(int argc,char** argv) {
         throw std::runtime_error("Unsupported preview dimensions or range");
     const size_t plane=size_t(w)*h*4;
     Mapping mapping(std::stoi(argv[5]),4*plane);
-    const auto settings=display::load(ini,true).settings;
+    const auto settings=display::load(ini).settings;
     auto profile=map_profile(assets,settings);
     if(editing && kind=="City" && profile.range.black<48*16384)
         profile.range={20*16384,48*16384,56*16384,false,false};
@@ -132,7 +132,8 @@ int live_preview(int argc,char** argv) {
              <<" "<<display::to_string(renderer.filtering())<<" "<<display::to_string(renderer.haze())
              <<" "<<renderer.bloom()<<" "<<renderer.view_range().black<<" "<<profile.step<<" "<<profile.flare
              <<" "<<caps.post_processing<<" "<<caps.atmosphere_shaders<<" "<<caps.max_anisotropy
-             <<" "<<two<<" "<<four<<" "<<caps.version<<" / "<<caps.renderer<<std::endl;
+             <<" "<<two<<" "<<four<<" "
+             <<(kind=="City" && renderer.uses_scene_shader()?"city-depth ":"")<<caps.version<<" / "<<caps.renderer<<std::endl;
     Depth depth;
     unsigned serial=0;
     std::string line;

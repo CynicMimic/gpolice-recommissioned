@@ -86,14 +86,33 @@ struct VenomActuators {
     }
 };
 
+struct GyroHover;
+// One mission field. A renewal leaves vertical speed unchanged, so its
+// parameters can be sampled after traffic without delaying player motion.
+struct GyroPass {
+    unsigned clock;
+    GyroHover* renewal=nullptr;
+    std::array<int,2> glow{};
+    bool exhaust=false;
+    void finish(unsigned& seed,int view,bool boost,bool venom,unsigned enabled=3);
+};
+
+// GAMEGYRO idle vertical stage shared by the Havoc and Venom.
+struct GyroHover {
+    int period=0, start=0, strength=0;
+    void select(unsigned& seed);
+    int update(int velocity,int command,int clock,int pitch,int pad,bool rise,unsigned& seed,
+               GyroPass* pass=nullptr);
+};
+
 // GAMEGYRO velocity stage, independently testable from the camera/attitude update.
 struct VenomVelocity {
     steering::Vector velocity{};
     int local_surge=0, side_bank=0, bank_limit=8192;
-    int bob_period=1758, bob_start=0, bob_strength=5;
+    GyroHover hover;
     int saved_vertical=0, lifting=0;
     void update(const SteeringTables&, const VenomActuators&, const steering::Matrix&,
-                int pitch, int& bank, int pad, int previous_pad, int clock, unsigned& seed);
+                int pitch, int& bank, int pad, int previous_pad, int clock, unsigned& seed, GyroPass* pass=nullptr);
 };
 
 struct VenomAttitude {

@@ -11,12 +11,91 @@ int main(int argc,char**argv)try {
  if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO))throw std::runtime_error(SDL_GetError());select_opengl_version(cfg.opengl_version);request_opengl_context();request_colour_depth();SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
  auto* window=SDL_CreateWindow("Private menu fixtures",0,0,1024,768,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);if(!window||!SDL_GL_CreateContext(window))throw std::runtime_error(SDL_GetError());validate_opengl_context();
  auto world=load_world(assets/"world.bin");MissionAudio audio(assets/"audio");Session s(world,assets,audio,false);Renderer renderer(window,world,assets/"hud.bin");renderer.set_presentation({false,false,false,0,false});
- woj::controls::Controls controls(bindings,window);woj::campaign::Profile profile;profile.new_game(1);
+ woj::controls::Controls controls(bindings,window);woj::campaign::Profile profile;
  std::string route,page;int number=-1,checks=0;
  auto check=[&](bool ok,const char* why){if(!ok)throw std::runtime_error(why);++checks;};
  MainMenu::Host host;host.launch=[&](const std::string& k,int n,const std::string& p){route=k;number=n;page=p;};host.sound=[](const std::string&){};
+ int writes=0;
+ host.setting=[&](const auto&,const auto&,const auto&){++writes;};
  MainMenu menu(menus,profile,cfg,bindings,host);
  auto field=[&](bool confirm=false,bool back=false){woj::controls::FieldInput input;input.player.confirm=confirm;input.player.back=back;menu.field(input,{},controls,renderer);};
+ auto mission_arrows=[&](int story,unsigned left,unsigned right) {
+     const auto view=menu.view(controls);
+     auto colour=[&](const char* glyph) {
+         for(const auto& t:view.text)if(t.text==glyph)return t.colour;
+         throw std::runtime_error("missing mission arrow");
+     };
+     check(profile.selected_story==story && colour("<")==left && colour(">")==right,"mission arrow colours at selection limits");
+ };
+ auto move_mission=[&](int delta) {
+     woj::controls::Controls::Navigation move;move.adjust=delta;menu.field({},move,controls,renderer);
+ };
+ constexpr unsigned dim=0x454545,white=0xffffff;
+ menu.open();field(true);mission_arrows(1,dim,dim);field(false,true);
+ profile.started=true;profile.story_limit={3,2,1};
+ field(true);mission_arrows(1,dim,white);
+ move_mission(1);mission_arrows(2,white,white);
+ move_mission(1);mission_arrows(3,white,dim);
+ move_mission(-1);mission_arrows(2,white,white);field(false,true);
+ profile.apply_password("PLINTH");field(true);mission_arrows(31,white,dim);
+ move_mission(-1);mission_arrows(30,white,white);field(false,true);
+ profile={};profile.new_game(1);
+ // The volume and gamma meters stop at their limits. Mode, switches and subtitles cycle.
+ auto arrows=[&](const Panel::Frontend& page,int row,unsigned left,unsigned right) {
+     for(const auto& t:page.text) {
+         if(t.text!="<" || row--!=0)continue;
+         for(const auto& other:page.text)if(other.text==">" && other.y==t.y) {
+             check(t.colour==left && other.colour==right,"option arrow colours");
+             return;
+         }
+     }
+     throw std::runtime_error("missing option arrows");
+ };
+ const auto original=cfg;
+ cfg.music_volume=0;cfg.sfx_volume=4;cfg.speech_volume=8;
+ menu.open("sound");
+ const auto sound=menu.view(controls);
+ arrows(sound,0,dim,white);arrows(sound,1,white,white);arrows(sound,2,white,dim);
+ arrows(sound,3,white,white);arrows(sound,4,white,white);
+ woj::controls::Controls::Navigation down,left,right;down.step=1;left.adjust=-1;right.adjust=1;
+ menu.field({},left,controls,renderer);
+ menu.open("game");menu.field({},down,controls,renderer);
+ for(int gamma:{-4,0,4,8,10}) {
+     cfg.gamma=gamma;
+     arrows(menu.view(controls),1,gamma<=0?dim:white,gamma>=8?dim:white);
+     if(gamma<=0 || gamma>=8)menu.field({},gamma<=0?left:right,controls,renderer);
+ }
+ check(writes==0,"blocked meter input must not rewrite settings");
+ menu.open("subtitles");
+ for(int i=0;i<4;++i)arrows(menu.view(controls),i,white,white);
+ menu.open("screen");
+ for(int offset:{-10,0,10}) {
+     cfg.screen_x=offset;cfg.screen_y=-offset;
+     const auto screen=menu.view(controls);
+     arrows(screen,0,offset==-10?dim:white,offset==10?dim:white);
+     for(const auto& t:screen.text) {
+         if(t.text=="^")check(t.colour==(offset==10?dim:white),"screen up arrow");
+         if(t.text=="v")check(t.colour==(offset==-10?dim:white),"screen down arrow");
+     }
+ }
+ cfg=original;
+ ControlEditor editor;editor.begin(text);
+ auto options=[&]() {Panel::Frontend page;editor.view(page,controls);return page;};
+ constexpr unsigned muted=0xababab,gold=0xffbc55;
+ for(int i=0;i<woj::controls::flight_action_count+8;++i)editor.field({},down,controls,renderer);
+ editor.draft.sensitivity_x=1;editor.draft.sensitivity_y=400;editor.draft.wheel_step_ms=60;
+ const auto mouse=options();
+ arrows(mouse,0,white,white);arrows(mouse,4,muted,white);arrows(mouse,5,white,muted);arrows(mouse,6,muted,gold);
+ editor.field({},right,controls,renderer);arrows(options(),6,gold,gold);
+ editor.begin(text);editor.field({},right,controls,renderer);
+ editor.draft.deadzone=32000;editor.draft.counts_per_second=1;editor.draft.device="auto";
+ const auto pad=options();
+ arrows(pad,0,muted,controls.devices().empty()?muted:white);arrows(pad,1,white,white);
+ arrows(pad,5,white,muted);arrows(pad,6,muted,white);
+ editor.field({},down,controls,renderer);editor.draft.device="disconnected";
+ arrows(options(),0,gold,gold);editor.field({},left,controls,renderer);
+ check(editor.draft.device=="auto","disconnected device returns to Auto");
+ controls.menu_settings(bindings);
  auto capture=[&](const char* name){s.panel.frontend=menu.view(controls);renderer.frame(s.scenario,s.flight,s.panel);renderer.capture(out/(std::string(name)+".ppm"));check(glGetError()==GL_NO_ERROR,"menu GL error");};
  s.scenario.result=MissionResult::failure;s.scenario.objective[0]=ObjectiveState::failed;menu.begin_debrief(s,"story",30);capture("failure-stage0");field(false,true);check(menu.state()=="debrief0" && route.empty(),"Back ignores failure debrief");field(true);check(route=="menu" && page=="root","final mission failure returns root without ending");
  route.clear();s.scenario.result=MissionResult::success;s.scenario.objective[0]=ObjectiveState::complete;menu.begin_debrief(s,"story",30);field(true);check(menu.state()=="debrief1" && route.empty(),"success opens narrative before ending");capture("final-success-narrative");field(false,true);check(route.empty(),"Back ignores narrative");field(true);check(route=="movie" && number==9 && page=="root","ending follows narrative exit");

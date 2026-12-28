@@ -35,6 +35,7 @@ static int device_index(const char *id) {
     for(int i=0;i<SDL_NumJoysticks();i++) {
         if(!strcmp(id,"auto")) {
             if(SDL_IsGameController(i))return i;
+            if(pad.force_percent && fallback<0 && SDL_JoystickGetDeviceType(i)==SDL_JOYSTICK_TYPE_FLIGHT_STICK)fallback=i;
             if(fallback<0 && SDL_JoystickGetDeviceType(i)==SDL_JOYSTICK_TYPE_GAMECONTROLLER)fallback=i;
         } else {
             char found[64];device_id(i,found);

@@ -10,11 +10,11 @@ int main(int argc,char** argv) {
     while(std::cin>>a.throttle>>a.mode>>a.grade>>a.strafe>>a.lift>>pitch>>bank>>pad>>previous>>clock>>seed) {
         for(auto& v:m.velocity)std::cin>>v;
         for(auto& v:basis)std::cin>>v;
-        std::cin>>m.bob_period>>m.bob_start>>m.bob_strength>>m.saved_vertical>>m.lifting;
+        std::cin>>m.hover.period>>m.hover.start>>m.hover.strength>>m.saved_vertical>>m.lifting;
         m.update(tables,a,basis,pitch,bank,pad,previous,clock,seed);
         for(int v:m.velocity)std::cout<<v<<' ';
         std::cout<<m.local_surge<<' '<<bank<<' '<<m.side_bank<<' '<<m.bank_limit<<' '
-                 <<m.bob_period<<' '<<m.bob_start<<' '<<m.bob_strength<<' '
+                 <<m.hover.period<<' '<<m.hover.start<<' '<<m.hover.strength<<' '
                  <<m.saved_vertical<<' '<<m.lifting<<' '<<seed<<'\n';
     }
 }

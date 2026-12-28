@@ -9,6 +9,8 @@ struct NpcProjectileSpec {
 // region at launch. Actor collision has its own registration.
 inline bool npc_world_contact(FlightWeapon weapon,steering::Vector origin,steering::Vector eye,
                               int region,int observer_region) {
+    // 8007f9b8 always registers the EPP's wall sweep in its launch region.
+    if(weapon==FlightWeapon::epp)return true;
     const int range=weapon==FlightWeapon::missile?100000:200000;
     return region==observer_region && std::abs(std::int64_t(origin[0])-eye[0])<=range &&
            std::abs(std::int64_t(origin[2])-eye[2])<=range;

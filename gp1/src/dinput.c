@@ -1,7 +1,9 @@
 /* DirectInput 5 ANSI mouse/keyboard host. An optional SDL GameController maps
- * through those OEM devices; joystick/force-feedback formats stay unsupported. */
+ * through those OEM devices. Stick output uses separate OEM effect objects. */
 #include "win32hle.h"
 #include "input_host.h"
+#include "force_feedback.h"
+#include "stick_force.h"
 #include "bindings.h"
 #include <SDL2/SDL.h>
 #include <limits.h>
@@ -36,7 +38,7 @@ static const char *const profile_names[] = {"custom", "weapons-of-justice", "wea
 static struct {
     enum pad_profile profile;
     int enabled, rescan, invert_pitch, deadzone, counts_per_second;
-    int vibration, last_input_pad, rumbling;
+    int vibration, last_input_pad, rumbling, force_percent;
     int button[10];
     uint32_t last_ms;
     uint32_t previous_actions, blocked_buttons;
@@ -59,7 +61,7 @@ static struct gp_input_sample last_mouse;
  * even after a keyboard press or a settings change. Called with input_mutex. */
 static void rumble_locked(uint16_t strength,unsigned milliseconds) {
     if(strength) {
-        if(!pad.enabled || !pad.vibration || !host_foreground || !pad.last_input_pad)return;
+        if(!pad.enabled || !pad.vibration || !host_foreground || !pad.last_input_pad || stick_connected())return;
     } else if(!pad.rumbling)return;
     PadHandle h=active_handle();
     int result=-1;
@@ -71,6 +73,22 @@ void gp_input_controller_rumble(uint16_t strength,unsigned milliseconds) {
     if(!input_mutex)return;
     SDL_LockMutex(input_mutex);
     rumble_locked(strength,milliseconds);
+    SDL_UnlockMutex(input_mutex);
+}
+void gp_input_force_flight(int live) {
+    if(!input_mutex)return;
+    SDL_LockMutex(input_mutex);
+    if(live && host_foreground && !native_menu_pointer && !pad.movie_active && pad.enabled)
+        gp_force_flight(input_mutex);
+    else gp_force_pause();
+    SDL_UnlockMutex(input_mutex);
+}
+void gp_input_shutdown_feedback(void) {
+    if(!input_mutex)return;
+    SDL_LockMutex(input_mutex);
+    gp_force_pause();
+    stick_close();
+    rumble_locked(0,0);
     SDL_UnlockMutex(input_mutex);
 }
 static void pad_refresh(void);
@@ -137,7 +155,7 @@ void gp_input_menu_pointer(int active) {
     active=!!active;if(active==native_menu_pointer)return;
     if(active)menu_previous_cursor=SDL_ShowCursor(SDL_QUERY);
     SDL_LockMutex(input_mutex);
-    if(active)rumble_locked(0,0);
+    if(active){gp_force_pause();rumble_locked(0,0);}
     native_menu_pointer=active;++capture_generation;last_mouse.valid=0;
     update_capture();
     SDL_UnlockMutex(input_mutex);
@@ -241,6 +259,10 @@ void gp_input_controller_configure(const GPConfig *config) {
     rumble_locked(0,0);
     if(active_handle().stick)++capture_generation;
     pad.last_input_pad=0;
+    gp_force_pause();
+    stick_close();
+    pad.force_percent=gp_config_int(config,"Controller","ForceFeedback")?
+        gp_config_int(config,"Controller","ForceStrengthPercent"):0;
     pad.vibration=gp_config_int(config,"Controller","Vibration");
     close_handle(active_handle());controller=NULL;raw_controller=NULL;controller_id=-1;
     snprintf(selected_device,sizeof selected_device,"%s",gp_config_string(config,"Controller","Device"));
@@ -332,6 +354,7 @@ int gp_input_controller_movie_skip(int movie) {
     int skip=0;
     SDL_LockMutex(input_mutex);
     if(movie) {
+        gp_force_pause();
         rumble_locked(0,0);
         pad_refresh();
         uint32_t buttons=controller && host_foreground ? pad_buttons() : 0;
@@ -472,10 +495,15 @@ static int pad_axis(int value) {
     if(magnitude>32767)magnitude=32767;
     return (value<0?-1:1)*(magnitude-pad.deadzone)*32767/(32767-pad.deadzone);
 }
+/* SDL before 2.24 has no device path. Keep controller input and rumble
+ * available on those installations without guessing an event number. */
+extern const char *SDLCALL SDL_JoystickPath(SDL_Joystick *) __attribute__((weak));
+
 static void pad_refresh(void) {
     if(!pad.enabled)return;
     PadHandle h=active_handle();
     if(h.stick && !SDL_JoystickGetAttached(h.stick)) {
+        gp_force_pause();stick_close();
         pad.rumbling=pad.last_input_pad=0;
         close_handle(h);controller=NULL;raw_controller=NULL;controller_id=-1;
         SDL_AtomicSet(&menu_gamepad,0);
@@ -488,6 +516,14 @@ static void pad_refresh(void) {
     if(!h.stick)return;
     controller=h.mapped;raw_controller=h.mapped?NULL:h.stick;
     controller_id=SDL_JoystickInstanceID(h.stick);
+    if(pad.force_percent) {
+        SDL_JoystickType type=SDL_JoystickGetType(h.stick);
+        if(type==SDL_JOYSTICK_TYPE_FLIGHT_STICK ||
+           (!h.mapped && type==SDL_JOYSTICK_TYPE_UNKNOWN && strcmp(selected_device,"auto")))
+            stick_open(SDL_JoystickPath ? SDL_JoystickPath(h.stick) : NULL, SDL_JoystickGetVendor(h.stick),
+                       SDL_JoystickGetProduct(h.stick),pad.force_percent);
+        else fprintf(stderr,"[force] Select a flight stick under Gamepad > Device. Keeping rumble.\n");
+    }
     pad.rearm=1;rearm_map();
     fprintf(stderr,"[controller] %s, profile %s\n",SDL_JoystickName(h.stick),profile_names[pad.profile]);
 }
@@ -620,8 +656,10 @@ static int watch(void *unused,SDL_Event *e) {
     }
     if(e->type==SDL_JOYDEVICEADDED || e->type==SDL_CONTROLLERDEVICEADDED ||
        e->type==SDL_CONTROLLERDEVICEREMAPPED)pad.rescan=1;
-    if((e->type==SDL_JOYDEVICEREMOVED || e->type==SDL_CONTROLLERDEVICEREMOVED) && e->cdevice.which==controller_id)
+    if((e->type==SDL_JOYDEVICEREMOVED || e->type==SDL_CONTROLLERDEVICEREMOVED) && e->cdevice.which==controller_id) {
+        gp_force_pause();stick_close();
         ++capture_generation;
+    }
     if(e->type==SDL_KEYDOWN || e->type==SDL_KEYUP) {
         unsigned sc=scan(e->key.keysym.scancode);
         if(sc && host_foreground && capture_kind && e->type==SDL_KEYDOWN && !e->key.repeat && !capture_key)capture_key=sc;
@@ -637,6 +675,7 @@ static int watch(void *unused,SDL_Event *e) {
         if(code){wheel_at[code-9]=SDL_GetTicks();if(capture_kind && !capture_mouse)capture_mouse=code;}
     } else if(e->type==SDL_WINDOWEVENT && e->window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
         capture_key=capture_mouse=capture_kind=0;memset(wheel_at,0,sizeof wheel_at);
+        gp_force_pause();
         rumble_locked(0,0);
         host_foreground=0;++capture_generation;last_mouse.valid=0;
         memset(host_keys,0,sizeof host_keys);memset(host_buttons,0,sizeof host_buttons);

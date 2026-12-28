@@ -22,6 +22,8 @@ void gp_input_snapshot(uint8_t keys[256],unsigned *buttons,int *focused,unsigned
 void gp_input_discard_menu_events(void);
 void gp_input_last_mouse(struct gp_input_sample *sample);
 void gp_input_controller_rumble(uint16_t strength,unsigned milliseconds);
+void gp_input_force_flight(int live);
+void gp_input_shutdown_feedback(void);
 void gp_input_controller_configure(const GPConfig *config);
 /* Host-only commands. controls.c consumes these before publishing the
  * OEM action bits; the game never sees these values directly. */

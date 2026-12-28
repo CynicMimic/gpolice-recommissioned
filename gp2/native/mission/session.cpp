@@ -15,6 +15,7 @@
 #include "weapon_audio.hpp"
 #include "spatial_audio.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -22,6 +23,7 @@
 #include <iterator>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 namespace woj::mission {
 namespace {
@@ -51,6 +53,9 @@ Session::Session(const WorldData& world,const std::filesystem::path& dir,Mission
     for(const auto& [id,nodes]:world_.shape_trees)drawable_residue_.tree(id,int(nodes.size()));
     collision_.ground_height=[this](double x,double z) {
         return collision_.space ? collision_.floor : world_.regions.at(collision_.region).ground_at(x,z);
+    };
+    collision_.region_ground_height=[this](int region,double x,double z) {
+        return world_.regions.at(region).ground_at(x,z);
     };
     if(s1_enabled()) {
         // Match the same campaign identity used by the direct player. Do
@@ -122,11 +127,12 @@ void Session::enter_region(int id) {
     if (!region.ground.empty()) collision_.contain_city(region.play_bounds);
 }
 void Session::reset(bool briefing) {
+    entry_goals_={};
     scene_collision_.restore_instances();
     enter_region(static_cast<int>(world_.spawn_region));
     collision_.space=!world_.sky.stars.empty();
     if (collision_.space) {
-        scene_collision_.prime_debris({});
+        scene_collision_.prime_debris(flight_math::fixed(spawn_));
         collision_.region=scene_collision_.orbital_region(flight_math::fixed(spawn_));
     }
     asteroids_=Asteroids{};
@@ -144,7 +150,8 @@ void Session::reset(bool briefing) {
     loading_drawables_=true;
     collision_.spawn_asteroids=[this](int count,const steering::Vector& drift,unsigned& seed) {
         const int before=int(asteroids_.actors.size());
-        if(!loading_drawables_)drawable_residue_.invalidate();
+        // A staged launch runs the same startup list on its first field.
+        if(!loading_drawables_ && scenario.entry!=Scenario::Entry::prepared)drawable_residue_.invalidate();
         else for(int i=before;i<count;++i)drawable_residue_.asteroid();
         asteroids_.command(steering_tables_,asteroid_player(drift),seed,count);
     };
@@ -170,10 +177,10 @@ void Session::reset(bool briefing) {
     // slots for the wider area.
     auto traffic=civilian_config_;
     traffic.capacity=woj::mission::civilian_capacity(density_capacity(civilian_config_.capacity,traffic_density_),civilian_range_);
-    scenario=Scenario(source_.script,source_.objectives,source_.profiles,&collision_,!source_.cinematic,&traffic,difficulty_,play_entry_,source_.custom_required);
+    scenario=Scenario(source_.script,source_.objectives,source_.profiles,&collision_,!source_.cinematic,&traffic,difficulty_,play_entry_,source_.custom_required,false,source_.cinematic);
+    if(source_.authored_conditions)scenario.use_authored_conditions();
     scenario.setCivilianRange(civilian_range_);scenario.setCivilianSight(civilian_sight_);
     loading_drawables_=false;
-    scenario.cinematic=source_.cinematic;
     collision_.player_model=scenario.actors.at(scenario.player_id).model;
     initial_player_model_=collision_.player_model;
     collision_.weapon_assets=WeaponAssets::load(assets_dir_/"player-weapons.bin");
@@ -184,7 +191,8 @@ void Session::reset(bool briefing) {
     panel=Panel{};
     rearm();
     engine_pan_=16;
-    if(collision_.space) {
+    orbital_dust_=SpaceDust{};
+    if(collision_.space && scenario.cinematic) {
         const auto view=scene_view(flight,false,scenario.scriptedView());
         panel.space_dust.advance(steering_tables_,view.eye,view.yaw,view.pitch,view.roll);
     }
@@ -198,7 +206,7 @@ void Session::reset(bool briefing) {
     panel.weapon_names=source_.weapon_names;
     panel.gp1_layout=source_.gp1_hud;
     if(source_.custom_required>=0)panel.custom_debrief=debrief_;
-    next_message_=0;radio_fields_=0;pending_.clear();pending_training_.reset();audio_.restart();
+    next_message_=0;radio_fields_=0;pending_.clear();pending_training_.reset();skip_training_={};audio_.restart();
     if (briefing) audio_.play("briefing",.94,true);
     const auto& player=scenario.actors.at(scenario.player_id);
     flight.hull=(player.hull*100+player.max_hull-1)/player.max_hull;
@@ -209,24 +217,89 @@ void Session::set_ammunition(const std::vector<std::pair<int,int>>& slots) {
     flight.cannon_charge=flight.inventory.slots[flight.inventory.primary];
     flight.seekers=flight.inventory.secondary_amount();
 }
-std::string Session::demo_identity(bool entry,bool collisions) const {
+std::string Session::simulation_identity() const {
     std::ostringstream s;
     s<<source_.title<<" | traffic "<<int(traffic_density_)<<" | civilians "<<civilian_range_.suppress<<'/'<<civilian_range_.retain
      <<'/'<<civilian_range_.radius<<" | gameplay view "<<(gameplay_follows_display_?"auto":"4:3");
-    // Preserve old Normal demo identities; other difficulty routes must never
-    // be mistaken for an interchangeable replay.
+    // Normal is implicit in the original version 1 recordings.
     if(difficulty_!=1)s<<" | difficulty "<<difficulty_;
-    if(collisions)s<<" | civilian collisions";
-    if(entry)s<<" | mission entry";
+    if(civilian_collisions())s<<" | civilian collisions";
+    if(play_entry_)s<<" | mission entry";
     return s.str();
 }
+namespace {
+struct DemoRules {
+    display::TrafficDensity density;
+    CivilianRange civilians;
+    int difficulty=1;
+    bool automatic=false,collisions=false,entry=false;
+};
+
+// Version 1 records the resolved traffic distances rather than the name
+// of a graphics preset. Furthest depends on the map's dome dimensions.
+std::optional<DemoRules> demo_rules(std::string_view text,std::string_view title) {
+    auto take=[&](std::string_view prefix) {
+        if(text.substr(0,prefix.size())!=prefix)return false;
+        text.remove_prefix(prefix.size());
+        return true;
+    };
+    auto number=[&](int& n) {
+        const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),n);
+        if(error!=std::errc{})return false;
+        text.remove_prefix(end-text.data());
+        return true;
+    };
+    DemoRules rules;
+    int density;
+    auto& range=rules.civilians;
+    if(!take(title) || !take(" | traffic ") || !number(density) ||
+       density<0 || density>int(display::TrafficDensity::high) ||
+       !take(" | civilians ") || !number(range.suppress) || !take("/") ||
+       !number(range.retain) || !take("/") || !number(range.radius) ||
+       !take(" | gameplay view "))return std::nullopt;
+    rules.density=display::TrafficDensity(density);
+    const auto limit=civilian_range(view_range(display::max_unlocked_distance),true);
+    if(range.suppress<CivilianRange{}.suppress || range.suppress>limit.suppress ||
+       range.retain<CivilianRange{}.retain || range.retain>limit.retain ||
+       range.suppress>=range.retain ||
+       range.radius!=std::min((range.retain+16383)/16384,max_civilian_radius))return std::nullopt;
+    rules.automatic=take("auto");
+    if(!rules.automatic && !take("4:3"))return std::nullopt;
+    if(take(" | difficulty 0"))rules.difficulty=0;
+    else if(take(" | difficulty 2"))rules.difficulty=2;
+    rules.collisions=take(" | civilian collisions");
+    rules.entry=take(" | mission entry");
+    if(!text.empty())return std::nullopt;
+    return rules;
+}
+}
 bool Session::compatible_demo(const std::string& identity) const {
-    const bool collisions=identity.find(" | civilian collisions")!=std::string::npos;
-    return identity==demo_identity(false,collisions) || identity==demo_identity(true,collisions);
+    return demo_rules(identity,source_.title).has_value();
+}
+bool Session::compatible_quick(const std::string& identity) const {
+    const auto rules=demo_rules(identity,source_.title);
+    return rules && rules->difficulty==difficulty_;
+}
+std::function<void()> Session::capture_flight() {
+    // Copy the mutable simulation as values. Restore in place so the links
+    // between Scenario, Panel, collision data and callbacks still refer to
+    // the original objects. Leave assets, audio and the host counter alone.
+    auto state=std::tie(scene_collision_,collision_,asteroids_,orbital_dust_,drawable_residue_,
+        next_message_,pending_,pending_training_,skip_training_,was_destroyed_,radio_fields_,last_pad_,engine_pan_,
+        gameplay_follows_display_,fov_degrees_,civilian_range_,traffic_density_,play_entry_,
+        entry_goals_,scenario,flight,panel);
+    auto saved=std::apply([](const auto&... values){return std::make_tuple(values...);},state);
+    return [state,saved=std::move(saved)]() mutable {state=saved;};
 }
 void Session::select_demo_entry(const std::string& identity) {
-    set_civilian_collisions(identity.find(" | civilian collisions")!=std::string::npos);
-    play_entry_=identity==demo_identity(true,collision_.civilian_ship_collisions);
+    const auto rules=demo_rules(identity,source_.title);
+    if(!rules)return;
+    traffic_density_=rules->density;
+    civilian_range_=rules->civilians;
+    gameplay_follows_display_=rules->automatic;
+    difficulty_=rules->difficulty;
+    set_civilian_collisions(rules->collisions);
+    play_entry_=rules->entry;
 }
 void Session::transfer_player() {
     // Story 7, event 22: Remove (6) the Venom player 4, Create (5) Rhino 74,
@@ -248,6 +321,7 @@ void Session::transfer_player() {
     if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.string());
     collision_.weapon_assets=WeaponAssets::load(mounts);
     flight.set_vehicle(a.model);
+    engine_pan_=16;
     if(source_.custom_required>=0) {
         std::ifstream labels(assets_dir_/("weapons-"+std::to_string(a.model)+".txt"));
         panel.weapon_names.clear();
@@ -313,11 +387,15 @@ void Session::messages() {
     // MAING 800a5290 queues action 57. The presentation poll at 800a9d54
     // waits until the opening letterbox has completely withdrawn. Steering
     // is already enabled after event 2 while the notice is pending.
-    const bool letterboxed=scenario.entry_letterbox_open<0 ? scenario.entry!=Scenario::Entry::none :
-        int(scenario.source_clock())-scenario.entry_letterbox_open<1000;
+    const bool letterboxed=scenario.scriptedCamera() || (scenario.entry_letterbox_open<0 ?
+        scenario.entry!=Scenario::Entry::none : int(scenario.source_clock())-scenario.entry_letterbox_open<1000);
     if(pending_training_ && !letterboxed) {
-        panel.tutorial=std::move(*pending_training_);pending_training_.reset();
-        panel.screen=Screen::training;audio_.pause(true);
+        if(!skip_training_.at(std::size_t(flight.inventory.vehicle))) {
+            panel.tutorial=std::move(*pending_training_);
+            panel.tutorial_clock=0;
+            panel.screen=Screen::training;audio_.pause(true);
+        }
+        pending_training_.reset();
     }
     if (radio_fields_>0 && --radio_fields_==0) panel.radio.clear();
     if ((panel.screen==Screen::flight || panel.screen==Screen::result) && !radio_fields_ && !pending_.empty()) {
@@ -386,7 +464,7 @@ void Session::update_radar(const SceneView& view) {
 }
 
 // The original's puff at a launch, the Raptor's cannon flame and the shell casings, on this field (restored_effects.hpp).
-void Session::restore_effects(unsigned clock) {
+void Session::restore_effects(unsigned clock,const GyroPass* gyro) {
     const auto vehicle=flight.inventory.vehicle;
     bool shot=false;
     for(const auto& launch:flight.launches) {
@@ -397,12 +475,13 @@ void Session::restore_effects(unsigned clock) {
                       steering_tables_,clock,collision_.space);
     }
     // The cannon's flash, the engines' glow and their plumes (player_jets.hpp).
-    if(vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom) {
+    if((vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom) &&
+       collision_.gyro_mode!=FlightWorld::GyroMode::tracking) {
         const bool venom=vehicle==PlayerVehicle::venom;
         PlayerJets::Engine e;
         e.drive=flight.gyro_throttle();e.gear=flight.gyro_gear();e.boost=flight.gyro_boosted();e.middle=venom;
         e.pitch=int(std::lround(flight.pitch*65536./6.283185307179586));e.rotor=flight.venom_attitude.rotor;e.rotor_known=venom;
-        panel.restored.jets.step(clock,e,shot,collision_.weapon_assets.muzzles[static_cast<unsigned>(Muzzle::cannon)]);
+        panel.restored.jets.step(clock,e,shot,collision_.weapon_assets.muzzles[static_cast<unsigned>(Muzzle::cannon)],gyro);
     }
     if(vehicle!=PlayerVehicle::raptor)return;
     // The flame hangs on the drawn gun, not on the mount the shots start from (raptor_gun).
@@ -475,11 +554,16 @@ void Session::advance_entry(bool skip) {
             flight.view_mode=1;
             panel.external=true;
             const bool ground=flight.inventory.vehicle==PlayerVehicle::rhino;
-            const double height=collision_.space?15000:flight.position.y-collision_.ground_height(flight.position.x,flight.position.z);
-            flight.camera_distance=ground || height>15000?70000:32000;
-            flight.camera_height=ground?15000:height>15000?-15000:height>4500?-4500:5000;
+            // GAMEGYRO +e0a8 probes a point 15000 units below the
+            // craft, clamped into the dome. A high spawn over clear
+            // ground still measures 15000, not the full altitude.
+            const double height=collision_.space?15000:std::min(15000.,
+                flight.position.y-collision_.ground_height(flight.position.x,flight.position.z));
+            flight.camera_distance=ground?70000:32000;
+            flight.camera_height=ground?15000:height>4500?-4500:5000;
             flight.camera_tilt=ground?3500:height>4500?-3500:2500;
             flight.camera_eased_distance=flight.camera_distance;
+            entry_goals_={flight.camera_distance,flight.camera_height,flight.camera_tilt};
         }
     }
     if(skip) {
@@ -490,27 +574,81 @@ void Session::advance_entry(bool skip) {
         panel.external=false;
         phase=Entry::cockpit;
     }
-    if(phase==Entry::tracking && !scenario.view_mode)phase=Entry::cockpit;
+    if(phase==Entry::tracking && !scenario.view_mode) {
+        phase=Entry::cockpit;
+        // A late tracking release still needs the first player update.
+        // 80019858 clears the entry state on a main pass, then 80019a9c
+        // dispatches mode 2 on the following pass, after the controllers.
+        // Approximate their variable separation with one 25 Hz game frame.
+        if(now>=10500)entry_goals_.resume_at=now+pal_clock(2);
+    }
     if(phase==Entry::chase) {
         // GAMEGYRO 80116c9c. The opening chase uses its own camera easing.
-        flight.camera_height-=flight.camera_height/(now<4000?32:16);
+        // The first view establishes the clock. MAING 80087fa8 advances
+        // local yaw by seven angle units per elapsed clock, even on approach.
+        flight.entry_orbit=7*int(pal_clock(panel.elapsed_fields));
+        // The gyro controller supplies the climb before normal damping
+        // and collision, then clears the velocity during the approach.
+        if(flight.inventory.vehicle==PlayerVehicle::havoc || flight.inventory.vehicle==PlayerVehicle::venom)
+            flight.velocity={0,now<4000?750.*1040/256:0,0};
+        auto& goal=entry_goals_;
+        goal.height-=goal.height/(now<4000?32:16);
         if(now>=4000) {
-            flight.camera_distance-=flight.camera_distance/32;
-            flight.camera_tilt-=flight.camera_tilt/32;
+            goal.distance-=goal.distance/32;
+            goal.tilt-=goal.tilt/32;
         }
-        flight.camera_eased_distance=flight.camera_distance;
-        if(now>=6400 || (now>=4000 && flight.camera_distance<250)) {
+        ease_chase_view(flight,goal.distance,goal.height,goal.tilt);
+        ease_eye_distance(flight);
+        if(now>=6400 || (now>=4000 && goal.distance<250)) {
             cycle_player_view(flight,steering_tables_);
             panel.external=false;
             phase=Entry::cockpit;
         }
     }
+    if(phase!=Entry::chase)flight.entry_orbit=-1;
+    // A skipped orbital shot dispatches mode 2 after the pilot pass,
+    // immediately before the first dust update on the same field.
+    if(skip && collision_.space)return;
     // The resident loop clears entry flags at 10500 clocks, then dispatches
     // mode 2 only after the script's camera has released the player.
-    if(phase==Entry::cockpit && (skip || scenario.source_clock()>=10500)) {
-        phase=Entry::none;
-        if(scenario.entry_letterbox_open<0)scenario.entry_letterbox_open=now;
-        scenario.activate(2);
+    // Mode 2 runs on the following game frame. Starting the chain on
+    // the release clock advances all later timed camera cuts by one frame.
+    if(phase==Entry::cockpit && (skip || (!entry_goals_.resume_at && scenario.source_clock()>=10500+pal_clock(2))))
+        finish_entry(skip,now);
+}
+
+void Session::finish_entry(bool skip,int now) {
+    entry_goals_.resume_at=0;
+    scenario.entry=Scenario::Entry::none;
+    if(scenario.entry_letterbox_open<0)scenario.entry_letterbox_open=now;
+    // Start relative timers on the same integral clock as the first
+    // steering callback. A skipped entry retains its input field.
+    const auto previous=scenario.action_clock_;
+    if(!skip)scenario.action_clock_=std::uint32_t(std::lround(scenario.clock*1040));
+    scenario.activate(2);
+    scenario.action_clock_=previous;
+}
+
+void Session::advance_dust(const SceneView& v) {
+    auto& display=panel.space_dust;
+    const auto& ship=flight.corsair;
+    const DustMotion motion{scenario.source_clock(),scenario.relative_motion,ship.local[2],
+                            !scenario.cinematic && ship.started ? &ship.basis : nullptr};
+    // MAING 80019c34 calls GP3DSP after the entry flags clear. The
+    // first 200 slots are allocated once before normal mode dispatch.
+    // A late camera cut can already have fired the scripted mode 2.
+    const bool opening=scenario.entry==Scenario::Entry::cockpit &&
+                       scenario.source_clock()>=10500 && !orbital_dust_.count();
+    if(scenario.cinematic) {
+        display.advance(steering_tables_,v.eye,v.yaw,v.pitch,v.roll,motion);
+    } else if((opening || scenario.entry==Scenario::Entry::none) && flight.view_mode!=4) {
+        auto& seed=scenario.randomState();
+        unsigned presentation=seed;
+        orbital_dust_.advance(steering_tables_,motion.basis?flight.position:v.eye,v.yaw,v.pitch,v.roll,seed,motion);
+        // The wider canvas keeps more particles alive. Only the original
+        // projection may change the next gameplay random value.
+        if(display.original_projection())display=orbital_dust_;
+        else display.advance(steering_tables_,v.eye,v.yaw,v.pitch,v.roll,presentation,motion);
     }
 }
 
@@ -525,7 +663,23 @@ void Session::field(const PlayerInput& in) {
         else audio_.field(-1);
         return;
     case Screen::training:
-        if (in.confirm) {panel.screen=Screen::flight;audio_.pause(false);}
+        // The training overlay stops flight, but the two 50-count menu
+        // timers and the orbital draw loop still run. Do not latch presses
+        // made while the panel is opening (800a9f34 and 800aa394).
+        if(!panel.tutorial_ready())
+            panel.tutorial_clock=std::min(2*Panel::tutorial_stage,
+                panel.tutorial_clock+int(pal_clock(fields)-pal_clock(fields-1)));
+        if(collision_.space)
+            advance_dust(scene_view(flight,panel.external,scenario.scriptedView(),
+                                    panel.camera_shake.yaw,panel.camera_shake.pitch));
+        if(panel.tutorial_ready()) {
+            // Triangle at 800a9f40 sets the current craft's inhibit bit.
+            // Cross at 800aa084 only closes this message. Live menus use
+            // the rebound face-button actions instead of flight thrust.
+            const bool skip=in.restart || (pressed&0x200);
+            if(skip)skip_training_.at(std::size_t(flight.inventory.vehicle))=true;
+            if(skip || in.confirm) {panel.screen=Screen::flight;audio_.pause(false);}
+        }
         return;
     case Screen::pause:
         if (in.pause || in.back) {panel.screen=Screen::flight;audio_.pause(false);}
@@ -574,6 +728,11 @@ void Session::field(const PlayerInput& in) {
     ++panel.elapsed_fields;
     if(!collision_.space && panel.elapsed_fields%2==0)panel.city_lamps.advance(pal_clock(panel.elapsed_fields));
     collision_.external_view=panel.external;
+    // Direct PC sessions and their recorded inputs bypass the mission
+    // opening. Skipping an opening in play still uses the PAL controller.
+    collision_.gyro_mode=!play_entry_ ? FlightWorld::GyroMode::direct :
+        scenario.entry==Scenario::Entry::tracking ? FlightWorld::GyroMode::tracking :
+        FlightWorld::GyroMode::active;
     collision_.view_shake_yaw=panel.camera_shake.yaw;
     collision_.view_shake_pitch=panel.camera_shake.pitch;
     collision_.targets.clear();
@@ -584,7 +743,7 @@ void Session::field(const PlayerInput& in) {
                                           (a.actor_class==1 || a.actor_class==3) &&
                                           (a.profile==1277 || a.profile==1279) && !(a.steering.placed_flags&8),
                                           world_.model_radii.count(a.model)?a.model:0,a.drawable_scale,
-                                          target_classification(a.actor_class,a.target_known(),a.side),orbital_target_depth(a.actor_class),a.arn_collision});
+                                          target_classification(a.actor_class,a.target_known(),a.side),orbital_target_depth(a.actor_class),a.arn_collision,false,a.collision_y_offset()});
     for(std::size_t i=0;i<scenario.civilians.slots.size();++i) {
         const auto& s=scenario.civilians.slots[i];
         if(!s.road.active)continue;
@@ -660,7 +819,12 @@ void Session::field(const PlayerInput& in) {
                 collision_.wide_visible(parent.position,parent.model,parent.drawable_scale);
         }
     const bool flown=!scenario.cinematic;
-    if (flown) flight.step(.02,input,collision_);
+    const unsigned effect_clock=pal_clock(panel.elapsed_fields);
+    const auto gyro_vehicle=flight.inventory.vehicle;
+    GyroPass pass{effect_clock};
+    auto* gyro=flown && flight.hull>0 && collision_.gyro_mode==FlightWorld::GyroMode::active &&
+        (gyro_vehicle==PlayerVehicle::havoc || gyro_vehicle==PlayerVehicle::venom) ? &pass : nullptr;
+    if (flown) flight.step(.02,input,collision_,gyro);
     panel.camera_shake.advance([&]{return steering::next_random(panel.effect_random);},!scenario.cinematic);
     // Presentation-only shake for Hor+ side-area breakups, with its own sequence.
     panel.wide_shake.advance([&]{return steering::next_random(panel.wide_random);},!scenario.cinematic);
@@ -685,7 +849,7 @@ void Session::field(const PlayerInput& in) {
                 scenario.playerKill(1);
         }
         else if(hit.actor_id>=AmbientTraffic::first_id)scenario.damageCivilian(hit.actor_id,damage,true,hit.weapon,hit.blast_damage,hit.blast_origin);
-        else scenario.damage(hit.actor_id,damage,-1,hit.weapon==FlightWeapon::epp);
+        else scenario.damage(hit.actor_id,damage,-1,hit.weapon==FlightWeapon::epp,hit.blast_damage!=0);
     }
     panel.tracked=flight.aimed_actor;
     auto& scan=panel.target_scan;
@@ -714,11 +878,14 @@ void Session::field(const PlayerInput& in) {
         const auto position=flight_math::fixed(flight.position);
         collision_.region=scene_collision_.orbital_region(position);
         asteroids_.step(steering_tables_,asteroid_player(scenario.relative_motion),scenario.randomState(),flight.collision_clock);
-        scene_collision_.step_debris(steering_tables_,position,scenario.orbital_asteroids[1],scenario.randomState());
+        // GP3DSP 800b622c tracks the active camera, including cuts. A
+        // crossed grid slice consumes scene RNG before later Appear orders.
+        const auto eye=view?flight_math::fixed(view->eye):position;
+        scene_collision_.step_debris(steering_tables_,eye,scenario.orbital_asteroids[1],scenario.randomState());
         // The AI's drawable classification (cadence, crash visibility) uses the
         // gameplay view: original, or displayed Hor+ with GameplayView = auto.
         const double extend=gameplay_extent(),fov=gameplay_fov();
-        if(view)scenario.setOrbitalView(view->basis,flight_math::fixed(view->eye),extend,fov);
+        if(view)scenario.setOrbitalView(view->basis,eye,extend,fov);
         else if(panel.external) {
             const auto camera=player_camera(flight,true);
             constexpr double angle=65536./6.283185307179586;
@@ -740,13 +907,22 @@ void Session::field(const PlayerInput& in) {
                                                              panel.camera_shake.yaw,panel.camera_shake.pitch,horizontal,vertical));
     }
     drawable_residue_.seal_heap();
-    // Gameplay introduces projectile/debris constructors beyond the qualified
-    // startup pool. Existing cinematic slots survive until an allocation or
-    // retirement outside the modeled constructor paths is observed.
-    if(!scenario.cinematic || !flight.projectiles.empty() || !scenario.rounds().empty())
+    // Entry can still use untouched slots in a known drawable slab when
+    // the handover spawns the next group. Never infer a new slab here.
+    if((!scenario.cinematic && scenario.entry==Scenario::Entry::none) ||
+       !flight.projectiles.empty() || !scenario.rounds().empty())
         drawable_residue_.invalidate();
     if(!scenario.cinematic)player.yaw=flight.yaw;
     scenario.tick(.02,flight.position,&collision_,radio_fields_>0 || !pending_.empty());
+    // MAING runs the pilots and civilian controllers before GAMEGYRO.
+    // Sample both lights, the visible plumes and any pending hover period
+    // here, before the late entry activation can create more actors.
+    if(gyro)gyro->finish(scenario.randomState(),flight.view_mode,flight.gyro_boosted(),
+                        gyro_vehicle==PlayerVehicle::venom);
+    if(entry_skip && collision_.space)
+        finish_entry(true,int(scenario.source_clock()));
+    else if(entry_goals_.resume_at && int(scenario.source_clock())>=entry_goals_.resume_at)
+        finish_entry(false,int(scenario.source_clock()));
     if(collision_.space)for(auto& a:scenario.actors) {
         if(!a.active || !a.asteroid_tint || !(parent_visible[a.id] || wide_parent[a.id]))continue;
         const int now=int(scenario.source_clock()),delta=now-a.asteroid_angle_clock;
@@ -763,17 +939,21 @@ void Session::field(const PlayerInput& in) {
     }
     const auto listener=scenario.scriptedView();
     const auto view_at_end=scene_view(flight,panel.external,listener,panel.camera_shake.yaw,panel.camera_shake.pitch);
-    if(collision_.space)
-        panel.space_dust.advance(steering_tables_,view_at_end.eye,view_at_end.yaw,view_at_end.pitch,view_at_end.roll);
+    if(collision_.space)advance_dust(view_at_end);
     constexpr double to_angle=65536./6.283185307179586;
     const auto basis=listener?listener->basis:steering::body_matrix(steering_tables_,
         std::lround(-view_at_end.roll*to_angle),std::lround(-view_at_end.pitch*to_angle),
         std::lround(view_at_end.yaw*to_angle));
     const auto listener_position=flight_math::fixed(view_at_end.eye);
     const steering::Vector right={basis[0],basis[1],basis[2]};
-    if(!source_.cinematic && flight.inventory.vehicle!=PlayerVehicle::raptor) {
+    // The mixer owns one player loop. Derive its clip from the live model
+    // so a restart or a restored checkpoint can cross a handover either way.
+    auto play_engine=[&] {
+        if(source_.cinematic || flight.inventory.vehicle==PlayerVehicle::raptor)return;
+        const std::string key=collision_.player_model==initial_player_model_ ? "engine" :
+                              "engine-"+std::to_string(collision_.player_model);
         const int view=listener ? 1 : flight.view_mode;
-        const auto sound=flight.engine_setting(view,!audio_.player_engine_running());
+        const auto sound=flight.engine_setting(view,!audio_.player_engine_running(key));
         auto level=stereo_channels(sound.volume,engine_pan_);
         if(sound.positional) {
             const auto position=flight_math::fixed(flight.position);
@@ -782,8 +962,10 @@ void Session::field(const PlayerInput& in) {
             engine_pan_=sound_pan(steering_tables_,delta,right);
             level=spatial_level(steering_tables_,sound.volume,position,listener_position,right);
         }
-        audio_.player_engine(level.left/16320.,level.right/16320.,sound.pitch/256.);
-    }
+        audio_.player_engine(level.left/16320.,level.right/16320.,sound.pitch/256.,key);
+    };
+    const bool handover=scenario.player_transfer>=0;
+    if(!handover)play_engine();
     if(!source_.cinematic && flight.inventory.vehicle==PlayerVehicle::raptor) {
         if(flight.raptor.servo_pitch) {
             const auto level=stereo_channels(40,15);
@@ -810,6 +992,14 @@ void Session::field(const PlayerInput& in) {
             level.left/16320.,level.right/16320.,false,sound.pitch/256.);
     };
     if(!source_.cinematic) {
+        if(flown && flight.inventory.vehicle==PlayerVehicle::rhino) {
+            const auto& road=flight.rhino;
+            if(road.crash_volume) {
+                play_at({1217,road.crash_volume,200},flight.position);
+                if(road.crash_skid)play_at({1270,road.crash_volume,200},flight.position);
+            }
+            if(road.skid_pitch)play_at({1270,road.skid_state==2?120:80,road.skid_pitch},flight.position);
+        }
         std::vector<WeaponSound> played;
         for(const auto& request:flight.armament.requests) {
             for(const auto sound:launch_weapon_sounds(flight.inventory.vehicle,request,prior_burst==0)) {
@@ -819,19 +1009,19 @@ void Session::field(const PlayerInput& in) {
             }
         }
     }
-    const unsigned effect_clock=pal_clock(panel.elapsed_fields);
     // Effects = low: mark what each weapon builder adds (docs/WEAPON-EFFECTS.md).
     auto weapon_fx=[&](std::vector<MeshEffect>& list,std::size_t first,WeaponFx kind) {
         for(auto n=first;n<list.size();++n){list[n].weapon_fx=kind;list[n].fx_serial=++panel.fx_serial;}
     };
     for(const auto& launch:scenario.roundLaunches()) {
         play_at(npc_launch_sound(launch.weapon,launch.collision_class,launch.turret,launch.special_cannon),launch.position);
+        if(launch.weapon==FlightWeapon::epp)continue; // No gun muzzle flash for an EPP pulse.
         const auto first=panel.effects.size();
         npc_muzzle_flash(panel.effects,launch.weapon,launch.turret,launch.position,launch.muzzle_velocity,
                          std::min(effect_clock,unsigned(std::max(0,launch.clock))));
         weapon_fx(panel.effects,first,WeaponFx::muzzle);
     }
-    if(flown)restore_effects(effect_clock);
+    if(flown)restore_effects(effect_clock,gyro);
     for(const auto& actor:scenario.actors) {
         if(!actor.active || (actor.destroyed && !actor.death_until)) {panel.craft_glow_scales.erase(actor.id);continue;}
         if(actor.id==scenario.player_id && !scenario.cinematic)continue;
@@ -1209,7 +1399,7 @@ void Session::field(const PlayerInput& in) {
                 launch_scenery_groups(panel.fragments,world_,steering_tables_,blast.model,
                                       flight_math::fixed(blast.origin),blast.yaw,effect_clock,occupied);
             }
-            if(blast.region==panel.world_region &&
+            if(std::size_t(blast.region)==panel.world_region &&
                 (collision_.effect_visible(blast.origin,blast.model,256) ||
                  (collision_.wide_visible && collision_.wide_visible(blast.origin,blast.model,256))))
                 panel.destruction_flash.trigger(effect_clock,blast.flags&16?2500:1100);
@@ -1308,8 +1498,10 @@ void Session::field(const PlayerInput& in) {
         }),panel.wide_effects.end());
     }
     const int damage=scenario.takePlayerDamage()+flight.contact_damage;
-    if (damage || !flight.civilian_contacts.empty()) audio_.play("collision",.38);
+    if ((damage || !flight.civilian_contacts.empty()) && !flight.rhino.crash_volume)
+        audio_.play("collision",.38);
     rearm();
+    if(handover)play_engine();
     const auto& current=scenario.actors.at(scenario.player_id); // after a Story 7 handover
     flight.hull=(current.hull*100+current.max_hull-1)/current.max_hull;
     if (!current.hull) scenario.failPlayer();

@@ -265,7 +265,8 @@ static int legacy_open(void){
 }
 static int legacy_begin(gp_render_phase phase,int lw,int lh,const float clear[3]){
     if(!owner()||r.frame_open||lw<=0||lh<=0||!clear)return fail("Invalid legacy frame boundary");
-    SDL_GL_GetDrawableSize(r.window,&r.info.drawable_width,&r.info.drawable_height);
+    if(SDL_AtomicGet(&scale_failed))SDL_GL_GetDrawableSize(r.window,&r.info.drawable_width,&r.info.drawable_height);
+    else gp_picture_size(r.window,&r.info.drawable_width,&r.info.drawable_height);
     int w=r.info.drawable_width,h=r.info.drawable_height;
     if(w<=0||h<=0)return fail("Legacy drawable is empty");
     r.info.logical_width=lw;r.info.logical_height=lh;

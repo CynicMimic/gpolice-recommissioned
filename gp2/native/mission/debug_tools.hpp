@@ -31,6 +31,7 @@ struct Entry {
     double extent=1;
     int fov=0;
     std::vector<std::pair<int,int>> ammo;
+    bool skip_training=false; // choice on the prompt opened by this flight field
 };
 struct Demo {
     std::string mission, identity, title, created;
@@ -43,6 +44,17 @@ std::string demo_text(const Demo&);
 std::optional<Demo> parse_demo(std::string_view text,std::string& error,bool allow_empty=false,std::size_t max_fields=50u*60*60*24);
 // $XDG_DATA_HOME/gpolice-woj/demos, else ~/.local/share/gpolice-woj/demos.
 std::filesystem::path demo_directory();
+
+// A checksummed flight journal, separate from demos and campaign slots.
+// The entry at clip_end holds pending edits, FOV and button history at
+// the save boundary. It is never simulated.
+struct QuickFlight {
+    Demo journal;
+    std::string checkpoint;
+    std::string checksum;
+};
+std::string write_quick(const std::filesystem::path&,const QuickFlight&);
+QuickFlight read_quick(const std::filesystem::path&);
 
 // The sequel's 30 story and 15 bonus selections, as ./play numbers them.
 struct MissionChoice { const char* kind; int number; const char* title; };
@@ -104,6 +116,9 @@ public:
     bool camera_active() const {return camera_.has_value();}
     bool time_stopped() const {return time_stopped_;}
     bool recording() const {return record_start_.has_value();}
+    bool playing_demo() const {return playback_.has_value();}
+    bool rebuilding() const {return catching_up_;}
+    bool quickload();
     std::size_t journal_size() const {return journal_.size();}
     // Finish a recording (on quitting or a mission change).
     void finish();
@@ -135,6 +150,9 @@ private:
     };
     void toast(std::string);
     void journal(const mission::PlayerInput&,unsigned last_pad);
+    std::filesystem::path quick_path() const;
+    void quicksave();
+    void finish_quickload();
     void simulate(const Entry&);     // feeds one recorded field to the session
     void begin_catch_up(std::size_t target,bool restart);
     void start_recording();
@@ -157,6 +175,9 @@ private:
     Host host_;
     std::vector<Entry> journal_;
     std::vector<std::pair<int,int>> pending_ammo_;
+    std::optional<QuickFlight> loading_;
+    std::string initial_identity_, cached_checksum_;
+    std::function<void()> cached_flight_, before_load_;
     std::optional<std::size_t> record_start_;
     std::optional<Camera> camera_;
     bool time_stopped_=false, hud_visible_=true, pointer_held_=false;

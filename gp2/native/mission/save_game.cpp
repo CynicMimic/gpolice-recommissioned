@@ -20,14 +20,36 @@ struct Checksum {
     std::string text() const {std::ostringstream s;s<<std::hex<<std::setfill('0')<<std::setw(16)<<value;return s.str();}
 };
 std::string checksum(std::string_view s) {Checksum c;c.add(s);return c.text();}
-std::string read_bytes(const fs::path& p) {
+std::string read_bytes(const fs::path& p,std::size_t limit=max_bytes) {
     std::ifstream in(p,std::ios::binary|std::ios::ate);
     if(!in)throw std::runtime_error("Cannot read save file: "+p.string());
     auto size=in.tellg();
-    if(size<0 || size>std::streamoff(max_bytes))throw std::runtime_error("Save file exceeds the 4 KiB limit");
+    if(size<0 || size>std::streamoff(limit))throw std::runtime_error(limit==max_bytes?
+        "Save file exceeds the 4 KiB limit":"Quicksave exceeds the size limit");
     std::string text(std::size_t(size),'\0');in.seekg(0);
     if(!in.read(text.data(),size))throw std::runtime_error("Cannot read complete save file");
     return text;
+}
+
+constexpr std::size_t quick_bytes=32u*1024*1024, quick_fields=50u*60*60*4;
+constexpr std::string_view quick_header="woj-quick 1\n";
+void validate_quick(const QuickFlight& save) {
+    const auto& d=save.journal;
+    if(save.checkpoint.empty() || save.checkpoint.find('\n')!=std::string::npos ||
+       d.clip_start || d.clip_end>quick_fields || d.entries.size()!=d.clip_end+1)
+        throw std::runtime_error("Invalid quicksave boundary");
+    for(const auto& e:d.entries) {
+        // At 400% sensitivity the largest accepted mouse report plus
+        // full stick displacement fits in eight turns (controls_math.hpp).
+        constexpr int look_limit=8*65536;
+        if(e.in.pause || e.in.restart || e.in.back || e.in.pad>0x7fff || e.last_pad>0x7fff ||
+           !(e.extent>=1 && e.extent<=8) || e.fov<0 || e.fov>120 ||
+           e.in.look_yaw < -look_limit || e.in.look_yaw>look_limit ||
+           e.in.look_pitch < -look_limit || e.in.look_pitch>look_limit)
+            throw std::runtime_error("Invalid quicksave input");
+        for(auto [slot,value]:e.ammo)
+            if(slot<0 || slot>14 || value<0 || value>99)throw std::runtime_error("Invalid quicksave ammunition");
+    }
 }
 // A private exclusive sibling, synchronized before rename: failures retain the old slot.
 void atomic_write(const fs::path& path,const std::string& text) {
@@ -56,6 +78,34 @@ void atomic_write(const fs::path& path,const std::string& text) {
     }
 }
 }
+
+std::string write_quick(const fs::path& path,const QuickFlight& save) {
+    validate_quick(save);
+    auto text=std::string(quick_header)+save.checkpoint+"\n"+demo_text(save.journal);
+    const auto sum=checksum(text);
+    text+="checksum "+sum+"\n";
+    if(text.size()>quick_bytes)throw std::runtime_error("Quicksave exceeds the size limit");
+    fs::create_directories(path.parent_path());
+    atomic_write(path,text);
+    return sum;
+}
+QuickFlight read_quick(const fs::path& path) {
+    const auto text=read_bytes(path,quick_bytes);
+    const std::string_view bytes(text);
+    const auto start=bytes.find('\n',quick_header.size()),end=bytes.rfind("checksum ");
+    const auto sum=checksum(bytes.substr(0,end));
+    if(bytes.substr(0,quick_header.size())!=quick_header || start>=end || end==bytes.npos ||
+       bytes.substr(end)!="checksum "+sum+"\n")
+        throw std::runtime_error("Damaged or unsupported quicksave");
+    const auto payload=bytes.substr(start+1,end-start-1);
+    std::string error;
+    auto demo=parse_demo(payload,error,true,quick_fields+1);
+    if(!demo || demo_text(*demo)!=payload)throw std::runtime_error("Invalid quicksave journal");
+    QuickFlight save{std::move(*demo),text.substr(quick_header.size(),start-quick_header.size()),sum};
+    validate_quick(save);
+    return save;
+}
+
 fs::path save_directory() {return demo_directory().parent_path()/"saves";}
 fs::path save_slot(int slot) {
     // Slot 5 remains readable through the launcher for the earlier five-slot build.

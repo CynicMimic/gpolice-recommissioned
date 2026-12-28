@@ -41,6 +41,7 @@ public:
         int view_mode=0;
         Vec3 flyby_eye{};
         int camera_distance=0,camera_eased_distance=0,camera_height=0,camera_tilt=0;
+        int entry_orbit=-1;
         Vec3 raptor_head_offset{};
         // GAMERAPT body, head and cockpit angles and the Rhino body angles (16-bit).
         int raptor_heading=0,raptor_hover_pitch=0,raptor_hover_roll=0,raptor_bank=0,raptor_aim=0;
@@ -55,7 +56,16 @@ public:
     struct Effect { std::int64_t key[4]{}; Vec3 origin{}; steering::Matrix basis{}; bool use_basis=false; };
     struct Piece { std::int64_t key[4]{}; steering::Vector position{}; steering::Matrix basis{}; };
     struct Rock { int shape=0; bool visible=false; steering::Vector position{}; steering::Matrix basis{}; };
+    // Only the two scripted endpoints need sub-field motion deadlines.
+    struct Track {
+        int id=-1, last=0, next=0;
+        steering::Vector position{},fraction{},velocity{};
+        steering::Vector at(int clock) const;
+    };
     struct Snapshot {
+        int script_clock=0,script_mode=0;
+        int previous_subject=-1,subject_clock=-1;
+        Track eye,subject;
         bool flying=false, shutter_view=false, external=false;
         PlayerVehicle vehicle=PlayerVehicle::havoc;
         int shake_yaw=0,shake_pitch=0;

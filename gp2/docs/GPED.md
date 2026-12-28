@@ -1,5 +1,12 @@
 # GPed handbook
 
+<a id="timer-order"></a>
+## 29 December 2026 · Test Play
+
+In GP2, when two timers expire together, the one armed first runs first. It can cancel the second. To change the order, cancel and re-arm the event. Existing maps need no conversion.
+
+Rebuild with `./build.sh --native`, restart GPed and run `./GPed --check-install` from `gp2`. Open **Relay shift** and press **F5**. Hold **W** to reach the relay and listen for the engine change from Havoc to Rhino. **Shift+F5** returns to editing. Driving audio plays in the game only. If the engine goes quiet, check the Custom Player under **Settings → Game libraries**. The Native preview and Play both use the updated [city wall renderer](DISPLAY.md#overlapping-city-walls). The Editor view stays the default. [Implementation](GPED-IMPLEMENTATION.md#timer-order).
+
 <a id="presentation-20261226"></a>
 **26 December 2026 · Source installation.** The editor icon and game typefaces ship with both development branches. Keep the game folders and hidden artwork together. [Prepare the game libraries](../README.md#prepare-your-game-libraries) and restart GPed after rebuilding. The Editor view remains the default. F5 uses the Custom Player and the project's play settings.
 

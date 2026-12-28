@@ -24,6 +24,10 @@ const RoadPeer* RoadTraffic::nearby_target(Point position,int rings) const {
     return nullptr;
 }
 bool RoadTraffic::civilian_gate_pass(const RoadDriver& driver) const {
+    const auto* gate=approaching_gate(driver);
+    return gate && gate->open;
+}
+const RoadTraffic::Gate* RoadTraffic::approaching_gate(const RoadDriver& driver) const {
     const int axis=(driver.heading&1)?0:2;
     const int offset=driver.heading>=2?-327680:327680;
     for(const auto& gate:gates) {
@@ -34,9 +38,19 @@ bool RoadTraffic::civilian_gate_pass(const RoadDriver& driver) const {
             const auto shift=i==axis?offset:0;
             if(std::abs(d-shift)>gate.half[i]+(i==axis?327680:0))inside=false;
         }
-        if(inside)return gate.open;
+        if(inside)return &gate;
     }
-    return false;
+    return nullptr;
+}
+std::optional<int> RoadTraffic::gate_region(const RoadDriver& driver) const {
+    // GP3DGR 800c4b4c extends the search along the direction of travel.
+    // A mission vehicle changes region only inside the original box.
+    const auto* gate=approaching_gate(driver);
+    if(!gate)return std::nullopt;
+    const int axis=(driver.heading&1)?0:2;
+    if(std::abs(std::int64_t(gate->center[axis])-driver.position[axis])<=gate->half[axis])
+        return gate->destination;
+    return driver.region;
 }
 namespace {
 using Point=RoadMap::Point;
@@ -177,10 +191,12 @@ int RoadTraffic::yield_speed(int previous,const RoadPeer& peer,Point from) {
     else if(peer.speed)speed=std::min(speed,peer.speed);
     return speed<250?0:speed;
 }
+int RoadTraffic::direction(Point target,Point position) const {
+    return idle_seed?(steering::next_random(*idle_seed)%4)*16:RoadMap::target_direction(target,position);
+}
 const RoadPeer* RoadTraffic::ahead(const SteeringTables& t,const RoadDriver& d,Point target) const {
     auto from=d.position,to=d.endpoint;
     int action=d.action,heading=d.heading,range=0;
-    const auto desired=RoadMap::target_direction(target,from);
     for(;;) {
         const int segment=norm(delta(to,from));
         if(!segment)return nullptr;
@@ -188,6 +204,7 @@ const RoadPeer* RoadTraffic::ahead(const SteeringTables& t,const RoadDriver& d,P
         const int curve=action>=10 && action<=14?action-8:0;
         if(const auto* peer=candidate(t,from,to,heading,curve))return peer->following==self?nullptr:peer;
         from=to;from[0]=(from[0]&~4095)+2048;from[2]=(from[2]&~4095)+2048;
+        const int desired=direction(target,d.position);
         const int descriptor=t.roads.course(d.region,from,desired,heading).descriptor;
         action=descriptor&15;heading=RoadMap::exit_heading(descriptor);
         to=t.roads.advance(d.region,to,descriptor,0);

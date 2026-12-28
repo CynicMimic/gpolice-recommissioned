@@ -196,6 +196,14 @@ def prepare_custom(project, library, disc, out):
         for code, args in event.actions:
             if code == "transfer":
                 vehicles.add(args[0])
+    # The copied City kit starts in a Havoc. Its engine and effects alone
+    # cannot cover a different start or an authored Transfer.
+    if len(vehicles) > 1 or VEHICLES[project["vehicle"]] != library.number:
+        from presentation_assets import export_vehicle_audio
+        from remaster_assets import AudioPack
+        initial = vehicle_model(project["vehicle"])
+        transfers = [vehicle_model(name) for name in sorted(vehicles - {project["vehicle"]})]
+        export_vehicle_audio(pal(), out / "audio", AudioPack(), initial, transfers)
     for name in sorted(vehicles):
         donor = kit("gp2", VEHICLES[name])
         # PAL models use global IDs. Keep the authored grid, program, profiles

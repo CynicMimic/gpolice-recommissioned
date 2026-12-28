@@ -41,6 +41,9 @@ class MissionAudio {
     void update_loop(int owner,const std::string& key,double left,double right,double pitch,int repeat);
     void stop_loop(int owner);
     SDL_AudioDeviceID device_ = 0;
+    // A nested scripted scene is the only mixer running while its caller
+    // is suspended. Both use the same queued 44.1 kHz format.
+    MissionAudio* device_owner_ = nullptr;
     bool paused_ = false;
     double music_gain_=1,sfx_gain_=1,speech_gain_=1;
     int sound_mode_=1;
@@ -49,7 +52,7 @@ class MissionAudio {
 public:
     MissionAudio(); // Front end: UI sounds and selected briefing voice only.
     void briefing_voice(const std::filesystem::path&);
-    explicit MissionAudio(const std::filesystem::path& directory,bool remastered=true);
+    explicit MissionAudio(const std::filesystem::path& directory,bool remastered=true,MissionAudio* device_owner=nullptr);
     void select_remaster(bool);
     // Instance-local clip names only identify a recording within one import.
     void subtitle_story(int story);
@@ -70,8 +73,8 @@ public:
     void menu_stop();
     void menu_sounds(const std::filesystem::path&);
     void leave_menu();
-    bool player_engine_running() const;
-    void player_engine(double left,double right,double pitch);
+    bool player_engine_running(const std::string& key="engine") const;
+    void player_engine(double left,double right,double pitch,const std::string& key="engine");
     void cannon_loop(int resource,double left,double right,double pitch);
     void raptor_servo(double left,double right,double pitch,bool restart);
     void field(int mood,bool scripted=false);

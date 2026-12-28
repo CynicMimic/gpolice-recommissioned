@@ -3,6 +3,7 @@
 #define GL_GLEXT_PROTOTYPES
 #include "graphics.hpp"
 #include "hud_phosphor.hpp"
+#include "hud_instruments.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -87,6 +88,38 @@ int main() try {
         std::printf("%dx%d edge on background 20:",width,height);for(auto v:profile)std::printf(" %d",v);std::puts("");
         layer(80);require(sample(edge-3)==core && sample(edge+1)==profile[1],"second layer reused the first layer's light");
         require(sample(left+width/4+1)>20,"second isolated layer failed to emit");
+        // WAYPOINT and its arrows start below full red. Phosphor can push
+        // them to the same red limit as the selected weapon.
+        glUseProgram(0);glActiveTexture(GL_TEXTURE0);glDisable(GL_TEXTURE_2D);
+        for(int intensity:{0,75,100}) {
+            glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+            auto markings=[] {
+                scene_gl::interface_emission(SceneShader::hud_gain);
+                hud_instruments::ink(200);glRectf(70,100,90,120);
+                hud_instruments::ink(255);glRectf(150,100,170,120);
+                hud_instruments::ink(0,255,0);glRectf(230,100,250,120);
+            };
+            markings();phosphor.draw(white,intensity,markings);
+            for(int x:{width/4,width/2}) {
+                sample(left+x);
+                require(rgba[0]==(x==width/4 && !intensity?200:255) &&
+                        rgba[1]==(intensity==0?10:intensity==75?14:17) &&
+                        rgba[2]==rgba[1],"red HUD core lost chroma headroom");
+            }
+            require(sample(left+3*width/4)==255 && !rgba[0] && !rgba[2],"green HUD ink changed");
+        }
+        // Dim queue entries and mixed faction colours must pass through.
+        // Check the pulse ramp and the half-opacity used by the lock marks.
+        auto tint=[](int r,int g,int b,float alpha=1.f) {
+            hud_instruments::ink(r,g,b,alpha);
+            std::array<GLfloat,4> c{};
+            glGetFloatv(GL_CURRENT_COLOR,c.data());
+            require(c[3]==alpha,"HUD ink changed opacity");
+            return std::array<long,3>{std::lround(c[0]*255),std::lround(c[1]*255),std::lround(c[2]*255)};
+        };
+        require(tint(90,0,0)==std::array<long,3>{90,0,0},"dim weapon name changed");
+        require(tint(255,128,0)==std::array<long,3>{255,128,0},"mixed faction colour changed");
+        require(tint(133,0,0,.5f)==std::array<long,3>{133,5,5},"red pulse ramp changed");
         require(glGetError()==GL_NO_ERROR,"OpenGL error");
     }
     glUseProgram(0);glDeleteProgram(program);glDeleteVertexArrays(1,&vao);

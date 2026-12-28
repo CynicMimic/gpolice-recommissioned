@@ -4,6 +4,7 @@ namespace woj::mission {
 struct WeaponSound { int resource=0,volume=0,pitch=256; };
 // Original 80015d88 arguments use volume bytes and pitch256 as unity.
 inline WeaponSound npc_launch_sound(FlightWeapon weapon,unsigned projectile_class,bool turret,bool special_cannon=false) {
+    if(weapon==FlightWeapon::epp)return {1221,170,256};
     if(weapon==FlightWeapon::cannon && special_cannon)return {1212,130,356};
     if(weapon==FlightWeapon::laser)return {1234,150,256};
     if(weapon==FlightWeapon::cannon && turret)return {1234,220,256};
@@ -41,7 +42,9 @@ inline std::vector<WeaponSound> launch_weapon_sounds(PlayerVehicle vehicle,const
             if(type==6 && request.salvo_index==6)return {{1248,200,256}};
         } else if(vehicle==PlayerVehicle::corsair) {
             if(type==19 && begin_burst)return {{1256,200,256}};
-        } else if(vehicle!=PlayerVehicle::rhino) {
+        } else if(vehicle==PlayerVehicle::rhino) {
+            if(type==18)return {{1233,80,280}}; // GAME.BIN 80124374, mortar
+        } else {
             if(type==1 || type==11)return {{1263,80,280}};
             if(type==9 || type==10)return {{1264,150,256}};
         }

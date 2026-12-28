@@ -16,6 +16,7 @@ Scenario::Bytes read(const std::filesystem::path& path) {
 MissionFiles load_mission_files(const std::filesystem::path& dir) {
     MissionFiles result;
     result.cinematic=std::filesystem::exists(dir/"cinematic");
+    result.authored_conditions=std::filesystem::is_regular_file(dir/"gped-conditions");
     if (result.cinematic) {
         std::ifstream marker(dir/"cinematic");
         if (!(marker>>result.cinematic_mood) || (std::filesystem::exists(dir/"attract")?(result.cinematic_mood<0 || result.cinematic_mood>14):(result.cinematic_mood<19 || result.cinematic_mood>26)))

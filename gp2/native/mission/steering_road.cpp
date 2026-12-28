@@ -53,6 +53,20 @@ RoadMap RoadMap::load(const std::filesystem::path& path) {
     if (in.peek()!=EOF) throw std::runtime_error("Trailing road map data");
     return map;
 }
+int RoadMap::camera_region(Point eye) const {
+    // MAING 80098c5c reads the padded GRD. The outer coarse cell (eight
+    // road tiles) on each side is excluded, even at the edge of the map.
+    // Both endpoints belong to the dome. The first match wins a shared edge.
+    const auto inside=[](int value,int origin,int size) {
+        const auto offset=std::int64_t(value)-std::int64_t(origin)*16384;
+        return offset>=131072 && offset<=std::int64_t(size)*16384-131072;
+    };
+    for(std::size_t i=0;i<regions.size();++i) {
+        const auto& r=regions[i];
+        if(inside(eye[0],r.x0,r.width) && inside(eye[2],r.z0,r.height))return int(i);
+    }
+    return 0;
+}
 RoadMap::Surface RoadMap::surface(int region,Point p) const {
     if (region<0 || std::size_t(region)>=regions.size()) return {};
     const auto& r=regions[region];
@@ -236,31 +250,60 @@ bool RoadDriver::sample(const SteeringTables& tables,Point& next) {
     yaw=std::int16_t(yaw+sign*(a-16384));
     return true;
 }
-bool RoadDriver::plan(const SteeringTables& tables,int region,Point target,int target_speed,bool attacking,const RoadTraffic* traffic) {
+bool RoadDriver::plan(const SteeringTables& tables,int region,Point target,int target_speed,RoadOrder order,const RoadTraffic* traffic) {
     const auto& map=tables.roads;
+    // 800bcb28, 800bcf80. Orders 4 and 16 release a wait and bypass
+    // red lights. They still use lane selection and yield to other cars.
+    const bool fast=order==RoadOrder::fast || order==RoadOrder::catch_up;
     int lane_request=0;
     Point next=endpoint;
-    if(traffic && traffic->signals)traffic->signals->approach(map,*this);
+    if(traffic && traffic->signals) {
+        if(fast && signal) {
+            traffic->signals->release(*this);
+            if(action==17 || action==19)action=1;
+        }
+        traffic->signals->approach(map,*this);
+    }
     if(action==17)action=19;
     if (action==1 || action==19) {
-        const int desired=map.target_direction(target,position);
+        const int desired=traffic?traffic->direction(target,position):map.target_direction(target,position);
         const auto choice=map.course(region,position,desired,heading);
-        if (choice.missing && !flying) return false;
-        if(!flying && traffic && traffic->signals && (action==19 || (choice.descriptor&64))) {
+        if (choice.missing && !flying) {
+            // GP3DGR 800bced4 calls 800bbafc before queuing removal.
+            // Keep this distinct from an unsupported interpolation action.
+            action=lost_lane;
+            return false;
+        }
+        if(!fast && !flying && traffic && traffic->signals && (action==19 || (choice.descriptor&64))) {
             if(!traffic->signals->enter(map,*this))return true;
         }
         const int tile=choice.surface.tile, desc=choice.descriptor, step=desc&15;
-        const bool gate_turn=ambient && (tile==33 || tile==34) &&
-                             (!traffic || !traffic->civilian_gate_pass(*this));
+        const bool gate_tile=tile==33 || tile==34;
+        // 800c4dc4: a gate tile without a matching gate sends both kinds
+        // of vehicle back. Only civilians also turn at a closed gate.
+        bool gate_turn=false;
+        if(gate_tile && action==1) {
+            if(ambient)gate_turn=!traffic || !traffic->civilian_gate_pass(*this);
+            else if(traffic) {
+                const auto destination=traffic->gate_region(*this);
+                if(!destination)gate_turn=true;
+                else if(*destination>=0 && std::size_t(*destination)<map.regions.size())
+                    this->region=region=*destination;
+            }
+        }
         if(gate_turn) {
             action=tile==33?25:24;remaining=-1;
             const int left=((desc>>4)+3)&3,extent=tile==33?12288:4096;
             next=position;next[0]+=due_x[left]*extent;next[2]+=due_z[left]*extent;
             endpoint=next;heading=(heading+2)&3;
         } else {
-            if(!flying && (desc&128) && (ambient || heading==0))lane_request=3;
-            if((step==8 || step==9) && (tile==18 || tile==36 || tile==37 || tile==39 || tile==40 || tile==52))
-                lane_request=step-7;
+            // PAL 800bd4fc skips the lateral clearance request for flyers.
+            // They still follow the lane change in the road descriptor.
+            if(!flying) {
+                if((desc&128) && (ambient || heading==0))lane_request=3;
+                if((step==8 || step==9) && (tile==18 || tile==36 || tile==37 || tile==39 || tile==40 || tile==52))
+                    lane_request=step-7;
+            }
             heading=RoadMap::exit_heading(desc);
             int slope=0;
             if (tile==56) slope=heading==choice.surface.rotation?1:-1;
@@ -274,18 +317,18 @@ bool RoadDriver::plan(const SteeringTables& tables,int region,Point target,int t
                 if ((second&0x4f)==1) {
                     const auto look=map.advance(region,next,second,0);
                     const int third=map.course(region,look,desired,heading).descriptor;
-                    if ((third&0x4f)==1) {
+                    if (fast || (third&0x4f)==1) {
                         if (speed<cruise) speed+=500;
                         if (speed<cruise-1000) speed=std::max(1500,cruise-1000);
                     } else if (!slope) {action=16;remaining=-1;}
                 }
             } else {
                 action=step;remaining=-1;
-                if (step==8 || step==9 || step==11 || step==12 || step==13 || step==14) {
+                if (!fast && (step==8 || step==9 || step==11 || step==12 || step==13 || step==14)) {
                     // PAL 800bd4cc only applies the minimum when increasing a
                     // speed below cruise-1000. Slow lane changes retain speed.
                     if (speed<cruise-1000) speed=std::max(1500,cruise-1000);
-                } else speed=std::max(1500,cruise-1000);
+                } else if (!fast) speed=std::max(1500,cruise-1000);
             }
         }
     } else if (--remaining==0) {
@@ -300,7 +343,12 @@ bool RoadDriver::plan(const SteeringTables& tables,int region,Point target,int t
         endpoint=next;
     }
     if (!sample(tables,next)) return false;
-    if (attacking && target_speed>=0 && std::abs(position[0]-target[0])<=15999 &&
+    if ((order==RoadOrder::patrol || order==RoadOrder::catch_up) && target_speed>=0) {
+        // 800bd830: escorts can exceed their own cruise speed.
+        if(speed<target_speed)speed+=1000;
+        speed=std::min({speed,target_speed,cruise*4/3});
+    }
+    if (order==RoadOrder::attack && target_speed>=0 && std::abs(position[0]-target[0])<=15999 &&
         std::abs(position[2]-target[2])<=15999 &&
         (std::abs(position[0]-target[0])>8000 || std::abs(position[2]-target[2])>8000)) {
         if (speed<target_speed) speed+=500;
@@ -314,6 +362,9 @@ bool RoadDriver::plan(const SteeringTables& tables,int region,Point target,int t
             if(next_vehicle)speed=traffic->yield_speed(speed,*next_vehicle,position);
         }
     }
+    // 800bda1c..800bdaac stops an idle scripted vehicle only after
+    // route selection and the search for a vehicle ahead.
+    if(traffic && traffic->idle_seed)speed=0;
     if(!speed) {interval=120;++remaining;velocity={};return true;}
     Point delta;
     for (int i=0;i<3;++i) delta[i]=next[i]-position[i];

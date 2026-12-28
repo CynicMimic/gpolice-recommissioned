@@ -419,7 +419,7 @@ static void gpu_frames_close(void){
 
 /* Render thread. */
 static void exec_swap(void *v){
-    (void)v;output_swap(q.window);
+    output_swap(q.window,*(const SDL_Point *)v);
     uint32_t k=atomic_load_explicit(&q.swaps_done,memory_order_relaxed)+1;
     q.swap_ticks[k&7]=SDL_GetPerformanceCounter();
     gpu_frames_after_swap();
@@ -534,12 +534,12 @@ static void q_stats_line(const char *label){
 static int q_swaps_reached(uint32_t target){return (int32_t)(atomic_load(&q.swaps_done)-target)>=0;}
 /* Present: the render thread swaps; the game thread may run at most
  * GP_RENDER_THREAD_AHEAD frames ahead of it (auto by default, see queue_start). */
-static void queue_swap(void){
-    if(!queue_active()){output_swap(r.window);gpu_frames_after_swap();return;}
+static void queue_swap(SDL_Point source){
+    if(!queue_active()){output_swap(r.window,source);gpu_frames_after_swap();return;}
     q.frames++;
-    if(q.mode==Q_INPLACE){q_publish();output_swap(r.window);gpu_frames_after_swap();q_error_report();return;}
+    if(q.mode==Q_INPLACE){q_publish();output_swap(r.window,source);gpu_frames_after_swap();q_error_report();return;}
     int behind=q.swaps_recorded&&!q_swaps_reached(q.swaps_recorded);
-    q_alloc(exec_swap,0,0,NULL);q_commit();q.swaps_recorded++;
+    SDL_Point *size=q_alloc(exec_swap,sizeof *size,0,NULL);*size=source;q_commit();q.swaps_recorded++;
     q_publish();
     int ahead=q.ahead>=0?q.ahead:!behind;
     if(ahead)q.ahead_frames++;

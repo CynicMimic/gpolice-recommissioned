@@ -1,4 +1,5 @@
 #include "mission_files.hpp"
+#include "collision.hpp"
 #include "steering.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -67,5 +68,24 @@ int main(int argc,char** argv) {
     for(int id:{2,3})require(crossing.actors[id].defender_leader==1,"team did not intercept threat after entering its dome");
     std::cout<<"Team threat inner-dome filter and entry recheck passed\n";
 
+    // Ordinary Patrol uses the escorted actor's own list. The initial entry
+    // predates the order. Refresh it at 1000 clocks, then lose the attacker.
+    event(1,{{5,obj(1)},{5,obj(4)},{39,obj(4),obj(0)},{3,obj(1),obj(0)},{0,events+32}});
+    event(2,{{39,obj(4),obj(0)}});
+    script[events+34]=1;w(events+36,cursor);w(cursor,1);
+    CollisionData empty;
+    FlightWorld orbit;orbit.space=true;orbit.retail=&empty;orbit.math_tables=&tables;
+    Scenario patrol(script,files.objectives,profiles,&orbit);
+    auto& escort=patrol.actors[1];
+    const auto& c=escort.steering;
+    patrol.tick(.90,{},&orbit);
+    require(c.command==3 && c.chosen==0,"Patrol reacted to an old threat");
+    patrol.tick(.90,{},&orbit);
+    require(escort.order==3 && escort.target==0 && c.command==2 && c.chosen==4,
+            "Patrol ignored a new PutInAList or lost its original order");
+    patrol.actors[4].active=false;
+    patrol.tick(.90,{},&orbit);
+    require(c.command==3 && c.chosen==0,"Patrol failed to return after interception");
+    std::cout<<"Patrol threat-age check, PutInAList interception and rejoin passed\n";
 
 }

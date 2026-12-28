@@ -46,6 +46,7 @@ void gp_render_ground_textures(int enabled);
 #include "resource_overrides.h"
 #include "presentation_packs.h"
 #include <SDL2/SDL.h>
+#include "../../shared/fullscreen.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -172,6 +173,22 @@ static int native_graphics_open(void *window) {
     gp_crash_context_failure(gp_render_error());
     fprintf(stderr,"[native-render] %s\n",gp_render_error());return -1;
 }
+/* The host supplies physical drawable pixels. Map through the fitted
+ * picture before testing the CRT glass or the flat gameplay viewport. */
+static int native_graphics_point(int x,int y,int *gx,int *gy) {
+    gp_render_info info;
+    if(!gp_render_get_info(&info)||info.width<=0||info.height<=0)return 0;
+    int dw,dh;SDL_GL_GetDrawableSize(gp_render_window(),&dw,&dh);
+    if(dw==info.drawable_width&&dh==info.drawable_height)return gp_render_crt_map_pointer(x,y,gx,gy);
+    double px=x+.5,py=y+.5;
+    if(!gp_picture_point(info.drawable_width,info.drawable_height,dw,dh,&px,&py)){
+        *gx=*gy=-1;return 1;
+    }
+    if(gp_render_crt_map_pointer((int)px,(int)py,gx,gy))return 1;
+    *gx=SDL_clamp((int)((px-info.x)*info.logical_width/info.width),0,info.logical_width-1);
+    *gy=SDL_clamp((int)((py-info.y)*info.logical_height/info.height),0,info.logical_height-1);
+    return 1;
+}
 static void native_graphics_present(void) {
     gp_render_present();gp_render_info info;
     if(gp_render_get_info(&info)) {
@@ -182,15 +199,19 @@ static void native_graphics_present(void) {
             hle_screen_native_view(info.logical_width,info.logical_height,info.x,info.y,info.width,info.height);
     }
 }
-/* OEM ExitProcess uses _exit. Release the exclusive monitor mode while
- * SDL still owns the window on both that path and normal runtime teardown. */
+/* OEM ExitProcess uses _exit. Release the borderless window on that path too. */
 static void restore_desktop_on_exit(int status) {
     (void)status;
     SDL_Window *window=gp_render_window();
     if(window && (SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN))
         SDL_SetWindowFullscreen(window,0);
 }
+static void exit_game(int status) {
+    gp_input_shutdown_feedback();
+    restore_desktop_on_exit(status);
+}
 static void native_graphics_close(void) {
+    gp_input_force_flight(0);
     restore_desktop_on_exit(0);
     gp_control_menu_close();gp_graphics_menu_close();gp_native_engine_after_frame(NULL);gp_native_engine_overlay(NULL);gp_fps_overlay_reset();
     gp_native_movie_detach();gp_frontend_images_detach();gp_native_shadow_live_detach();gp_native_session_detach();gp_render_close();
@@ -444,6 +465,8 @@ static int run_game(int argc, char **argv) {
     recomp_host_init();
     hle_manual_lookup=gp_movie_lookup;
     gp_register_input();
+    atexit(gp_input_shutdown_feedback);
+    hle_on_exit=exit_game;
     gp_input_controller_configure(&config);
     gp_render_bloom_shortcut(gp_sdl_scancode(gp_config_int(&config,"DebugKey","Bloom")),gp_input_bloom_down);
     if(gp_config_int(&config,"Controller","Enabled") &&
@@ -507,19 +530,14 @@ static int run_game(int argc, char **argv) {
         if(!gp_render_crt_configure(!legacy_renderer && gp_config_int(&config,"CRT","Enabled"),monitor_pack)){
             fprintf(stderr,"[native-crt] %s\n",gp_render_error());return 64;
         }
-        hle_screen_native_point_hook=gp_render_crt_map_pointer;
+        hle_screen_native_point_hook=native_graphics_point;
         hle_screen_native_prepare_hook=native_graphics_prepare;
         hle_screen_native_open_hook=native_graphics_open;
         hle_screen_native_present_hook=native_graphics_present;
         hle_screen_native_close_hook=native_graphics_close;
-        hle_on_exit=restore_desktop_on_exit;
     }
     gp_crash_context_event("opening SDL window and renderer");
     int initial_fullscreen=config.loaded && gp_config_int(&config,"Display","Fullscreen");
-    /* Open at the requested windowed size before entering an exclusive mode.
-     * SDL can then restore a normal window when the player leaves fullscreen. */
-    if(native_renderer && gp_config_int(&config,"Native","ConfigVersion")>=2 &&
-       !strcmp(gp_config_string(&config,"Display","ResolutionMode"),"fixed"))initial_fullscreen=0;
     if(hle_screen_open("G-Police: Recommissioned",initial_fullscreen,getenv("GP_HEADLESS")!=NULL)) return 3;
     gp_app_icon_apply((SDL_Window *)hle_screen_window());
     if(native_renderer)gp_graphics_display_open(&config);

@@ -5,6 +5,7 @@
 #include "effect_visibility.hpp"
 #include "scripted_camera.hpp"
 #include "steering_duel.hpp"
+#include "damage_evasion.hpp"
 #include "steering_traffic.hpp"
 #include "ambient_traffic.hpp"
 #include "view_depth.hpp"
@@ -30,6 +31,8 @@
 
 namespace woj::mission {
 
+struct ShotTiming;
+
 enum class ObjectiveState { hidden, active, complete, failed };
 enum class MissionResult { flying, success, failure };
 struct MissionMessage {
@@ -42,6 +45,7 @@ struct MissionActor {
     RaptorMotion npc_raptor;
     RaptorNavigation npc_raptor_navigation;
     steering::DuelPilot duel;
+    steering::DamageEvasion evasion;
     steering::Guns guns;
     CraftLight engine_light;
     std::array<unsigned,4> special_effects{};
@@ -78,6 +82,19 @@ struct MissionActor {
     steering::Vector move_offset{};
     bool arn_collision=true;
     Vec3 collision_half{};
+    bool ship_section() const {return steering.type>=233 && steering.type<=235;}
+    bool protected_structure() const {return actor_class==16 && max_hull==7000;}
+    bool orbital_piece(int shape,Vec3 center) const {
+        // A compound can share the same SHP with another ship. The defender's
+        // replacement anchor is offset from its actual piece but contains it.
+        return actor_class==16 && shape==model &&
+            std::abs(center.x-spawn.x)<=collision_half.x &&
+            std::abs(center.y-spawn.y)<=collision_half.y &&
+            std::abs(center.z-spawn.z)<=collision_half.z;
+    }
+    // 80070b00 offsets only the actor collider. Rendering, camera tracking,
+    // targeting and the separate terrain body still use the placement.
+    int collision_y_offset() const {return steering.type==233?-7122:steering.type==235?-354:0;}
     unsigned collision_class = 0;
     double yaw = 0, radius = 0;
     std::uint16_t spawn_yaw = 0;
@@ -88,6 +105,7 @@ struct MissionActor {
     bool target_known() const {return !requires_scan || target_classified;}
     bool epp_attack = false, disabled=false;
     int lethal_stage=0,lethal_clock=0; // Pending choice, crash initialization, then falling wreck.
+    bool lethal_in_cast=false;
     int death_until = 0; // Original Orion's visible five-second destruction stage.
     std::string name;
 };
@@ -104,7 +122,7 @@ public:
     using Bytes = std::vector<std::uint8_t>;
     using Profiles = std::map<int, Bytes>;
     Scenario(const Bytes& mission, const Bytes& objectives, const Profiles& profiles,
-             const FlightWorld* world=nullptr,bool skip_flyin=false,const AmbientTraffic* initial_traffic=nullptr,int difficulty=1,bool staged_entry=false,int required=-1, bool editor=false);
+             const FlightWorld* world=nullptr,bool skip_flyin=false,const AmbientTraffic* initial_traffic=nullptr,int difficulty=1,bool staged_entry=false,int required=-1, bool editor=false, bool movie=false);
     enum class Entry { none, prepared, tracking, chase, cockpit };
     Entry entry=Entry::none;
     int entry_letterbox_open=-1;
@@ -129,6 +147,7 @@ public:
     // Hor+ view ([Display] GameplayView = auto); 1 is the original view.
     void setOrbitalView(const steering::Matrix& body,steering::Vector eye,double extend=1,double fov=1) {
         orbital_view_=steering::orbital_view(body,eye);
+        orbital_view_.published_clock=int(source_clock());
         widen_orbital(orbital_view_,extend,fov);
     }
     // Q14 cosine of the civilian spawn exclusion cone; 0x2d41 is the original 45 degrees.
@@ -149,7 +168,7 @@ public:
     void setFlightWorld(const FlightWorld& world) { world_=&world; }
     void setSteeringTables(const SteeringTables& tables) { steering_tables_ = &tables; }
     void tick(double seconds, Vec3 player, const FlightWorld* world = nullptr,bool radio_busy=false);
-    void damage(int actor, int amount, int source = -1,bool epp=false);
+    void damage(int actor, int amount, int source = -1,bool epp=false,bool blast=false);
     void collide(int first,int second);
     void playerCommand(WeaponEffect command,int target);
     void identify(int actor);
@@ -165,9 +184,11 @@ public:
         unsigned collision_class=0;
         WeaponBasis launch_pose{};
         int phase=0,age_clock=0;
-        std::vector<int> ignored_actors;
+        std::vector<int> ignored_actors{};
         int wall_region=-1,launch_clock=-1;
         bool world_contact=true;
+        int paired_target=-1;
+        int guide_period=0; // zero for straight rounds
     };
     const std::vector<Round>& rounds() const { return rounds_; }
     struct RoundLaunch { Vec3 position; FlightWeapon weapon; unsigned collision_class; steering::Vector muzzle_velocity; bool turret; int clock; bool special_cannon=false; };
@@ -200,6 +221,7 @@ public:
     bool waypointMarker(int actor) const {return objects.at(actor).kind==-2;}
     Vec3 waypoint() const;
     std::optional<CameraView> scriptedView() const;
+    bool scriptedCamera() const {return cinematic || view_mode!=0 || entry==Entry::tracking || entry==Entry::chase;}
     const ScriptLighting& lighting() const {return lighting_;}
     std::uint32_t source_clock() const {return pal_clock(fields_);}
     std::uint32_t lighting_clock() const {return source_clock();}
@@ -242,6 +264,9 @@ private:
     std::vector<PlacedBlast> placed_blasts_; // Drained by Session after simulation.
 
     std::vector<PendingRemoval> pending_removals_;
+    std::vector<int> pending_destructions_; // Scripted Kill orders awaiting an actor update.
+    struct SteeringLoss { int actor; std::optional<std::uint32_t> when; };
+    std::optional<std::vector<SteeringLoss>> steering_losses_;
     std::uint64_t fields_=0;
     std::vector<int> target_registry_;
     void registerTarget(const MissionActor&);
@@ -250,9 +275,16 @@ private:
     void removePlaced(const MissionActor&,bool scripted=false);
     void updatePlaced();
     void updateTeam(int team,int member,bool add);
-    struct Object { int kind,flags=0,team=-1,leader=-1; std::vector<int> members; Vec3 point{}; };
+    struct Object {
+        int kind,flags=0,team=-1,leader=-1;
+        bool camera_clearance=false;
+        std::vector<int> members;
+        Vec3 point{};
+    };
     std::vector<Object> objects;
+    std::array<int,3> ship_sections_{{-1,-1,-1}}; // Active avoidance list, 800723b8.
     std::vector<Trigger> triggers;
+    std::uint64_t timer_sequence_=0;
     std::vector<MissionMessage> radio;
     std::vector<double> speeds, weapon_cooldown;
     std::vector<bool> camera_arrived;
@@ -263,7 +295,11 @@ private:
     std::vector<std::int64_t> counts;
     int event_first=-1,event_second=-1;
     std::optional<std::uint32_t> action_clock_;
-    std::uint32_t next_proximity_clock_=250;
+    // 800b56f8 is consumed separately from the guard against late failures.
+    bool success_pending_=false;
+    // GPed authored timers encode four ticks per second. The disc uses two.
+    std::uint32_t poll_period_=500, next_proximity_clock_=500;
+    void use_authored_conditions() {poll_period_=next_proximity_clock_=250;}
     void reserveLandingPad(MissionActor&,steering::Vector);
     int resolveActor(int reference) const;
     void writeFlag(int index,bool set);
@@ -271,11 +307,13 @@ private:
     double clock=0, remainder=0;
     int damage_player=0;
     int viewpoint=-1,view_target=-1,view_mode=0;
+    // Timed movie retarget on the same camera, for sub-field presentation.
+    int previous_movie_target_=-1,movie_target_clock_=-1;
     steering::Vector view_offset{};
     ScriptLighting lighting_;
     using Aggressor=steering::TeamThreat;
     std::map<int,std::vector<Aggressor>> aggressors;
-    void addAggressor(int roster,int actor);
+    void addAggressor(int roster,int actor,std::optional<std::uint32_t> when=std::nullopt);
     void resolveAttackSide(MissionActor&,steering::Vector origin);
     struct DefenseOrder {
         int target=-1,leader=-1,code=49;
@@ -286,7 +324,11 @@ private:
     void orderTeamDefend(int team,int target,int code=49);
     void updateDefenseOrders();
     void activate(int id);
+    void fireTimer(int id);
     void fire(int id);
+    void attacked(int source,int victim);
+    void approach_attack(MissionActor& source,const MissionActor& victim,int when,
+                         const steering::Vector& origin,const steering::Vector& destination);
     void action(const Action&,const Trigger* source=nullptr);
     bool matches(const Trigger&);
     const std::vector<int>& members(int reference) const;
@@ -300,6 +342,11 @@ private:
     const std::map<int,std::uint16_t>* model_scales_ = nullptr;
     StreetSignals street_signals_;
     steering::View steering_view_;
+    struct TrafficCut {
+        std::uint32_t issued;
+        steering::Vector eye,nose;
+    };
+    std::optional<TrafficCut> traffic_cut_;
     steering::OrbitalView orbital_view_;
     bool has_steering_view_=false;
     int civilian_spawn_cone_=0x2d41;
@@ -309,6 +356,17 @@ private:
     CivilianStats civilian_stats_;
     std::vector<CivilianDestruction> civilian_destruction_;
     unsigned steering_random_ = 0;
+    // A timed, non-interactive cast can share a separate stream so local
+    // traffic density and player effects cannot change its flight paths.
+    std::uint32_t timing_script_=0;
+    const ShotTiming* shot_=nullptr;
+    int shot_start_=0,background_clock_=0;
+    unsigned cast_random_=0,background_index_=0;
+    unsigned& movement_random(int when);
+    unsigned& combat_random(const MissionActor&,int when);
+    bool cast_arrival(int activation) const;
+    bool cast_combat() const;
+    bool cast_companion(int id) const;
     int formation_slot_=0;
     std::map<int,int> ground_turret_periods_;
     void initialize_ground_turrets(MissionActor&,int now);
@@ -318,7 +376,11 @@ private:
     void steer_aircraft(MissionActor&,const FlightWorld&,int until=-1,bool prepared=false);
     void steer_civilians(int region,int now,bool single=false);
     RoadTraffic road_traffic(int id,int when);
+    bool begin_road(MissionActor&,int now);
     bool steer_road(MissionActor&,const MissionActor&,const FlightWorld&);
+    void removeRoadVehicle(MissionActor&);
+    bool roadDestination(const FlightWorld&,const steering::Vector& position,
+                         steering::Vector& destination,bool route) const;
     void steer_raptor(MissionActor&,const FlightWorld&);
     void start_ground(MissionActor&,int);
     bool steer_ground_motion(MissionActor&,const MissionActor*,const FlightWorld&,bool idle=false);
@@ -329,11 +391,11 @@ private:
     void steer_all_ground_turrets(const FlightWorld&,int now);
     void steer_ground_turrets(MissionActor&,const FlightWorld&,int now);
     void movementComplete(int actor);
-    bool emit_gun_round(MissionActor&,const steering::GunRequest&,const steering::GunRound&,const FlightWorld&,int when,
+    bool emit_gun_round(MissionActor&,int target,const steering::GunRequest&,const steering::GunRound&,const FlightWorld&,int when,
                         const steering::Matrix* basis=nullptr,bool inherit_velocity=true,int damage=-1,unsigned cannon_flags=3,bool special_cannon=false);
     void fire_bike(MissionActor&,const MissionActor&,const FlightWorld&,int when,int region);
     void steer_other(MissionActor&,const MissionActor&,double dt,const FlightWorld*);
-    void advance_rounds(const FlightWorld*);
+    void advance_rounds(const FlightWorld*,int before_callback=-1);
     void steer(double dt, const FlightWorld* world);
 };
 } // namespace woj::mission

@@ -3,6 +3,7 @@
 // scratch directory as its only argument.
 #include "display_config.hpp"
 #include "display_layout.hpp"
+#include "../../../../shared/fullscreen.h"
 #include "effect_visibility.hpp"
 #include "field_of_view.hpp"
 #include "graphics.hpp"
@@ -170,6 +171,18 @@ void graphics_menu_checks() {
 int main(int argc,char** argv) {
     if(argc!=2){std::cerr<<"usage: woj-display-check SCRATCH_DIR\n";return 64;}
     graphics_menu_checks();
+    {
+        const auto box=gp_picture_rect(800,600,1600,900);
+        expect(box.x==200 && box.y==0 && box.w==1200 && box.h==900,"fixed fullscreen preserves aspect");
+        double x=800,y=450;
+        expect(gp_picture_point(800,600,1600,900,&x,&y) && x==400 && y==300,"scaled pointer centre");
+        x=1400;y=450;
+        expect(!gp_picture_point(800,600,1600,900,&x,&y),"ignore right bar");
+        x=640;y=40.5;
+        expect(!gp_picture_point(1280,720,1280,801,&x,&y),"odd height puts the extra row at the top");
+        x=640;y=41.5;
+        expect(gp_picture_point(1280,720,1280,801,&x,&y) && y==.5,"first active row below top bar");
+    }
     expect(display::parse("[Config]\nVersion = 1\n[Native]\nRenderer = opengl\n").problems.empty(),"explicit OpenGL backend accepted");
     expect(display::parse("[Config]\nVersion = 1\n[Native]\nRenderer = OpenGL\n").problems.empty(),"renderer spelling is case insensitive");
     expect(mentions(display::parse("[Config]\nVersion = 1\n[Native]\nRenderer = vulkan\n"),4,"using opengl"),"unimplemented backend diagnosed");
@@ -918,21 +931,36 @@ int main(int argc,char** argv) {
         fs::remove(file);
         ::setenv("XDG_CONFIG_HOME",scratch.c_str(),1);
         ::unsetenv("WOJ_CONFIG");
-        const auto created=display::load(std::nullopt,true);
+        const auto inspected=display::load(std::nullopt,display::LoadMode::inspect);
+        expect(inspected.source==display::Source::builtin && inspected.path==scratch/"gpolice-woj"/"GPoliceWOJ.ini" &&
+               !fs::exists(inspected.path),"inspection leaves the default file absent");
+        const auto created=display::load(std::nullopt);
         expect(created.source==display::Source::created && created.path==scratch/"gpolice-woj"/"GPoliceWOJ.ini" &&
                created.text==display::default_template(),"default file created from template");
-        const auto again=display::load(std::nullopt,true);
+        const auto again=display::load(std::nullopt);
         expect(again.source==display::Source::file && again.text==created.text,"existing file is reused unchanged");
-        bool missing=false;
-        try{display::load(scratch/"absent.ini",true);}catch(const std::runtime_error&){missing=true;}
-        expect(missing,"explicit missing file is an error");
-        ::setenv("WOJ_CONFIG",(scratch/"absent.ini").c_str(),1);
-        missing=false;
-        try{display::load(std::nullopt,true);}catch(const std::runtime_error&){missing=true;}
-        expect(missing,"WOJ_CONFIG missing file is an error");
-        ::unsetenv("WOJ_CONFIG");
-        const auto builtin=display::load(std::nullopt,false);
+        const auto absent=scratch/"absent.ini";
+        ::setenv("WOJ_CONFIG",absent.c_str(),1);
+        for(auto mode:{display::LoadMode::launch,display::LoadMode::inspect}) {
+            auto rejected=[&](const std::optional<fs::path>& path) {
+                try {display::load(path,mode);}
+                catch(const std::runtime_error&) {return true;}
+                return false;
+            };
+            expect(rejected(absent),"explicit missing file is an error");
+            expect(rejected(std::nullopt) && !fs::exists(absent),"missing WOJ_CONFIG is an error");
+            expect(rejected(scratch),"configuration directory rejected");
+            expect(display::load(created.path,mode).text==created.text,"explicit path wins over WOJ_CONFIG");
+        }
+        const auto builtin=display::load(std::nullopt,display::LoadMode::builtin);
         expect(builtin.source==display::Source::builtin && builtin.path.empty(),"--no-config reads nothing");
+        ::unsetenv("WOJ_CONFIG");
+        const std::string future="[Config]\nVersion = 2\n";
+        { std::ofstream(file)<<future; }
+        bool blocked=false;
+        try {display::save_text(file,future,display::apply_changes(future,{{"Display","ScreenOffsetX","3"}}));}
+        catch(const std::runtime_error&) {blocked=true;}
+        expect(blocked && display::read_text(file)==future,"shared writer preserves newer schemas");
         { std::ofstream(file)<<"[Display]\nWidth = 800\n"; }
         const auto read=display::read_text(file);
         display::save_text(file,read,"[Display]\nWidth = 1024\n");
@@ -963,14 +991,11 @@ int main(int argc,char** argv) {
         const auto tall=mission::widescreen_layout(1280,1024);
         expect(tall.frame==mission::ViewRect{0,32,1280,960} && tall.scene==tall.frame && tall.extend==1 &&
                tall.output==mission::ViewRect{0,0,1280,1024},"5:4 letterbox");
-        // Database movie rows 37..217 fill the width of a 16:9 screen at their aspect.
-        const auto movie=mission::cinematic_layout(1920,1080);
-        const double row=movie.frame.h/252.0;
-        // Centred: the bars above and below the active rows are equal.
-        expect(movie.frame.w==1920 && std::abs(movie.frame.y+(252-217)*row-(1080-(217-37)*row)/2)<1.5 &&
-               std::abs((217-37)*row-1920/(320*252*4/(180.0*320*3)))<1.5,"16:9 in-engine movie rectangle");
-        const auto ultra=mission::cinematic_layout(2560,1080);
-        expect(std::abs((217-37)*ultra.frame.h/252.0-1080)<1.5,"21:9 in-engine movie uses full height");
+        for(int width:{1440,1920,2560,3840}) {
+            const auto movie=mission::cinematic_layout(width,1080);
+            expect(movie.scene==mission::ViewRect{0,0,width,1080} && movie.frame.w==1440 &&
+                   std::abs(movie.extend-width/1440.)<1e-12,"full-width scripted scene with PAL centre");
+        }
         const auto video=mission::video_frame(1920,1080);
         expect(std::abs(192*video.h/252.0-1080)<1.5 && std::abs(video.w-1890)<1.5,"16:9 PAL video picture");
         const auto at4k=mission::widescreen_layout(3840,2160);

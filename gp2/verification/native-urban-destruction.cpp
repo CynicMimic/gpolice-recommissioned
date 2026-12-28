@@ -87,8 +87,15 @@ static void placed(Session& game,int id,bool scripted,Renderer* renderer,const s
              <<" removal field "<<fields<<" flash "<<(game.panel.destruction_flash.start>=0?game.panel.destruction_flash.duration:0)<<" groups "<<groups<<"\n";
     for(int f=fields+1;f<=140;++f) {game.field(0);if(f==65 || f==105 || f==140)capture(f);}
 }
+static void enter(Session& game) {
+    game.field(0);
+    for(int n=0;n<60 && game.panel.screen==Screen::training && !game.panel.tutorial_ready();++n)
+        game.field(0);
+    game.field(1);game.field(0);
+    require(game.panel.screen==Screen::flight,"city scenario did not enter flight");
+}
 static void ambush(Session& game,Renderer* renderer,const std::filesystem::path& out) {
-    game.restart();game.field(0);game.field(1);game.field(0);
+    game.restart();enter(game);
     game.scenario.returnPlayerView();game.flight.position={6770000,20000,1999000};
     game.flight.yaw=-1.59;game.flight.pitch=0;
     ScenarioProbe::fire(game.scenario,27);
@@ -119,7 +126,7 @@ int main(int argc,char** argv) try {
         const std::filesystem::path dir=argv[story];
         auto world=load_world(dir/"world.bin");MissionAudio audio(dir/"audio");
         Session game(world,dir,audio,false);
-        game.field(0);game.field(1);game.field(0);
+        enter(game);
         if(story==1) {
             wall(game,5,true,true);wall(game,6,false,false);wall(game,6,true,true);
             wall(game,8,true,false);

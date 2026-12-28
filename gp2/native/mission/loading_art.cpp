@@ -1,3 +1,4 @@
+#include "../../../shared/fullscreen.h"
 #include "loading_art.hpp"
 #include "ui_art_pack.hpp"
 #include "display_layout.hpp"
@@ -23,27 +24,6 @@ int power_of_two(int n) {
     return size;
 }
 
-// Draw on the window even when interrupted world setup has an offscreen draw
-// target bound. Preserve its FBO independently from the fixed-function state.
-struct WindowTarget {
-    using Bind=void (APIENTRY*)(GLenum,GLuint);
-    Bind bind=nullptr;
-    GLenum target=GL_DRAW_FRAMEBUFFER;
-    GLint previous=0;
-    WindowTarget() {
-        const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
-        if((version && version[0]>='3') || SDL_GL_ExtensionSupported("GL_ARB_framebuffer_object")) {
-            bind=reinterpret_cast<Bind>(SDL_GL_GetProcAddress("glBindFramebuffer"));
-            if(bind)glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&previous);
-        } else if(SDL_GL_ExtensionSupported("GL_EXT_framebuffer_object")) {
-            bind=reinterpret_cast<Bind>(SDL_GL_GetProcAddress("glBindFramebufferEXT"));
-            target=GL_FRAMEBUFFER_EXT;
-            if(bind)glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&previous);
-        }
-        if(bind && previous)bind(target,0);
-    }
-    ~WindowTarget() {if(bind && previous)bind(target,GLuint(previous));}
-};
 // A null image pointer is an offset when the calling renderer has a PBO
 // bound. Unbind it for both allocation and upload, then restore the caller.
 struct ClientPixels {
@@ -161,9 +141,9 @@ void LoadingArt::load(int display_height) {
 
 void LoadingArt::draw(SDL_Window* window,float progress,int screen_x,int screen_y) {
     int w=0,h=0;
-    SDL_GL_GetDrawableSize(window,&w,&h);
+    gp_picture_size(window,&w,&h);
     if(w<=0 || h<=0)return;
-    WindowTarget target;
+    frontend::WindowTarget target;
     frontend::FixedFunctionOverlay restore;
     const auto frame=screen_adjusted(original_layout(w,h),screen_x,screen_y).frame;
     const float portrait_w=frame.h*(10.f/11);

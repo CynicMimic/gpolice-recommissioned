@@ -17,13 +17,13 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
         region(id,x,y,w,h,u+.5f+(flip_u?w:0),v+.5f+(flip_v?h:0),flip_u?-w:w,flip_v?-h:h);
     };
     auto number=[&](int value,int x,int y,bool right,int red,int green,int blue) {
-        glColor3ub(red,green,blue);
+        hud_instruments::ink(red,green,blue);
         instrument_text(std::to_string(value),x,y,right);
     };
 
     auto gauge=[&](int value,int x,int y,bool right,int red,int green,int blue) {
         if(!remastered_fonts_) {number(value,x,y,right,red,green,blue);return;}
-        glColor3ub(red,green,blue);
+        hud_instruments::ink(red,green,blue);
         auxiliary_text(fonts::Auxiliary::segments,std::to_string(value),x,y,6,8,right,true);
     };
 
@@ -119,7 +119,7 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
         };
         well(primary_x,primary_y);
         charge(primary_x+5,primary_y+3,f.inventory.slots[f.inventory.primary]);
-        glColor3ub(255,0,0);
+        hud_instruments::ink(255);
         instrument_text(name(f.inventory.primary),gyro?(f.inventory.primary?12:18):raptor?43:31,rhino?200:y);
         well(secondary_x,secondary_y);
         const int ammo=f.inventory.secondary_amount();
@@ -132,7 +132,7 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
         for(int row=0;row<(sliding?4:3);++row) {
             const int red=row==0?255:row==1?90:45;
             const int green=row==0?255-shift*255/8:row==1?90+shift*165/8:row==2?45+shift*45/8:shift*45/8;
-            glColor3ub(sliding?0:red,sliding?green:0,0);
+            hud_instruments::ink(sliding?0:red,sliding?green:0,0);
             instrument_text(name(preview.secondary),x,y+8*row-shift);
             preview.select_secondary(true);
         }
@@ -151,14 +151,14 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
         if(id<0 || std::size_t(id)>=scenario.actors.size())return;
         const auto& a=scenario.actors[id];
         const int x=waypoint?268:49;
-        glColor3ub(200,0,0);instrument_text(waypoint?"WAYPOINT":"TARGET",x,9,waypoint);
+        hud_instruments::ink(200);instrument_text(waypoint?"WAYPOINT":"TARGET",x,9,waypoint);
         if(waypoint && scenario.waypointMarker(id)) {instrument_text("MARKER",x,16,true);return;}
         constexpr const char* names[]={"G-POLICE","GANG","MARINE","CIVILIAN","KINCAID","MARINE","STREET GANG"};
         constexpr std::array<std::array<int,3>,7> colours{{{0,0,128},{0,128,0},{128,0,0},{64,128,128},
                                                            {240,240,16},{255,0,0},{255,128,0}}};
         const bool classified=a.target_known() && a.side>=0 && a.side<7;
         const auto colour=classified?colours[a.side]:std::array<int,3>{128,128,128};
-        glColor3ub(colour[0],colour[1],colour[2]);instrument_text(classified?names[a.side]:"UNKNOWN",x,16,waypoint);
+        hud_instruments::ink(colour[0],colour[1],colour[2]);instrument_text(classified?names[a.side]:"UNKNOWN",x,16,waypoint);
         if(classified) {
             glColor3ub(0,200,0);instrument_text(a.name,x,23,waypoint);
             const int emblem=a.side==0?3065:a.side==2 || a.side==4 || a.side==5?3066:a.side==1 || a.side==6?3064:3063;
@@ -204,7 +204,7 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
     readout(panel.tracked,false);readout(scenario.waypointActor(),true);
     if(panel.target_scan.actor>=0 && panel.target_scan.remaining>0) {
         const int done=(5000-panel.target_scan.remaining)*136/5000,width=135-done;
-        glColor3ub(phase<151?25:255,0,0);instrument_text("SCANNING",136,202);
+        hud_instruments::ink(phase<151?25:255);instrument_text("SCANNING",136,202);
         if(width>0) {
             scene_gl::disable(GL_TEXTURE_2D);glBegin(GL_QUADS);
             for(int i=0;i<2;++i) {
@@ -232,7 +232,7 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
             }
             glEnd();
         };
-        scene_gl::disable(GL_TEXTURE_2D);glColor3ub(200,0,0);
+        scene_gl::disable(GL_TEXTURE_2D);hud_instruments::ink(200);
         if(ahead) {
             triangle(cx-18,cy-18,8192,true);triangle(cx+18,cy-18,24576,true);
             triangle(cx+18,cy+18,-24576,true);triangle(cx-18,cy+18,-8192,true);

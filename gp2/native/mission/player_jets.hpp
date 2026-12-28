@@ -1,9 +1,10 @@
 #pragma once
 // The flash of the Havoc's and Venom's cannon and the glow and plumes of their engines, which the original draws outside the
 // cockpit view and the port lacked (docs/WEAPON-EFFECTS.md#jets). Presentation only, one step a field. What the original would
-// show is worked out here from GAMEGYRO's own numbers: which sprites live, how large and how far away. Its random numbers are
-// replaced by jets::hash() of the field, so the shared sequences and a replay stay exactly as they were.
+// show is worked out here from GAMEGYRO's own numbers: which sprites live, how large and how far away. Normal deployments take glow and
+// exhaust from the controller. Direct starts and the flash keep their presentation hashes.
 #include "jet_cards.hpp"
+#include "vehicle_gyro.hpp"
 #include "steering.hpp"
 #include <algorithm>
 #include <array>
@@ -47,7 +48,7 @@ struct PlayerJets {
     static int rotor_target(const Engine& e) {
         return std::int16_t(e.gear==3?-16384+e.pitch:e.gear==1?(e.drive-100)*126-16384:(e.drive+230)*81-27000);
     }
-    void step(unsigned now,const Engine& e,bool shoots,std::array<int,3> at) {
+    void step(unsigned now,const Engine& e,bool shoots,std::array<int,3> at,const GyroPass* gyro=nullptr) {
         if(!flown){pod=middle={};rotor=rotor_before=e.rotor_known?e.rotor:-16384;}
         flown=true;clock=now;
         // GAMEGYRO shows SHP 4979 in the picture after a shot, for that picture: one to three PAL fields.
@@ -57,8 +58,13 @@ struct PlayerJets {
         rotor_before=rotor;
         rotor=e.rotor_known?e.rotor:std::clamp(rotor+(rotor_target(e)-rotor)/16,-27000,0);
         // 80110014: SHP 4981 at each pod, new every update.
-        for(std::uint32_t k=0;k<2;++k)glow[k]=e.boost?128+int(jets::hash(now,k,11)*25):64+int(jets::hash(now,k,12)*16);
-        if(now<=JET_START_CLOCKS)return;
+        if(gyro) {
+            glow=gyro->glow;
+            if(!gyro->exhaust)return;
+        } else {
+            for(std::uint32_t k=0;k<2;++k)glow[k]=e.boost?128+int(jets::hash(now,k,11)*25):64+int(jets::hash(now,k,12)*16);
+            if(now<=JET_START_CLOCKS)return;
+        }
         // 801101f8: SHP 4985; the modes of a double tap throw them faster and larger.
         pod.add(e.boost?Sprite{now,190,75,155,2700}:Sprite{now,170,65,155,2500});
         if(!e.middle)return;

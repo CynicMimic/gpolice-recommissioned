@@ -14,6 +14,8 @@ const uint32_t recomp_dispatch_count=0;
 static struct gp_input_sample input;
 static int capture_policy;
 static unsigned pulses, stops, motor, duration;
+static int force_live;
+void gp_input_force_flight(int live){force_live=live;}
 void gp_input_controller_rumble(uint16_t strength,unsigned milliseconds) {
     motor=strength;duration=milliseconds;
     if(strength)++pulses;else ++stops;
@@ -36,7 +38,7 @@ static void check_feedback(void) {
     frame(0,0,0,0,0,0);
     ++MEM32(player+0x1c7); /* Support request, no discharge. */
     frame(0,0,0,0,0x10,0);
-    assert(!pulses && !stops);
+    assert(!pulses && !stops && force_live);
     ++MEM32(player+0x19f);
     frame(0,0,0,0,0,0);
     assert(pulses==1 && motor==14000 && duration==45);
@@ -52,7 +54,7 @@ static void check_feedback(void) {
     assert(pulses==8 && motor==50000 && duration==150);
     MEM32(0x532494)=1;
     frame(0,0,0,0,0,0);
-    assert(stops==1 && !motor);
+    assert(stops==1 && !motor && !force_live);
     --MEM32(player+0x1f3);MEM32(0x532494)=0;
     frame(0,0,0,0,0,0);
     ++generation;--MEM32(player+0x1f3);
