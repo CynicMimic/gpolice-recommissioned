@@ -78,7 +78,7 @@ class PlayDebug:
                     return
             if self.game=="gp2":
                 path=folder/"mission-state.json"
-                if path.exists():self.data=json.loads(path.read_text())
+                if path.exists():self.data=json.loads(path.read_text(encoding="utf-8"))
                 return
             if self.observer is False:return
             if self.observer is None:

@@ -60,13 +60,18 @@ public:
     struct Track {
         int id=-1, last=0, next=0;
         steering::Vector position{},fraction{},velocity{};
+        int body=0; // Next timed infantry body update, independent of the steering deadline.
         steering::Vector at(int clock) const;
+        std::optional<steering::Vector> across_body(const Track& later,int clock) const;
     };
     struct Snapshot {
         int script_clock=0,script_mode=0;
-        int previous_subject=-1,subject_clock=-1;
+        int previous_eye=-1,previous_subject=-1,subject_clock=-1;
+        steering::Vector offset{};
+        std::optional<steering::Vector> draw_aim;
         Track eye,subject;
-        bool flying=false, shutter_view=false, external=false;
+        bool flying=false, shutter_view=false, external=false, released_marker=false;
+        bool movie_marker=false;
         PlayerVehicle vehicle=PlayerVehicle::havoc;
         int shake_yaw=0,shake_pitch=0;
         unsigned elapsed_fields=0;

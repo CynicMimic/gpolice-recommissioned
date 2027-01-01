@@ -26,6 +26,8 @@ struct ScenarioProbe {
         };
         if(!a.active || a.hull!=1200 || registered()!=1 || !s.triggers.at(4).armed)
             throw std::runtime_error("Missing B13 first group");
+        if(!s.pilot_orders(a))throw std::runtime_error("Expected original action controller");
+        a.arn_collision=false;
         s.prepare_aircraft(a,world);
         auto& c=a.steering;
         c.next_callback=28500;
@@ -62,6 +64,10 @@ int main(int argc,char** argv) try {
     const auto tables=load_steering_tables(path/"steering.bin");
     FlightWorld world;
     world.math_tables=&tables;
+    // Use original mission order handling. The world remains empty so
+    // no terrain or neighbours interfere with these contact cases.
+    CollisionData collision;
+    world.retail=&collision;
     int failed=0;
     for(int shift:{0,14,14100}) {
         std::string key;

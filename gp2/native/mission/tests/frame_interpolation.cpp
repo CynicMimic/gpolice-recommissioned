@@ -99,6 +99,27 @@ int main() {
                    "small turns follow the angles, t="+std::to_string(t));
         }
     }
+    {
+        // Synthetic tracking shot. The body settles while steering continues.
+        using Track=FrameInterpolation::Track;
+        using Point=steering::Vector;
+        Track a{0,100,150,{0,10,0},{},{256,512,0},110};
+        Track b{0,110,150,{10,30,0},{},{256,-256,0},140};
+        expect(a.across_body(b,108)==Point{8,26,0},"before body update");
+        expect(a.across_body(b,110)==Point{10,30,0},"at body update");
+        expect(a.across_body(b,111)==Point{11,29,0},"after body update");
+        auto turn=b;
+        turn.last=114;turn.position={14,26,0};turn.velocity={0,-512,0};
+        expect(a.across_body(turn,112)==Point{12,28,0},"body then steering");
+        expect(a.across_body(turn,115)==Point{14,24,0},"after both updates");
+        a.next=106;b.position={10,26,0};
+        expect(a.across_body(b,108)==Point{8,24,0},"steering then body");
+        expect(!a.across_body(a,108),"same body deadline");
+        a.next=150;
+        expect(!a.across_body(b,110),"discontinuous endpoint");
+        a.body=0;
+        expect(!a.across_body(b,108),"untimed actor");
+    }
     std::cout<<checks-failures<<" of "<<checks<<" frame interpolation checks passed\n";
     return failures?1:0;
 }

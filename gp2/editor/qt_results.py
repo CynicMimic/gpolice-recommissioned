@@ -6,7 +6,7 @@ from time import monotonic
 from PySide6.QtCore import QTimer
 
 from libraries import config_path
-from media import PC_ROOT, PC_DATA, GP2_BINARY, CUE, ROOT, PcArchive
+from media import pc_snapshot, PC_ROOT, PC_DATA, GP2_BINARY, CUE, ROOT, PcArchive
 from pal_disc import data_track
 from qt_common import label
 import players
@@ -19,7 +19,7 @@ def digest(value):
 
 def dependencies():
     paths=[config_path(), CUE, GP2_BINARY, players.binary("custom"), ROOT/"build/WOJMonitor.bin",
-           PC_ROOT/"build/gpolice-native", PC_ROOT/"local/original-v2.gpn"]
+           players.binary("gp1"), pc_snapshot()]
     paths.extend(PC_DATA/name for name in ("RES.RDI","RES.RDA",*PcArchive.containers))
     try:
         paths.append(data_track(CUE))

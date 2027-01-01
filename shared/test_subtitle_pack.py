@@ -16,11 +16,23 @@ from subtitle_pack import compile_file, compile_pack
 PROBE = r"""
 #include "subtitle_pack.hpp"
 #include <cstdio>
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 3) return 2;
+    const auto game = std::filesystem::path(argv[1]).u8string();
+    const auto path = std::filesystem::path(argv[2]).u8string();
+#else
 int main(int argc, char** argv) {
+#endif
     if (argc != 3) return 2;
     gp_sub::Pack p(1);
     p.front().key[0] = 'X';
-    if (!gp_sub::load(argv[2], argv[1], p))
+#ifdef _WIN32
+    const bool loaded = gp_sub::load(path.c_str(), game.c_str(), p);
+#else
+    const bool loaded = gp_sub::load(argv[2], argv[1], p);
+#endif
+    if (!loaded)
         return p.size() == 1 && p.front().key[0] == 'X' ? 1 : 3;
     for (const auto& t : p) {
         for (const auto& c : t.cues)
@@ -94,10 +106,12 @@ def check_source(folder):
 
 
 def run(folder, args):
-    probe = folder/"read"
+    probe = folder/("read.exe" if os.name == "nt" else "read")
     files = folder/"reader.cpp"
     files.write_text(PROBE)
     flags = ["-m32"] if args.m32 else []
+    if os.name == "nt":
+        flags += ["-municode", "-static"]
     env = dict(os.environ, HOME=str(folder), XDG_CONFIG_HOME=str(folder/"config"))
     free = shutil.disk_usage(args.space_root).free
     if free < 25000000000:
@@ -109,13 +123,20 @@ def run(folder, args):
     def invoke(path, game="gp1", expected=1):
         result = subprocess.run([probe,game,path], env=env, cwd=folder, capture_output=True, timeout=5)
         assert result.returncode == expected, (path,game,result.returncode)
-        return result.stdout
+        return result.stdout.replace(b"\r\n", b"\n")
 
     valid = check_source(folder)
     path = folder/"test.gps"
-    fifo = folder/"pipe"
-    os.mkfifo(fifo)
-    for invalid in (path, fifo, folder):
+    invalid_paths = [path, folder]
+    if os.name == "nt":
+        path = folder/"příliš žluťoučký"/"řeč.gps"
+        path.parent.mkdir()
+        invalid_paths.append(path)
+    else:
+        fifo = folder/"pipe"
+        os.mkfifo(fifo)
+        invalid_paths.append(fifo)
+    for invalid in invalid_paths:
         invoke(invalid)
     path.write_bytes(valid)
     invoke(path.name)

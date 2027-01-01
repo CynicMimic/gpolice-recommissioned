@@ -36,6 +36,7 @@ struct Guns {
     std::array<unsigned,10> mounts{};
     int role=0, skill=0, next_mount=0, ready_at=0;
     int secondary_ready_at=0; // +388 shared with EPP, independent of gun readiness at +384.
+    int target_refresh=-1; // +392, last transport gun roster update.
     int missiles=0;
     bool forward_contact=false;
 };

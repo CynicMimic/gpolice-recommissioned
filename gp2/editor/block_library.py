@@ -10,6 +10,7 @@ import struct
 import tempfile
 
 from media import Kit, kit, pc, pal, u16, u32
+from project_storage import move_into_place
 
 SIDES = "NESW"
 STEP = ((0,-1),(1,0),(0,1),(-1,0))
@@ -355,7 +356,7 @@ class Index:
                             with tempfile.NamedTemporaryFile("wb",dir=folder,delete=False) as f:
                                 temp = Path(f.name)
                                 f.write(body+b',"checksum":"'+sha256(body).hexdigest().encode()+b'"}')
-                            os.replace(temp,path)
+                            move_into_place(temp,path)
                         except OSError as exc:
                             # Cache storage is optional. The validated library is still usable.
                             self.cache_errors[name] = str(exc)

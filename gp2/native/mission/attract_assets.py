@@ -58,5 +58,5 @@ def attract_mood(disc, mission):
 
 def export_attract_marker(disc, mission, directory):
     mood = attract_mood(disc, mission)
-    (directory/"cinematic").write_text(f"{mood}\n")
-    (directory/"attract").write_text(f"{mission.number} {mission.selector}\n")
+    (directory/"cinematic").write_text(f"{mood}\n", encoding="utf-8")
+    (directory/"attract").write_text(f"{mission.number} {mission.selector}\n", encoding="utf-8")

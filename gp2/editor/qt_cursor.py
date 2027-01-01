@@ -14,7 +14,7 @@ def scaled_unlock_required(app):
         return False
 
     def output(*args):
-        return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL,
+        return subprocess.check_output(args, text=True, encoding="utf-8", stderr=subprocess.DEVNULL,
                                        timeout=1).strip()
 
     try:

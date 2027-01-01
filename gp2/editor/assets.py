@@ -11,7 +11,7 @@ from world_assets import polygons, COMPACT_GROUND, COMPACT_LOD
 spec=importlib.util.spec_from_file_location("gp_pc_shapes",ROOT/"tools/bundle-first-game-cockpit.py")
 pc_reader=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pc_reader)
-COLOURS=json.loads((ROOT/"assets/cockpit/havoc-completion.json").read_text())["pc_colour_to_pal_rgb"]
+COLOURS=json.loads((ROOT/"assets/cockpit/havoc-completion.json").read_text(encoding="utf-8"))["pc_colour_to_pal_rgb"]
 TYPES={"TEX":118,"BMP":114,"PAL":116,"SHP":282,"ATX":2273}
 
 

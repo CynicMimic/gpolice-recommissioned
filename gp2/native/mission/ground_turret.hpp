@@ -70,7 +70,8 @@ inline bool placed_turret_rotating(int row) {
 }
 inline bool placed_turret_supported(int row) {return placed_turret_rotating(row) || row==2 || row==3 || row==19 || row==20;}
 inline TurretMount ground_turret_mount(const SteeringTables& t,const GroundTurretSpec& spec,
-    steering::Vector origin,const steering::Matrix& parent,int yaw,int pitch,bool secondary) {
+    steering::Vector origin,const steering::Matrix& parent,int yaw,int pitch,bool secondary,
+    steering::Vector fraction={}) {
     using V=std::array<std::int64_t,3>;
     auto translate=[](steering::Vector v,const steering::Matrix& m,V at) {
         for(int c=0;c<3;++c)for(int r=0;r<3;++r)at[c]+=(std::int64_t(v[r])*256*m[3*r+c])>>14;
@@ -81,7 +82,9 @@ inline TurretMount ground_turret_mount(const SteeringTables& t,const GroundTurre
             int sum=0;for(int k=0;k<3;++k)sum+=a[3*r+k]*b[3*k+c];out[3*r+c]=std::int16_t(sum>>14);
         }return out;
     };
-    const V fixed{std::int64_t(origin[0])*256,std::int64_t(origin[1])*256,std::int64_t(origin[2])*256};
+    // 800202b0 adds the parent's low eight bits at each attachment.
+    const V fixed{std::int64_t(origin[0])*256+fraction[0],std::int64_t(origin[1])*256+fraction[1],
+                  std::int64_t(origin[2])*256+fraction[2]};
     const auto base=translate(spec.attachment,parent,fixed);
     const auto rotation=spec.rotating()?compose(steering::heading_matrix(t,yaw),parent):parent;
     const auto pivot=translate(spec.pivot[secondary],rotation,base);

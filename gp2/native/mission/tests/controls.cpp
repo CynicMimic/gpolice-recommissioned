@@ -85,6 +85,11 @@ int main() {
         expect(rebound.problems.empty() && descent.key==SDL_SCANCODE_H && descent.pad==9 && descent.mouse==3,
                "hover down accepts all three binding columns");
         expect(parse("").settings==defaults(),"an older file without control sections keeps the defaults");
+        const auto pitch=parse("[Controller]\nInvertPitch = other\n");
+        expect(pitch.settings.invert_pitch && pitch.problems.size()==1 && mentions(pitch,2,"InvertPitch=other is not true or false; using true"),
+               "invalid controller pitch reports the inverted default it retains");
+        const auto direct=parse("[Controller]\nInvertPitch = false\n");
+        expect(!direct.settings.invert_pitch && direct.problems.empty(),"explicit direct pitch stays off without a warning");
         const auto p=parse("[Keyboard]\nFire = KEY_SPACE\nLeft = KEY_BANANA\nAirbrake = KEY_L_SHIFT\n"
                            "Pause = KEY_F11\n[Mouse]\nSensitivityX = 500\nInvertY = yes\n[PadMap]\nFire = 30\n"
                            "[Controller]\nProfile = weapons-of-justice\n");
@@ -132,6 +137,15 @@ int main() {
         auto roundtrip=[&] {
             return parse(display::apply_changes(editor.opened,editor.changes())).settings==editor.draft;
         };
+        editor.draft.force_feedback=true;
+        editor.draft.force_strength=35;
+        expect(roundtrip(),"force activation and strength survive Controls editing");
+        editor.begin("[Config]\nVersion = 1\n[Controller]\nVibration = false\n");
+        expect(!editor.draft.force_feedback && editor.draft.force_strength==50 && !editor.draft.vibration &&
+               editor.changes().empty(),"old controller INI keeps rumble preference and disables forces");
+        editor.draft.force_strength=0;
+        expect(roundtrip(),"zero force strength persists without changing vibration");
+        editor.begin(std::string(display::default_template()));
         editor.draft.bindings[SaveGame].key=SDL_SCANCODE_F7;
         expect(roundtrip(),"moving the campaign key retains the quick key shown in the editor");
         editor.begin("[Config]\nVersion = 1\n[Keyboard]\nLoadGame = KEY_W\n");
@@ -172,7 +186,8 @@ int main() {
         expect(debug::mission_choices().size()==45,"45 mission selections");
     }
     // 3. Live input with pushed events and a virtual controller.
-    ::setenv("SDL_VIDEODRIVER","dummy",1);
+    SDL_setenv("SDL_VIDEODRIVER","dummy",1);
+    SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)) {std::cout<<"FAIL SDL: "<<SDL_GetError()<<'\n';return 1;}
     {
         // Debug actions extend beyond bit 31: keep their log bits distinct
@@ -370,6 +385,34 @@ int main() {
         if(index>=0)SDL_JoystickDetachVirtual(index);
         drain(c);
         expect(c.connected()=="no controller connected","unplugging closes the controller");
+    }
+    {
+        Controls c(defaults(),nullptr);
+        auto field=[&](){SDL_JoystickUpdate();drain(c);return c.field(Context::flight,true);};
+        field();
+        SDL_VirtualJoystickDesc desc{};
+        desc.version=SDL_VIRTUAL_JOYSTICK_DESC_VERSION;desc.type=SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+        desc.naxes=8;desc.nbuttons=32;desc.nhats=2;desc.name="woj-controls-check hotplug pad";
+        const int index=SDL_JoystickAttachVirtualEx(&desc);
+        SDL_Joystick* stick=index>=0?SDL_JoystickOpen(index):nullptr;
+        expect(stick!=nullptr,"virtual mapped hotplug device");
+        if(stick) {
+            const auto rt=SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+            SDL_JoystickSetVirtualAxis(stick,rt,-32768);
+            SDL_JoystickSetVirtualAxis(stick,SDL_CONTROLLER_AXIS_TRIGGERLEFT,-32768);
+            SDL_JoystickUpdate();
+            SDL_JoystickSetVirtualAxis(stick,rt,32767);
+            const auto first=field(),second=field(),third=field();
+            expect(!((first.player.pad|second.player.pad|third.player.pad)&2),
+                   "mapped trigger already down at connection waits for release");
+            SDL_JoystickSetVirtualAxis(stick,rt,-32768);
+            expect(!(field().player.pad&2),"released trigger stays silent");
+            SDL_JoystickSetVirtualAxis(stick,rt,32767);
+            expect(field().player.pad&2,"fresh mapped trigger press after connection fires");
+            SDL_JoystickClose(stick);
+        }
+        if(index>=0)SDL_JoystickDetachVirtual(index);
+        drain(c);
     }
     {
         // The PlayStation Digital layout: A thrusts, X and B fire, left stick looks.

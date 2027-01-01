@@ -742,6 +742,7 @@ static void capture_cockpit(uint32_t texture,int cutout,const gp_render_vertex *
         texture&&gp_render_texture_has_cockpit_lit(texture),v,n,idx,ni);
 }
 void gp_native_shadow_live_cockpit_begin(void){
+    (void)gp_render_smaa_cockpit(1);
     live.cockpit_active=0;
     if(!live.cockpit||live.cockpit_failed||live.cockpit_off||!live.frame_open||!enhanced()||live.setting<3||
        !live.world_complete||!live.vehicle_camera_ready)return;
@@ -752,7 +753,7 @@ void gp_native_shadow_live_cockpit_begin(void){
        !gp_vehicle_shadows_cockpit_near(live.vehicles,live.opacity,live.player,c.position,live.cockpit_reach)))return;
     gp_cockpit_shadows_begin(live.cockpit);live.cockpit_active=1;
 }
-void gp_native_shadow_live_cockpit_finish(void){
+static void cockpit_shadows_finish(void){
     if(!live.cockpit_active)return;
     live.cockpit_active=0;
     gp_render_part_span span=gp_render_part_open();
@@ -790,4 +791,8 @@ void gp_native_shadow_live_cockpit_finish(void){
         live.cockpit_frames++;
     }
     gp_render_part_close(GP_PART_SHADOWS,span);
+}
+void gp_native_shadow_live_cockpit_finish(void){
+    cockpit_shadows_finish();
+    if(!gp_render_smaa_cockpit(0)){fprintf(stderr,"[smaa] %s\n",gp_render_error());abort();}
 }

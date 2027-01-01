@@ -104,7 +104,7 @@ _Static_assert(offsetof(corner_entry, flicker_channel) == 63 && sizeof(corner_en
  * face with seven or eight corners or a number past the block, and a piece's
  * face with more than four corners or a number from 16,384, use the
  * four-way overflow set. */
-enum { GROUPS = 4096, MODELS = 512, MODEL_BYTES = 4096, OVERFLOW = 16384, CHOICES = 2048, FACTORS = 16,
+enum { GROUPS = 4096, MODELS = 512, MODEL_BYTES = 4096, LAMP_OVERFLOW_CAPACITY = 16384, CHOICES = 2048, FACTORS = 16,
        SLOT_BYTES = 2048, TILE_FACES = SLOT_BYTES / 64, WALL_FACES = SLOT_BYTES / 32, GENERATIONS = 1 << 24,
        EXTENSIONS = 1024, WALL_RUNS = 256 };
 typedef struct {
@@ -170,7 +170,7 @@ typedef struct {
     uint32_t tag[GROUPS] __attribute__((aligned(64)));
     uint32_t model_shape[MODELS] __attribute__((aligned(64)));
     lamp_model model[MODELS];
-    lamp_result overflow[OVERFLOW];
+    lamp_result overflow[LAMP_OVERFLOW_CAPACITY];
     /* Two-way sets: two pieces whose origins share a set no longer replace each other every frame. */
     struct piece_choice {
         const list *block;

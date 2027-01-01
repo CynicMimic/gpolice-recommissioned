@@ -98,6 +98,11 @@ int main(int argc,char** argv) try {
             to(1226);look(25,16,{1586859,2005,2445980},{8516,9098,10638},3);
             to(1506);look(24,31,{2260868,11898,2494978},{14186,-3796,7264},2);
             to(1749);look(25,10,{1995776,65952,2013867},{-213,-3221,16062},2);
+            // A timed release followed by a fresh tracking command reuses
+            // marker 25 at a new position in the same field.
+            between(36539,25,10,{1995776,65952,2013867},{-1791,-3674,15865});
+            require(done(11) && done(12) && ScenarioProbe::follows(s,25,20),"credit cut restoration");
+            between(36559,25,20,{1505963,2000,2472618},{164,6957,14832});
             to(1854);look(25,20,{1505963,4710,2490182},{192,7700,14460},2);
             to(2045);look(25,14,{2255853,28840,2637343},{12734,-10271,-886},2);
             to(2238);look(19,41,{1778893,25766,1589410},{1704,-4990,15512},2);
@@ -171,15 +176,26 @@ int main(int argc,char** argv) try {
             to(3260);require(done(28) && done(29) && !done(30),"late interception");
             to(3271);require(!done(30),"premature final attack");
             to(3272);require(done(30) && !done(31),"delayed final attack");
-            to(3361);require(s.actors.at(62).death_until==73050,"ship descent phase");
+            // The central section runs command 1 on its own deadline.
+            const auto& struck=s.actors.at(62);
+            to(3361);
+            require(struck.sinking.owner==1 && struck.steering.state==30 && struck.hull==-1 &&
+                    struck.steering.next_callback==69950,"ship command");
+            to(3370);require(struck.hull==-127,"two cannon hits during descent");
+            to(3371);require(struck.hull==-1 && struck.steering.motion.velocity[1]==-16,"ship hull reset");
             to(3450);
             for(int id:{61,62,63}) {
                 const auto& part=s.actors.at(id);
                 require(part.active && part.hull<=0 && part.position.y<part.spawn.y &&
-                        part.death_until==s.actors.at(61).death_until,"separate hulls");
+                        part.sinking.owner==1 && part.steering.state==30 &&
+                        part.steering.motion.velocity[1]==-148,"separate hulls");
             }
-            to(3511);require(!done(31),"early final explosion");
-            to(3512);require(done(31),"delayed final explosion");
+            to(3511);
+            require(!done(31) && struck.steering.state==31 &&
+                    struck.steering.next_callback==73050,"early final explosion");
+            to(3512);
+            require(done(31) && struck.steering.position[1]==25834,"delayed final explosion");
+            for(int id:{61,62,63})require(!s.actors.at(id).active,"section survived final Kill");
             to(3557);
             require(!done(2) && done(28) && done(29) && done(30) && done(31),"final battle incomplete");
             break;

@@ -1,20 +1,24 @@
 #pragma once
 #include "smoke_effects.hpp"
+#include <optional>
 #include "flight_geometry.hpp"
 namespace woj::mission {
 // MAING 80063ec8/800641ac submit one fire animation and one shrinking glow
 // per sample inside the oriented placed object's collision box.
 inline void placed_blast_layers(std::vector<MeshEffect>& effects,Vec3 origin,Vec3 half,
-    int bursts,unsigned now,const SteeringTables& tables,unsigned& seed) {
+    int bursts,unsigned now,const SteeringTables& tables,unsigned& seed,
+    std::optional<unsigned> motion_seed={}) {
     auto random=[&]{return steering::next_random(seed);};
     const auto extents=flight_math::fixed(half);
     int occupied=std::count_if(effects.begin(),effects.end(),[](const MeshEffect& e){return e.budgeted;});
-    for(int i=0;i<bursts && occupied<35;++i) {
+    for(int i=0;i<bursts && (motion_seed || occupied<35);++i) {
         steering::Vector offset{};
-        for(int axis=0;axis<3;++axis)if(extents[axis]>0)
-            offset[axis]=int(random()%(2*extents[axis]))-extents[axis];
+        for(int axis=0;axis<3;++axis)if(motion_seed?extents[axis]!=0:extents[axis]>0)
+            offset[axis]=int(random())%(2*extents[axis])-extents[axis];
         const auto direction=steering::normalized(tables,offset);
-        const int speed=random()%500;
+        // 800640a8 takes speed from the shared stream. Replay its saved
+        // state locally since the simulation has already advanced it.
+        const int speed=(motion_seed?steering::next_random(*motion_seed):random())%500;
         MeshEffect fire;
         fire.origin={origin.x+offset[0],origin.y+offset[1],origin.z+offset[2]};
         for(int axis=0;axis<3;++axis)fire.velocity[axis]=int(direction[axis])*speed>>14;
@@ -22,13 +26,15 @@ inline void placed_blast_layers(std::vector<MeshEffect>& effects,Vec3 origin,Vec
         fire.use_basis=true;fire.basis={16384,0,0,0,16384,0,0,0,16384};
         auto glow=fire;
         fire.model=4942;fire.duration=1500+random()%400;
+        // The PAL submitter tests its 35-slot pool after choosing duration.
+        if(occupied>=35)continue;
         fire.start_scale=1256;fire.end_scale=3256;fire.alpha=true;
         bool alternate=false;
         choose_fire_animation(fire,alternate,random);
         if(alternate)fire.end_scale>>=5;
         else for(int frame=4942;frame<=4956;++frame)fire.frames.push_back(frame);
         effects.push_back(std::move(fire));
-        if(++occupied==35)break;
+        if(++occupied==35)continue;
         glow.model=4978;glow.duration=1700;glow.start_scale=1400;glow.end_scale=4;
         effects.push_back(std::move(glow));++occupied;
     }

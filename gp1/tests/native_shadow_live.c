@@ -433,6 +433,8 @@ int gp_render_shadow_stencil(const gp_native_shadow_camera *c,const gp_shadow_st
 int gp_render_bloom_active(void){return 0;}
 int gp_render_haze_opaque_end(void){return 1;}
 int gp_render_shutter_enabled(void){return 0;}
+static unsigned smaa_waits,smaa_runs; /* the world's anti-aliasing waits for the cockpit, then runs */
+int gp_render_smaa_cockpit(int drawing){drawing?smaa_waits++:smaa_runs++;return 1;}
 gp_render_part_span gp_render_part_open(void){gp_render_part_span span={0,0};return span;}
 void gp_render_part_close(gp_render_part part,gp_render_part_span span){(void)part;(void)span;}
 void gp_render_shutter_pose(const gp_shutter_pose *pose){(void)pose;}
@@ -445,7 +447,10 @@ void gp_weapon_fx_world_complete(void){}
 void gp_weapon_fx_lights_apply(void){}
 int gp_weapon_fx_lights(void){return 0;}
 int gp_weapon_fx_marks(void){return 0;}
-int gp_surface_marks_collecting(void){return 0;}
+int gp_surface_marks_collecting(void){unsigned waits=smaa_waits,runs=smaa_runs;
+    gp_native_shadow_live_cockpit_begin();assert(smaa_waits==waits+1&&smaa_runs==runs);
+    gp_native_shadow_live_cockpit_finish();assert(smaa_waits==waits+1&&smaa_runs==runs+1); /* with cockpit shadows unavailable too */
+    return 0;}
 void gp_native_material_shape_moving(void){}
 void gp_weapon_fx_shape_begin(uint32_t record){(void)record;}
 void gp_weapon_fx_shape_end(void){}

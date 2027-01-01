@@ -2,14 +2,31 @@
 """Play a host-native Weapons of Justice mission or run the PAL retail comparison."""
 import argparse
 import contextlib
-import fcntl
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from pal_disc import DEFAULT_CUE, LIBRARY, validate_media
+from pal_disc import DEFAULT_CUE, LIBRARY, validate_media, validate_native_media
+
+if os.name != "nt":
+    import fcntl
+
+
+def launch_native(exe, command):
+    if os.name == "nt":
+        # subprocess takes a wide command line and preserves the owned child
+        # relationship when invoked from the player's Windows Job Object.
+        raise SystemExit(subprocess.run(command).returncode)
+    os.execv(exe, command)
+
+
+def video_cache():
+    path = Path(os.environ.get("WOJ_VIDEO_CACHE", ROOT / ".local/native-video"))
+    if not path.is_absolute():
+        raise ValueError("WOJ_VIDEO_CACHE must be absolute")
+    return path
 
 ROOT = Path(__file__).resolve().parent
 # Replays without an explicit configuration keep the source99 presentation, so
@@ -215,11 +232,18 @@ def main():
     # Private verification and the T43 benchmark: field-timed SDL virtual pad (docs/CONTROLS.md).
     parser.add_argument("--virtual-controller", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if os.name == "nt":
+        if args.reference or args.bits32 or (args.replay and not (
+                args.native or args.legacy or args.mission or args.bonus or args.movie is not None)):
+            parser.error("Windows supports only the native x64 campaign")
+        os.environ.setdefault("WOJ_PYTHON", sys.executable)
     if args.prepare_movie is not None:
         sys.path.insert(0, str(ROOT / "native/mission"))
         from video_assets import prepare_video
         cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
-        print(prepare_video(cue, ROOT / ".local/native-video", args.prepare_movie))
+        if os.name == "nt":
+            validate_native_media(cue)
+        print(prepare_video(cue, video_cache(), args.prepare_movie))
         return
     if args.legacy and args.set_display:
         parser.error("--legacy is launch-only; choose individual settings to save a profile")
@@ -227,7 +251,9 @@ def main():
     display_command = args.display_modes or args.set_display or args.check_config
     if args.reference and (display or display_command):
         parser.error("display settings apply to the native game; the --reference backend keeps its own window")
-    native_exe = Path(os.environ.get("WOJ_NATIVE_BINARY", ROOT / ("build32/woj-native-mission" if args.bits32 else "build/woj-native-mission"))).resolve()
+    default_native = (ROOT.parent / "build/gp2-windows-release/woj-native-mission.exe" if os.name == "nt"
+                      else ROOT / ("build32/woj-native-mission" if args.bits32 else "build/woj-native-mission"))
+    native_exe = Path(os.environ.get("WOJ_NATIVE_BINARY", default_native)).resolve()
     os.environ["WOJ_LAUNCHER"] = str(ROOT / "play")
     os.environ["WOJ_NATIVE_BINARY"] = str(native_exe)
     if args.check_save and not args.load:
@@ -241,7 +267,7 @@ def main():
         load_path = (data / "gpolice-woj/saves" / f"campaign-{args.load}.wojsave" if args.load in ("1","2","3","4","5")
                      else Path(args.load).expanduser()).resolve()
         # Let the native parser validate the version, bounds and checksum.
-        checked = subprocess.run([str(native_exe), *config_arguments(args), "--inspect-save", str(load_path)], capture_output=True, text=True)
+        checked = subprocess.run([str(native_exe), *config_arguments(args), "--inspect-save", str(load_path)], capture_output=True, text=True, encoding="utf-8")
         if checked.returncode:
             raise ValueError(checked.stderr.strip())
         kind, selection = checked.stdout.split()
@@ -253,7 +279,7 @@ def main():
         if not exe.is_file():
             raise ValueError("Build the native game with ./build.sh" + (" --32" if args.bits32 else "") + " first")
         command = "--display-modes" if args.display_modes else "--set-display" if args.set_display else "--check-config"
-        os.execv(exe, [str(exe), *display, command])
+        launch_native(exe, [str(exe), *display, command])
     movie_selected = args.movie is not None
     if args.briefing and args.reference:
         parser.error("--briefing selects the native mission briefing")
@@ -277,6 +303,8 @@ def main():
         from campaign_storage import campaign_menu, pin_campaign, prepare_world
         pin_campaign()
         cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
+        if os.name == "nt":
+            validate_native_media(cue)
         frontend = []
         menu_page = args.menu_page or ("root" if args.menu else "boot" if not (args.first_mission or args.mission or args.bonus or args.attract or movie_selected or args.replay or args.briefing or args.load) else None)
         deferred = not (movie_selected or args.attract or args.replay or args.check_save)
@@ -295,19 +323,19 @@ def main():
         frontend += ["--difficulty", str(args.difficulty)]
         if movie_selected and args.movie in (0,9,10,11,12):
             from video_assets import prepare_video
-            assets = prepare_video(cue, ROOT / ".local/native-video", args.movie)
+            assets = prepare_video(cue, video_cache(), args.movie)
             if args.capture_dir:
                 args.capture_dir.mkdir(parents=True, exist_ok=True)
             command = [str(exe), *video_display(args, display), *frontend, "--video", str(assets),
                        str(args.replay.resolve()) if args.replay else "",
                        str(args.capture_dir.resolve()) if args.capture_dir else ""]
-            os.execv(exe, command)
+            launch_native(exe, command)
         if deferred:
             kind, number = ("bonus", args.bonus) if args.bonus else ("story", args.mission or 1)
             if load_path:
                 frontend += ["--load-save", str(load_path)]
             mode = "menu" if menu_page else "brief" if args.briefing or load_path else "direct"
-            os.execv(exe, [str(exe), *display, *frontend, "--save-route", f"{kind}:{number}",
+            launch_native(exe, [str(exe), *display, *frontend, "--save-route", f"{kind}:{number}",
                            str(menu_assets), "prepare-" + mode, "", ""])
         from mission_loading import mission_cache
         assets = prepare_world(cue, mission_cache(),
@@ -327,7 +355,7 @@ def main():
         command = [str(exe), *video_display(args, display), *frontend, *save_options, str(assets), "flight" if direct else "briefing",
                    str(args.replay.resolve()) if args.replay else "",
                    str(args.capture_dir.resolve()) if args.capture_dir else ""]
-        os.execv(exe, command)
+        launch_native(exe, command)
     if args.replay and (args.first_mission or args.mission or args.bonus):
         parser.error("A retail replay supplies the complete cold-boot selection sequence")
     exe = ROOT / "build/woj-recommissioned"
@@ -346,7 +374,7 @@ def main():
             kind = "story" if args.mission else "bonus"
             tmp = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="woj-entry-")))
             route_file = tmp / "launch.pad"
-            route_file.write_text(direct_start(kind,selection))
+            route_file.write_text(direct_start(kind,selection), encoding="utf-8")
         handoff = bool(selection or args.first_mission)
         if handoff:
             # The scripted memory-card prompts assume a blank card. Retain this new campaign after handoff.

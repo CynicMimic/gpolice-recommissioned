@@ -1,6 +1,5 @@
 """Fit the user's GP1 remasters to PAL UI coordinates in a shared private cache."""
 import errno
-import fcntl
 from functools import lru_cache
 import hashlib
 import json
@@ -11,6 +10,7 @@ import struct
 import tempfile
 import unicodedata
 
+from import_lock import lock_exclusive
 from disc_assets import ROOT
 from frontend_disc import FrontendDisc
 from pal_disc import data_track
@@ -27,7 +27,7 @@ EXTENSIONS = {'kim':20001, 'maz':20002, 'body':20003, 'plot':20004, 'test':20005
 
 
 def slots():
-    for role, rows in json.loads((FOLDER/'pal-layout.json').read_text()).items():
+    for role, rows in json.loads((FOLDER/'pal-layout.json').read_text(encoding="utf-8")).items():
         for rid,y,h,letters,xs,widths in rows:
             for char,x,w in zip(letters,xs,widths,strict=True):
                 yield role,rid,char,(x,y,x+w,y+h)
@@ -194,18 +194,30 @@ def prepare_fonts(cue, mission):
         identity.update(source.read_bytes())
     target=cache/(identity.hexdigest()[:24]+'.bin')
     with (cache/'import.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        lock_exclusive(lock)
         with tempfile.TemporaryDirectory(dir=cache) as directory:
             tmp=Path(directory)
             checksum=target.with_suffix('.sha256')
             def digest(path):
                 return hashlib.sha256(path.read_bytes()).hexdigest()
-            if not target.is_file() or not checksum.is_file() or digest(target)!=checksum.read_text().strip():
+            if not target.is_file() or not checksum.is_file() or digest(target)!=checksum.read_text(encoding="utf-8").strip():
                 build(FrontendDisc(cue),tmp/'pack')
-                (tmp/'checksum').write_text(digest(tmp/'pack')+'\n')
+                (tmp/'checksum').write_text(digest(tmp/'pack')+'\n', encoding="utf-8")
                 (tmp/'pack').replace(target)
                 (tmp/'checksum').replace(checksum)
             link=mission/'fonts.bin'
+            if os.name == 'nt':
+                # Stock cache directories do not need symlink privileges.
+                if link.is_file() and (os.path.samefile(link, target) or
+                                       digest(link)==checksum.read_text(encoding="utf-8").strip()):
+                    return target
+                staged=tmp/'link'
+                try:
+                    os.link(target, staged)
+                except OSError:
+                    shutil.copyfile(target, staged)
+                staged.replace(link)
+                return target
             if link.resolve()!=target.resolve():
                 staged=tmp/'link'
                 try:
@@ -214,7 +226,7 @@ def prepare_fonts(cue, mission):
                     if exc.errno not in (errno.EOPNOTSUPP,errno.ENOSYS,errno.EPERM):
                         raise
                     # SMB mounts can expose ordinary files but refuse symlinks.
-                    if link.is_file() and digest(link)==checksum.read_text().strip():
+                    if link.is_file() and digest(link)==checksum.read_text(encoding="utf-8").strip():
                         return target
                     shutil.copyfile(target,staged)
                 staged.replace(link)

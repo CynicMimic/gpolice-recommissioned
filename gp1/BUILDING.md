@@ -1,5 +1,9 @@
 # Build and test the native Linux port
 
+**On Windows,** use the [Windows build guide](../docs/WINDOWS-BUILD.md). This page is for Linux.
+
+**Updating on 1 January 2027.** Run `sh scripts/bootstrap.sh` and `bash scripts/prepare-dev.sh` again from `gp1` before you build. The recompiler has new patches, and the prepared code changes with them.
+
 **Updating an existing checkout on 26 December 2026.** Run `bash scripts/prepare-dev.sh` again from `gp1` with the imported OEM disc in `local/oem-disc`. This refreshes the native world hooks and the weapon catalogue. It also runs [catalog_surfaces.py](scripts/catalog_surfaces.py) to create `src/render/surface_catalog.h`. The table is local. Run `python3 scripts/catalog_surfaces.py --check` to compare it with your media and the [reviewed classes](scripts/surface_classes.txt). Rebuild the player after preparation. Keep the top-level `shared` directory beside `gp1`.
 
 Run the commands below from the `gp1/` directory. Work in your own checkout on x86-64 Linux. The instructions use Ubuntu or Linux Mint, Python 3.11 or newer, CMake 3.20 or newer, and an OpenGL-capable desktop for playing. Allow several GB for the disc import and generated code. The first build can take tens of minutes.

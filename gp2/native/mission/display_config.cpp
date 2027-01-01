@@ -3,17 +3,20 @@
 #include "config_template.hpp"
 #include "controls_config.hpp"
 #include <algorithm>
+#include <fstream>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#include "platform/windows_host_file.hpp"
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace woj::display {
 namespace fs=std::filesystem;
@@ -871,22 +874,51 @@ std::string describe(const Settings& s) {
 std::string_view default_template() {return generated::config_template;}
 
 std::optional<fs::path> default_path() {
+#ifdef _WIN32
+    if(auto path=gp::host::environment_path(L"XDG_CONFIG_HOME");path && path->is_absolute())return *path/L"gpolice-woj/GPoliceWOJ.ini";
+    if(auto path=gp::host::environment_path(L"LOCALAPPDATA");path && path->is_absolute())return *path/L"GPoliceWeaponsOfJustice/GPoliceWOJ.ini";
+    return std::nullopt;
+#else
     const char* xdg=std::getenv("XDG_CONFIG_HOME");
     if(xdg && *xdg && fs::path(xdg).is_absolute())return fs::path(xdg)/"gpolice-woj"/"GPoliceWOJ.ini";
     const char* home=std::getenv("HOME");
     if(home && *home)return fs::path(home)/".config"/"gpolice-woj"/"GPoliceWOJ.ini";
     return std::nullopt;
+#endif
 }
 
 std::string read_text(const fs::path& path) {
+#ifdef _WIN32
+    std::error_code ec;
+    if(!fs::is_regular_file(path,ec))throw std::runtime_error("Expected a regular file: "+path.u8string());
     std::ifstream in(path,std::ios::binary);
-    if(!in)throw std::runtime_error("Cannot read configuration "+path.string());
+    if(!in)throw std::runtime_error("Cannot open "+path.u8string());
     std::ostringstream bytes;bytes<<in.rdbuf();
-    if(in.bad())throw std::runtime_error("Cannot read configuration "+path.string());
+    if(in.bad())throw std::runtime_error("Cannot read "+path.u8string());
     return bytes.str();
+#else
+    // Inspect the opened file itself. A settings path may have been replaced
+    // since launch, and opening a named pipe normally waits for a writer.
+    const int fd=::open(path.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOCTTY);
+    if(fd<0)throw std::runtime_error("Cannot open "+path.string()+": "+std::strerror(errno));
+    struct Close {int fd; ~Close() {::close(fd);}} close_file{fd};
+    struct stat info{};
+    if(::fstat(fd,&info)<0 || !S_ISREG(info.st_mode))
+        throw std::runtime_error("Expected a regular file: "+path.string());
+    std::string bytes;
+    char buffer[8192];
+    for(;;) {
+        const auto n=::read(fd,buffer,sizeof buffer);
+        if(n<0 && errno==EINTR)continue;
+        if(n<0)throw std::runtime_error("Cannot read "+path.string()+": "+std::strerror(errno));
+        if(!n)return bytes;
+        bytes.append(buffer,std::size_t(n));
+    }
+#endif
 }
 
 namespace {
+#ifndef _WIN32
 void write_all(int fd,const std::string& text,const fs::path& path) {
     std::size_t done=0;
     while(done<text.size()) {
@@ -897,8 +929,13 @@ void write_all(int fd,const std::string& text,const fs::path& path) {
     }
     if(::fsync(fd))throw std::runtime_error("Cannot flush "+path.string()+": "+std::strerror(errno));
 }
+#endif
 // Creates `path` only if it does not exist. Returns false if another process won the race.
 bool create_exclusive(const fs::path& path,const std::string& text) {
+#ifdef _WIN32
+    if(!path.parent_path().empty())fs::create_directories(path.parent_path());
+    return gp::host::atomic_write(path,text,false);
+#else
     std::error_code ec;
     fs::create_directories(path.parent_path(),ec);
     const int fd=::open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0644);
@@ -910,6 +947,7 @@ bool create_exclusive(const fs::path& path,const std::string& text) {
     catch(...) {::close(fd);::unlink(path.c_str());throw;}
     ::close(fd);
     return true;
+#endif
 }
 }
 
@@ -918,21 +956,29 @@ Loaded load(const std::optional<fs::path>& explicit_path,LoadMode mode) {
     if(mode==LoadMode::builtin) {loaded.parsed.version=config_version;return loaded;}
     auto path=explicit_path;
     if(!path) {
+#ifdef _WIN32
+        if(auto env=gp::host::environment_path(L"WOJ_CONFIG"))path=*env;
+#else
         if(const char* env=std::getenv("WOJ_CONFIG");env && *env)path=fs::path(env);
+#endif
     }
     const bool requested=path.has_value();
     if(!path)path=default_path();
     if(!path) {
         if(mode==LoadMode::inspect)return loaded;
+#ifdef _WIN32
+        throw std::runtime_error("No absolute LOCALAPPDATA or XDG_CONFIG_HOME; pass --config PATH");
+#else
         throw std::runtime_error("Neither XDG_CONFIG_HOME nor HOME is set; pass --config PATH");
+#endif
     }
     loaded.path=*path;
     if(!fs::exists(*path)) {
-        if(requested)throw std::runtime_error("Configuration file not found: "+path->string());
+        if(requested)throw std::runtime_error("Configuration file not found: "+path->u8string());
         if(mode==LoadMode::inspect)return loaded;
         if(create_exclusive(*path,std::string(default_template())))loaded.source=Source::created;
     }
-    if(fs::is_directory(*path))throw std::runtime_error("Configuration path is a directory: "+path->string());
+    if(fs::is_directory(*path))throw std::runtime_error("Configuration path is a directory: "+path->u8string());
     if(loaded.source!=Source::created)loaded.source=Source::file;
     loaded.text=read_text(*path);
     loaded.parsed=parse(loaded.text);
@@ -946,7 +992,10 @@ void save_text(const fs::path& path,const std::string& expected,const std::strin
     std::error_code ec;
     const fs::path target=fs::is_symlink(path,ec)?fs::canonical(path):path;
     if(read_text(target)!=expected)
-        throw std::runtime_error(target.string()+" changed after it was read; nothing was saved");
+        throw std::runtime_error(target.u8string()+" changed after it was read; nothing was saved");
+#ifdef _WIN32
+    gp::host::atomic_write(target,text);
+#else
     struct stat info{};
     const mode_t mode=::stat(target.c_str(),&info)==0 ? (info.st_mode&0777) : 0644;
     const fs::path temp=target.parent_path()/("."+target.filename().string()+"."+std::to_string(::getpid())+".tmp");
@@ -959,6 +1008,7 @@ void save_text(const fs::path& path,const std::string& expected,const std::strin
         const int error=errno;::unlink(temp.c_str());
         throw std::runtime_error("Cannot replace "+target.string()+": "+std::strerror(error));
     }
+#endif
 }
 
 } // namespace woj::display

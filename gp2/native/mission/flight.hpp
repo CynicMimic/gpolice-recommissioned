@@ -53,7 +53,7 @@ struct FlightWorld {
     std::vector<Aabb> dome_domains;
     bool space = false;
     bool external_view = false;
-    enum class GyroMode { active, tracking, direct };
+    enum class GyroMode { active, tracking, direct, transfer };
     GyroMode gyro_mode=GyroMode::active;
     std::array<int,3> relative_motion{};
     std::function<void(int,const std::array<int,3>&,unsigned&)> spawn_asteroids;
@@ -107,6 +107,7 @@ struct FlightInput {
     // Applied once, before the craft's own controls. Replays leave both at zero.
     int look_yaw = 0, look_pitch = 0;
     bool hover_down = false; // held independently so opposing hover inputs can brake
+    bool raptor_tracking=false; // stock Raptor controller may turn to a primary lock
 };
 
 enum class FlightWeapon { cannon, seeker, missile, laser, bomb, epp };

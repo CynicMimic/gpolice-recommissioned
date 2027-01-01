@@ -1,5 +1,7 @@
 # Public source handoff
 
+**1 January 2027 · Source update.** Build [both games](../README.md#build-the-native-player) and GPed's programs again from the same source ([Windows](../../docs/WINDOWS-BUILD.md)). Check the artwork with `sha256sum -c presentation.sha256` from `gp2`. [What changed and what was checked](DEVELOPMENT.md#source-20270101). Most useful next: play on a Windows computer with a real graphics card, with MSAA, sound and a controller.
+
 **29 December 2026 · Source update.** Rebuild [the native players](../README.md#build-the-native-player), then follow the [Mission 2 check](DEBUG-TOOLS.md#mission-2-seek). From clip field 115, pause and skip five seconds without Home. After seeking, the bar should read 365 and the simulation should match field 406 for the field-41 recording. The [Linux checks](DEVELOPMENT.md#mission-2-seek) cover the new source and Mission 8 walls. Repeat the skip with the original Windows recording, check more GPU drivers and try a custom map with a partial wall overlap. See the [GPed steps](GPED.md#timer-order) after rebuilding.
 
 <a id="presentation-20261226"></a>

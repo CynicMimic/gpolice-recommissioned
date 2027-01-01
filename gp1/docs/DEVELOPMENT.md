@@ -1,5 +1,30 @@
 # G-Police: Recommissioned development record
 
+<a id="source-20270101"></a>
+<a id="windows-stability"></a>
+## 1 January 2027 · Windows, anti-aliasing and refused settings
+
+**What changed since `3fbeaf5`.**
+
+- **Windows.** Mario's 64-bit port is merged. Recompiled multiplications now keep their low 32 bits on every compiler (`-fwrapv`), so both systems fly the same positions. [Guide](WINDOWS.md)
+- **MSAA.** [Texel borders and cutouts](NATIVE-MSAA.md#texel-edges) are smooth, and [a frame that nobody sees](NATIVE-MSAA.md#unseen) is no longer finished.
+- **SMAA.** [The weight pass runs only on edges](NATIVE-SMAA.md#edge-mask), the [threshold](NATIVE-SMAA.md#threshold) is 0.05 and the [HUD](NATIVE-SMAA.md#hud-last) is drawn afterwards.
+- **A damaged `GPOLICE.CFG`.** The 1997 reader never looks for the end of the file, so a file cut short stopped the game at every start. `src/original_config.h` checks it first, keeps it as `GPOLICE.CFG.damaged` and makes a new one.
+- **Refused display changes and V-Sync** are [handled](GRAPHICS-MENU.md#display-reject). `tests/native_vsync.c` and `graphics-menu-window-test` cover them.
+- **The HD HUD on cards with small textures** [falls back](GRAPHICS-MENU.md#hud-texture-limit) to the original.
+- **Updating the recompiler.** `verify_patches.py --apply`, which `bootstrap.sh` runs, upgrades a checkout patched for `3fbeaf5` and still refuses files you edited.
+
+**Linux.** Release builds with locally prepared PC OEM v1.19.2 inputs. The original executable's SHA-256 is `7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25`. Private settings and saves, silent audio.
+
+| `gpolice-native` | SHA-256 |
+| --- | --- |
+| x86-64 | `223b125a690a242f021c34d0de1638cb44e01d3b2e83728c1eacd7a56d003311` |
+| i686 | `34f595dd477ffb2b51ea3fcd508804c0de0e37729a637aba21a1dc57ee5d505f` |
+
+Both builds pass the suite of 166 tests. The window test needs a window manager, so it ran by itself under Xfwm4, Metacity and Muffin, and the window came back in all 12 cases. Flights on a GeForce GTX 1660 SUPER at 1920 × 1080: with anti-aliasing off both builds draw identical pictures, and with it off or with SMAA they equal the previous build's. With MSAA 4x up to 132 pixels differ from the previous build by one step. Two runs of the previous build differ in up to 196.
+
+**Windows.** SHA-256 `C33B285E814039C3F086C16A1EEFCED55DAF9F407FA8C135D915484AABA2EE63`. [Results](WINDOWS.md#what-was-tested)
+
 <a id="source-20261229"></a>
 ## 29 December 2026 · Source build and controls
 

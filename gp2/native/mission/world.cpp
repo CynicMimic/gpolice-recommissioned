@@ -13,7 +13,7 @@ namespace {
 class Reader {
 public:
     explicit Reader(const std::filesystem::path& path) : in(path, std::ios::binary) {
-        if (!in) throw std::runtime_error("Cannot open mission world: " + path.string());
+        if (!in) throw std::runtime_error("Cannot open mission world: " + path.u8string());
     }
 
     void bytes(void* p, std::size_t n) {

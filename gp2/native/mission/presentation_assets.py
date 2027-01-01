@@ -1,3 +1,4 @@
+import os
 """Import Back on Patrol's instruments, briefing, radio and Havoc samples."""
 import mmap
 from pathlib import Path
@@ -62,10 +63,19 @@ def decode_texture(disc, rid, group=4864, *, with_indices=False):
     return (*result, bytes(indices)) if with_indices else result
 
 
+def ffmpeg_executable():
+    if os.name != "nt":
+        return "ffmpeg"
+    path = Path(os.environ.get("WOJ_FFMPEG", ""))
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("WOJ_FFMPEG must point to a private absolute FFmpeg executable")
+    return str(path)
+
+
 def decode_audio(data, format_name, rate, channels, sample_frames):
     # FFmpeg's psxstr demuxer signals EIO at end of a raw sector stream.
     # Check the decoded length in addition to the subprocess status.
-    proc = subprocess.run(["ffmpeg", "-nostdin", "-v", "quiet", "-f", format_name,
+    proc = subprocess.run([ffmpeg_executable(), "-nostdin", "-v", "quiet", "-f", format_name,
                            "-i", "pipe:0", "-map", "0:a:0", "-c:a", "pcm_s16le",
                            "-f", "s16le", "pipe:1"], input=data, stdout=subprocess.PIPE, check=True)
     if len(proc.stdout) != sample_frames * channels * 2:
@@ -133,6 +143,14 @@ def export_vehicle_audio(disc, sounddir, pack, initial, transfers):
     for model in [initial, *transfers]:
         slug = "engine" if model == initial else f"engine-{model}"
         export_effect(disc, sounddir, pack, slug, *engines.get(model,(1260,1262)))
+    # Resource 1252 uses a different sample in the Corsair and Raptor banks.
+    # A city Transfer can put a gyro in control. Only the gyro drops bombs there.
+    release_bank = 1260
+    if initial == 953:
+        release_bank = 1253
+    elif initial == 3483 and not transfers:
+        release_bank = 1242
+    export_effect(disc, sounddir, pack, "weapon-1252", release_bank, 1252)
     if initial == 782 or 782 in transfers:
         export_effect(disc, sounddir, pack, "weapon-1217", 1209, 1217)
         export_effect(disc, sounddir, pack, "weapon-1270", 1266, 1270)
@@ -162,7 +180,7 @@ def export_presentation(disc, directory, mission):
                              *[(f"weapon-{rid}",group,rid) for group,ids in (
                                  (1209,(1212,1213,1221,1224,1225,1226,1231,1233,1234,1236)),
                                  (1242,(1243,1244,1245,1246,1247,1248,1249)),(1253,(1254,1256)),
-                                 (1260,(1252,1261,1263,1264)),(1266,(1268,))) for rid in ids]]:
+                                 (1260,(1261,1263,1264)),(1266,(1268,))) for rid in ids]]:
         export_effect(disc, sounddir, pack, slug, group, rid)
 
     with disc.track.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as track:

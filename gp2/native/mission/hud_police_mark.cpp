@@ -58,7 +58,7 @@ PoliceMark read_mark(const std::filesystem::path& path) {
     if (!in.read(reinterpret_cast<char*>(alpha.data()), alpha.size()) ||
         in.peek() != std::char_traits<char>::eof() ||
         gamma_fingerprint(alpha.data(), alpha.size()) != oem_hash) {
-        std::cerr << "[hud] Unrecognised private GP1 police mark at " << path << '\n';
+        std::cerr << "[hud] Unrecognised private GP1 police mark at " << path.u8string() << '\n';
         return {};
     }
     PoliceMark mark{width, height, {}};
@@ -144,7 +144,7 @@ PoliceMark load_police_mark(const std::filesystem::path& mission_dir) {
         if (!mark.coverage.empty()) return mark;
     }
     if (char* base = SDL_GetBasePath()) {
-        const auto path = std::filesystem::path(base) / "../.local/ui" / file;
+        const auto path = std::filesystem::u8path(base) / "../.local/ui" / file;
         SDL_free(base);
         return read_mark(path);
     }

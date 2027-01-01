@@ -55,4 +55,4 @@ def export_hierarchies(disc, group, output):
             f.write(struct.pack('<II', rid, len(rows)))
             for row in rows:
                 f.write(struct.pack('<5I', *row))
-    output.with_suffix('.json').write_text(json.dumps(dict(group=group, unsupported=unsupported),indent=2)+'\n')
+    output.with_suffix('.json').write_text(json.dumps(dict(group=group, unsupported=unsupported),indent=2)+'\n', encoding="utf-8")

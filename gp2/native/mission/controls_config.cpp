@@ -200,7 +200,8 @@ int mouse_code(unsigned button) {
 }
 Settings defaults() {return make_defaults();}
 bool Settings::operator==(const Settings& o) const {
-    if(!(vibration==o.vibration && controller==o.controller && profile==o.profile && device==o.device && invert_pitch==o.invert_pitch &&
+    if(!(vibration==o.vibration && force_feedback==o.force_feedback && force_strength==o.force_strength &&
+         controller==o.controller && profile==o.profile && device==o.device && invert_pitch==o.invert_pitch &&
          deadzone==o.deadzone && counts_per_second==o.counts_per_second && mouse==o.mouse &&
          capture_flight==o.capture_flight && invert_y==o.invert_y && mouse_buttons==o.mouse_buttons &&
          sensitivity_x==o.sensitivity_x && sensitivity_y==o.sensitivity_y && wheel_step_ms==o.wheel_step_ms &&
@@ -304,7 +305,9 @@ Parsed parse(std::string_view text) {
                 else s.device=lower(e.value)=="auto"?"auto":e.value;
             }
             else if(key=="vibration") {if(auto v=boolean(e.value))s.vibration=*v;else invalid("true or false","true");}
-            else if(key=="invertpitch") {if(auto v=boolean(e.value))s.invert_pitch=*v;else invalid("true or false","false");}
+            else if(key=="forcefeedback") {if(auto v=boolean(e.value))s.force_feedback=*v;else invalid("true or false","false");}
+            else if(key=="forcestrengthpercent") {if(auto v=number(e.value,0,100))s.force_strength=*v;else invalid("a whole number from 0 to 100","50");}
+            else if(key=="invertpitch") {if(auto v=boolean(e.value))s.invert_pitch=*v;else invalid("true or false","true");}
             else if(key=="stickdeadzone") {if(auto v=number(e.value,0,32000))s.deadzone=*v;else invalid("a whole number from 0 to 32000","5120");}
             else if(key=="stickcountspersecond") {if(auto v=number(e.value,1,10000))s.counts_per_second=*v;else invalid("a whole number from 1 to 10000","600");}
             else problem(e.line,"unknown setting ["+e.section+"] "+e.key+"; ignored");

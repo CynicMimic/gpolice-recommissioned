@@ -12,6 +12,7 @@ from uuid import uuid4
 from block_library import donor, digest, library, STEP
 from media import u16,u32
 from world_assets import rotate
+from project_storage import move_into_place
 
 
 def fresh(ref):
@@ -118,11 +119,11 @@ def publish(path,data):
     check_shelf(data)
     if len(snapshot(data).encode())>8*1024*1024:raise ValueError("Prefab exceeds 8 MiB")
     path.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False) as f:
+    with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False, encoding="utf-8") as f:
         f.write(snapshot(data))
         f.flush()
         os.fsync(f.fileno())
-    os.replace(f.name,path)
+    move_into_place(f.name,path)
 
 
 def check_prefab(data,dependencies=True):

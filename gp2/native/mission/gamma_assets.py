@@ -30,7 +30,7 @@ def export_gamma(disc, group, path, extra=None):
             offset, = struct.unpack_from('<I', sequence)
             first, = struct.unpack_from('<I', sequence, offset)
             textures[rid] = textures[first]
-    for rid, texture in json.loads(BUNDLE.read_text())['textures'].items():
+    for rid, texture in json.loads(BUNDLE.read_text(encoding="utf-8"))['textures'].items():
         textures[TEXTURE_BASE + int(rid)] = (texture['width'], texture['height'],
                                             texture_rgba(texture), bytes.fromhex(texture['pixels']))
     with path.open('wb') as out:

@@ -4,12 +4,14 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <signal.h>
-#include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 static GPFilmTable film;
 static unsigned row;
@@ -59,21 +61,28 @@ bad:
     free(t.rows);
     return 0;
 }
+#ifndef _WIN32
 static void complete(void){
     if(row!=film.count)gp_film_fail("playback ended before the final row");
 }
+#endif
 int gp_film_configure(void){
     const char *path=getenv("GP_DEMO_FILM");
     if(!path||!*path)return 0;
+#ifdef _WIN32
+    gp_film_fail("offline film capture requires the Linux pipe and helper");
+#else
     FILE *in=fopen(path,"r");
     if(!in || !gp_film_parse(in,&film))gp_film_fail("unreadable or invalid camera table");
     fclose(in);
     signal(SIGPIPE,SIG_IGN);
     atexit(complete);
     return 1;
+#endif
 }
 int gp_film_requested(void){return film.count!=0;}
 /* Read the very same open file as the player. No shell or path arguments. */
+#ifndef _WIN32
 static int matches(FILE *demo){
     extern char **environ;
     int fd[2],status;
@@ -94,7 +103,13 @@ static int matches(FILE *demo){
     while(waitpid(pid,&status,0)<0)if(errno!=EINTR)return 0;
     return got==64 && status==0 && !strcmp(film.digest,sum) && !fseeko(demo,saved,SEEK_SET);
 }
+#endif
 void gp_film_start(FILE *demo,uint64_t duration){
+#ifdef _WIN32
+    (void)demo;
+    (void)duration;
+    if(gp_film_requested())gp_film_fail("offline film capture requires Linux");
+#else
     if(!gp_film_requested())return;
     if(started||film.rows[film.count-1].ms>duration)gp_film_fail("table exceeds clip or playback restarted");
     if(!matches(demo))gp_film_fail("recording SHA-256 mismatch or sha256sum unavailable");
@@ -106,6 +121,7 @@ void gp_film_start(FILE *demo,uint64_t duration){
     if(!pipe_out)gp_film_fail("cannot open frame pipe");
     fputs("row,asked,reached,x,y,z,yaw,pitch,lens,emit,visible,differences,px,py,pz\n",logfile);
     started=1;
+#endif
 }
 const GPFilmRow *gp_film_target(void){return started && row<film.count?film.rows+row:NULL;}
 const GPFilmRow *gp_film_view(void){return ready?gp_film_target():NULL;}

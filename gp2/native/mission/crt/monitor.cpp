@@ -1,6 +1,7 @@
 // Native Linux compatibility OpenGL. The post-processing tier (3.0+) supplies the required entry points.
 #define GL_GLEXT_PROTOTYPES
 #include "monitor.hpp"
+#include "../windows_platform.hpp"
 #include "room_motion.hpp"
 #include "crt_shaders.hpp"
 #include "graphics.hpp"
@@ -12,6 +13,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+
+#include "../windows_gl.hpp"
 
 namespace woj::mission {
 namespace {
@@ -71,7 +74,7 @@ void texture(GLuint id,int w,int h,GLint format,const void* pixels=nullptr) {
 void upload_room(GLuint id) {
     std::unique_ptr<char,decltype(&SDL_free)> base(SDL_GetBasePath(),SDL_free);
     if(!base)throw std::runtime_error(SDL_GetError());
-    const auto path=std::filesystem::path(base.get())/"WOJMonitor.bin";
+    const auto path=std::filesystem::u8path(base.get())/"WOJMonitor.bin";
     std::ifstream in(path,std::ios::binary);
     std::array<Uint32,5> header{};
     std::vector<Uint8> rgb(room_width*room_height*3);
@@ -81,7 +84,7 @@ void upload_room(GLuint id) {
        SDL_SwapLE32(header[4])!=0x5d4bd498 ||
        !in.read(reinterpret_cast<char*>(rgb.data()),rgb.size()) || in.peek()!=EOF ||
        SDL_crc32(0,rgb.data(),rgb.size())!=0x5d4bd498)
-        throw std::runtime_error("Missing or damaged CRT artwork: "+path.string()+" (rebuild the monitor pack or set [CRT] Enabled=false)");
+        throw std::runtime_error("Missing or damaged CRT artwork: "+path.u8string()+" (rebuild the monitor pack or set [CRT] Enabled=false)");
     int w=room_width,h=room_height;
     GLint limit=0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
@@ -191,8 +194,9 @@ void Monitor::set_enabled(bool requested) {
     // The game settles [CRT] Enabled with presentation::shown first; the movie
     // process and any direct caller still fall back here (docs/GRAPHICS-SETUP.md#hd-presentation).
     const auto& pack=presentation::monitor_problem();
-    enabled_=requested && query_caps().post_processing && pack.empty();
+    enabled_=requested && query_caps().post_processing && glbinding::crt_available() && pack.empty();
     if(requested && !query_caps().post_processing)std::cerr<<"[crt] OpenGL 3.0 / GLSL 1.30 required, using the original presentation\n";
+    else if(requested && !glbinding::crt_available())std::cerr<<"[crt] Required GL entry points missing; using the original presentation\n";
     else if(requested && !enabled_)std::cerr<<"[crt] "<<pack<<", using the original presentation\n";
 }
 Monitor::~Monitor()=default;

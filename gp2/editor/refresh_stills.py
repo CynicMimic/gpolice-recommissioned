@@ -6,6 +6,8 @@ import shutil
 import struct
 import sys
 
+from project_storage import move_into_place
+
 
 def rewrite(path, images, masks):
     from gamma_assets import fingerprint
@@ -41,7 +43,7 @@ def rewrite(path, images, masks):
         if found!=images.keys():
             raise ValueError("Preview texture IDs changed")
         shutil.copyfileobj(src,dst)
-    os.replace(temp,path)
+    move_into_place(temp,path)
 
 
 def refresh(root):

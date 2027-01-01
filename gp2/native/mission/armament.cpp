@@ -242,6 +242,12 @@ void Armament::salvo(PlayerInventory& inv,int target) {
     if(!burst && space && burst_slot==2) {lock_count=0;locked.fill(-1);burst_completed=clock;}
 }
 
+void Armament::rearm(PlayerInventory& inv,const std::vector<int>& row,bool docking,bool opening) {
+    inv.rearm(row,docking);
+    // Only opening loads precede the gameplay clock reset.
+    if(opening && inv.cycle_requested)cycle_last=clock;
+}
+
 void Armament::update(PlayerInventory& inv,int elapsed,bool primary,bool secondary,bool cycle,int target,int classification,
                       bool previous) {
     clock+=elapsed;requests.clear();
@@ -259,23 +265,36 @@ void Armament::update(PlayerInventory& inv,int elapsed,bool primary,bool seconda
         inv.slots[epp]=std::min(space?10:99,inv.slots[epp]+(space?1:5));
         epp_refill=clock+(vehicle==PlayerVehicle::venom?150:300);
     }
+    // GAMEGYRO 80112f74 reacquires a loaded secondary before cycling or
+    // firing. Even an unlisted laser can fire on the next controller call.
+    const bool gyro=!inv.custom_gyro && (vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom);
+    if(gyro && inv.secondary<0)inv.select_secondary();
+    if(space && !inv.secondary)inv.secondary=1;
+    const bool ready=clock-cycle_last>=300;
+    const bool forward=inv.cycle_requested || (cycle && !held_cycle) ||
+                       (!space && inv.secondary>0 && inv.secondary_amount()==0);
     if(!secondary && previous && !held_previous) {
+        inv.cycle_requested=false;
         // A previous-weapon press replaces any queued forward steps.
         if(queued_direction>0)queued_cycles=0;
         queued_direction=-1;
         queued_cycles=std::min(3,queued_cycles+1);
-    } else if(!secondary && ((cycle && !held_cycle) || (!space && inv.secondary>=0 && inv.secondary_amount()==0))) {
+    } else if(!secondary && forward) {
         if(queued_direction<0) {queued_cycles=0;queued_direction=1;}
-        queued_cycles=std::min(3,queued_cycles+1);
+        // A ready callback consumes a queued step even on a new press.
+        if(!ready || !queued_cycles)queued_cycles=std::min(3,queued_cycles+1);
+        // GAMEGYRO 80114e18 clears on the first attempt. GAMERAPT
+        // 80122568 keeps requesting until a step can actually run.
+        if(!walker || ready)inv.cycle_requested=false;
     }
-    if(!secondary && queued_cycles && clock-cycle_last>=300) {
-        previous_secondary=inv.secondary;
+    if(!secondary && queued_cycles && ready) {
+        previous_secondary=inv.secondary>0 ? inv.secondary : -1;
         if(queued_direction<0)inv.select_previous_secondary();
         else inv.select_secondary(true);
         --queued_cycles;cycle_last=clock;
         if(!queued_cycles)queued_direction=1;
     }
-    if(inv.secondary<0)inv.select_secondary();
+    if(!space && !gyro && inv.secondary<0)inv.select_secondary();
     if(primary)fire_primary(inv);
     if((!primary || (!secondary && vehicle==PlayerVehicle::venom)) && recoil) {
         recoil-=recoil/32;if(recoil>32)recoil=0;

@@ -1,7 +1,6 @@
-"""Confined project paths and recoverable file-set changes (Linux)."""
+"""Confined project paths and recoverable file-set changes."""
 from contextlib import contextmanager
 import errno
-import fcntl
 from hashlib import sha256
 import json
 import os
@@ -11,6 +10,12 @@ import shutil
 import stat
 import tempfile
 import unicodedata
+
+if os.name == "nt":
+    import project_storage_windows as windows
+else:
+    import fcntl
+    windows = None
 
 MANIFEST = "project.gpedproject"
 META = ".gpedmeta"
@@ -37,17 +42,53 @@ def relative(name):
     return name
 
 
+def linked(path):
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def safe_windows_path(path):
+    for part in (path, *path.parents):
+        require(not linked(part), f"Links and reparse points are unsafe · {part}")
+    return path
+
+
+def move_into_place(source, target, overwrite=True):
+    """os.replace or os.rename for settings, caches, prefabs and finished folders.
+    On Windows it waits while another program still has a file open."""
+    if windows:
+        windows.move(source, target, overwrite)
+    elif overwrite:
+        os.replace(source, target)
+    else:
+        os.rename(source, target)
+
+
+def move(source, target, overwrite=False):
+    if windows:
+        windows.move(safe_windows_path(source), safe_windows_path(target), overwrite)
+    elif overwrite:
+        os.replace(source, target)
+    else:
+        os.rename(source, target)
+
+
 def local(root, name):
-    path = root
+    path = safe_windows_path(root) if windows else root
     require(root.is_dir() and not root.is_symlink(), "Reopen the original project folder")
     for part in relative(name).split("/"):
         path = path / part
-        require(not path.is_symlink(), f"Links outside or within the project are unsafe · {name}")
+        require(not linked(path), f"Links outside or within the project are unsafe · {name}")
     return path
 
 
 def read(path, limit=LIMIT):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+    fd = (windows.read_fd(safe_windows_path(path)) if windows else
+          os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK))
+    with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         require(stat.S_ISREG(st.st_mode) and st.st_nlink <= 1, f"Use a regular, unlinked file · {path.name}")
         require(st.st_size <= limit, f"{path.name} exceeds {limit // 1024} KiB")
@@ -79,6 +120,8 @@ def digest(data):
 
 
 def sync(path):
+    if windows:
+        return  # Windows publication uses MoveFileExW with WRITE_THROUGH.
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         try:
@@ -92,6 +135,10 @@ def sync(path):
 
 @contextmanager
 def locked(root):
+    if windows:
+        with windows.lock(safe_windows_path(root)):
+            yield
+        return
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -107,6 +154,8 @@ def locked(root):
 
 
 def replace(path, data):
+    if windows:
+        safe_windows_path(path)
     if data is None:
         path.unlink(missing_ok=True)
     else:
@@ -126,7 +175,7 @@ def replace(path, data):
                 f.flush()
                 os.fsync(f.fileno())
                 f.close()
-                os.replace(tmp, path)
+                move(tmp, path, overwrite=True)
             finally:
                 tmp.unlink(missing_ok=True)
     sync(path.parent)
@@ -143,14 +192,14 @@ def finish(root):
     # A rename retires the complete journal before any backups are removed.
     target = Path(tempfile.mkdtemp(dir=root, prefix=".gped-done-"))
     target.rmdir()
-    os.rename(root / PENDING, target)
+    move(root / PENDING, target)
     sync(root)
     shutil.rmtree(target, ignore_errors=True)
 
 
 def rollback(root):
     journal = root / PENDING
-    require(journal.is_dir() and not journal.is_symlink(), "Invalid project recovery directory")
+    require(journal.is_dir() and not linked(journal), "Invalid project recovery directory")
     entries = decode(read(journal / "restore.json", 1 << 20))
     require(isinstance(entries, dict) and MANIFEST in entries, "Invalid recovery journal")
     restore = []
@@ -189,11 +238,13 @@ def commit(root, changes, expected):
                 replace(stage / str(i), before)
             entries[name] = [digest(before), digest(data)]
         replace(stage / "restore.json", encode(entries))
-        os.rename(stage, root / PENDING)
+        move(stage, root / PENDING)
         sync(root)
         try:
             for name, data in changes.items():
                 path = local(root, name)
+                require(digest(current(path)) == entries[name][0],
+                        f"{name} changed during save · preserve both copies before repair")
                 if entries[name][0] != entries[name][1]:
                     replace(path, data)
             finish(root)

@@ -825,13 +825,25 @@ bool RemasterEffects::emit(int asset_id,int detail,unsigned index,float progress
         lit|=rgb[0]|rgb[1]|rgb[2];
     }
     if(!lit)return true;
-    indices_.clear();
-    for(unsigned t=0;t<layer.triangles;++t) {
-        const std::uint16_t* tri=layer.indices+t*3;
-        const auto* ca=&colours_[tri[0]*4];const auto* cb=&colours_[tri[1]*4];const auto* cc=&colours_[tri[2]*4];
-        if(!(ca[0]|ca[1]|ca[2]|cb[0]|cb[1]|cb[2]|cc[0]|cc[1]|cc[2]))continue;
-        indices_.insert(indices_.end(),tri,tri+3);
+    // All vertex colours have opaque alpha. Compare three complete RGBA
+    // words with opaque black, preserving the byte order on this machine.
+    const std::uint8_t black[4]={0,0,0,255};
+    const auto rgba=[](const std::uint8_t* colour) {
+        std::uint32_t word;
+        std::memcpy(&word,colour,sizeof word);
+        return word;
+    };
+    const unsigned total=3u*layer.triangles;
+    indices_.resize(total);
+    unsigned used=0;
+    for(unsigned i=0;i<total;i+=3) {
+        const std::uint16_t* tri=layer.indices+i;
+        const auto* c=colours_.data();
+        if((rgba(c+4*tri[0])|rgba(c+4*tri[1])|rgba(c+4*tri[2]))==rgba(black))continue;
+        std::memcpy(indices_.data()+used,tri,3*sizeof(*tri));
+        used+=3;
     }
+    indices_.resize(used);
     if(indices_.empty())return true;
     // Medium: a hot layer drives the bloom past its ordinary range (glare). An engine jet's writes its share
     // (glare_scale_, 1 for every weapon) and, past the threshold's reach, marks its own extent.

@@ -20,6 +20,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace woj;
 namespace fs=std::filesystem;
@@ -202,7 +204,11 @@ int main(int argc,char** argv) {
     // fallback can never reach the player's own ~/.config.
     const fs::path scratch=fs::absolute(argv[1]);
     fs::create_directories(scratch);
+#ifdef _WIN32
+    if(!SetEnvironmentVariableW(L"HOME",(scratch/"home").c_str()))return 2;
+#else
     ::setenv("HOME",(scratch/"home").c_str(),1);
+#endif
 
     // The tracked template is the documented default file.
     const auto tpl=display::parse(display::default_template());
@@ -929,8 +935,15 @@ int main(int argc,char** argv) {
     {
         const auto file=scratch/"GPoliceWOJ.ini";
         fs::remove(file);
+        const auto default_file=scratch/"gpolice-woj"/"GPoliceWOJ.ini";
+        fs::remove(default_file);
+#ifdef _WIN32
+        if(!SetEnvironmentVariableW(L"XDG_CONFIG_HOME",scratch.c_str()) ||
+           !SetEnvironmentVariableW(L"WOJ_CONFIG",nullptr))return 2;
+#else
         ::setenv("XDG_CONFIG_HOME",scratch.c_str(),1);
         ::unsetenv("WOJ_CONFIG");
+#endif
         const auto inspected=display::load(std::nullopt,display::LoadMode::inspect);
         expect(inspected.source==display::Source::builtin && inspected.path==scratch/"gpolice-woj"/"GPoliceWOJ.ini" &&
                !fs::exists(inspected.path),"inspection leaves the default file absent");
@@ -940,7 +953,9 @@ int main(int argc,char** argv) {
         const auto again=display::load(std::nullopt);
         expect(again.source==display::Source::file && again.text==created.text,"existing file is reused unchanged");
         const auto absent=scratch/"absent.ini";
-        ::setenv("WOJ_CONFIG",absent.c_str(),1);
+#ifdef _WIN32
+        // Named pipes in the file system and unprivileged symlinks are POSIX only.
+        if(!SetEnvironmentVariableW(L"WOJ_CONFIG",absent.c_str()))return 2;
         for(auto mode:{display::LoadMode::launch,display::LoadMode::inspect}) {
             auto rejected=[&](const std::optional<fs::path>& path) {
                 try {display::load(path,mode);}
@@ -952,11 +967,44 @@ int main(int argc,char** argv) {
             expect(rejected(scratch),"configuration directory rejected");
             expect(display::load(created.path,mode).text==created.text,"explicit path wins over WOJ_CONFIG");
         }
+#else
+        ::setenv("WOJ_CONFIG",absent.c_str(),1);
+        const auto pipe=scratch/"blocked.ini",link=scratch/"linked.ini";
+        if(::mkfifo(pipe.c_str(),0600))throw std::runtime_error("Cannot create test FIFO");
+        fs::create_symlink(pipe.filename(),link);
+        ::alarm(5);
+        for(auto mode:{display::LoadMode::launch,display::LoadMode::inspect}) {
+            auto rejected=[&](const std::optional<fs::path>& path) {
+                try {display::load(path,mode);}
+                catch(const std::runtime_error&) {return true;}
+                return false;
+            };
+            expect(rejected(absent),"explicit missing file is an error");
+            expect(rejected(std::nullopt) && !fs::exists(absent),"missing WOJ_CONFIG is an error");
+            expect(rejected(scratch),"configuration directory rejected");
+            expect(rejected(pipe) && rejected(link),"pipe and link to pipe rejected without a writer");
+            expect(display::load(created.path,mode).text==created.text,"explicit path wins over WOJ_CONFIG");
+        }
+        bool obstructed=false;
+        try {display::save_text(link,created.text,created.text);}
+        catch(const std::runtime_error&) {obstructed=true;}
+        ::alarm(0);
+        expect(obstructed && fs::is_symlink(link) && fs::is_fifo(pipe),"blocked write preserves both paths");
+        fs::remove(link);
+        fs::remove(pipe);
+        fs::create_symlink(created.path,link);
+        expect(display::load(link).text==created.text,"regular configuration symlink accepted");
+        fs::remove(link);
+#endif
         const auto builtin=display::load(std::nullopt,display::LoadMode::builtin);
         expect(builtin.source==display::Source::builtin && builtin.path.empty(),"--no-config reads nothing");
+#ifdef _WIN32
+        if(!SetEnvironmentVariableW(L"WOJ_CONFIG",nullptr))return 2;
+#else
         ::unsetenv("WOJ_CONFIG");
+#endif
         const std::string future="[Config]\nVersion = 2\n";
-        { std::ofstream(file)<<future; }
+        { std::ofstream(file,std::ios::binary)<<future; }
         bool blocked=false;
         try {display::save_text(file,future,display::apply_changes(future,{{"Display","ScreenOffsetX","3"}}));}
         catch(const std::runtime_error&) {blocked=true;}

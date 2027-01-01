@@ -10,6 +10,7 @@
 // continues from its last field, so a route can branch from a known state.
 #include "flight_geometry.hpp"
 #include "session.hpp"
+#include "flight_events.hpp"
 
 #include <algorithm>
 #include <array>
@@ -265,7 +266,8 @@ struct Pilot {
         int target=-1;
         double best_cost=1e20;
         for(int id:{21,22,23,24,25}) {
-            if(!actor(id).active || actor(id).hull<=0)continue;
+            // A placed gun at exactly zero strength is still firing.
+            if(!actor(id).active || actor(id).hull<0)continue;
             const double cost=range(id)+(blocked_line(game.flight.position,actor(id).position,3000)?100000:0);
             if(cost<best_cost) {
                 target=id;
@@ -766,9 +768,20 @@ int main(int argc,char** argv) {
             std::cerr<<"objective "<<i<<" -> "<<int(objectives[i])<<" ";game.report(std::cerr);
         }
     };
+    const bool trace_feedback=std::getenv("WOJ_PILOT_FEEDBACK")!=nullptr;
     auto step=[&](unsigned mask) {
         if(mask!=last)flush();
+        const woj::controls::FlightEvents prior(game.scenario,game.flight);
+        const bool flying=game.panel.screen==Screen::flight;
         last=mask;++count;game.field(mask);note();
+        if(trace_feedback && flying && game.panel.screen==Screen::flight) {
+            const auto p=prior.after(game.scenario,game.flight);
+            if(p.motors) {
+                const auto& f=p.force;
+                std::cerr<<"PULSE "<<game.fields<<" "<<int(game.flight.inventory.vehicle)<<" "<<p.motors<<" "<<int(f.wave)
+                         <<" "<<f.magnitude<<" "<<f.direction<<" "<<f.duration<<" "<<f.period<<" "<<game.flight.contact_damage<<"\n";
+            }
+        }
         if(std::getenv("WOJ_PILOT_DAMAGE")) {
             static int before=-1;
             const int now=game.scenario.actors.at(game.scenario.player_id).hull;

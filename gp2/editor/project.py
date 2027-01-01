@@ -10,6 +10,7 @@ from mission import identifier, parse
 from operands import special_entities
 from orbital import compounds, scene as orbital_scene, sector_at, validate_layout
 from terrain import location,districts
+from project_storage import move_into_place
 
 SCRIPT='''objective 1 "Reach the survey marker."
 Startup
@@ -263,18 +264,26 @@ def validate(p):
                         raise ValueError(f"Place {key} inside a dome, above the floor and below the ceiling")
 
 
+LOOSE_LIMIT = 8 << 20
+PRIVATE_LIMIT = 100 << 20
+
+
 def load(path):
     path=Path(path)
-    from project_storage import MANIFEST,decode
+    from project_storage import MANIFEST,decode,read
     private = path.name in ("unsaved.gped","snapshot.gped")
+    limit = PRIVATE_LIMIT if private else LOOSE_LIMIT
     if path.parent.name=="Maps" and (path.parent.parent/MANIFEST).is_file():
         from portable import Folder
         folder=Folder(path.parent.parent/MANIFEST)
         for m in folder.doc["missions"]:
             if (folder.root/m["path"])==path.absolute():
                 return folder.load(m["id"])[0]
-    if path.stat().st_size>(100 if private else 8)<<20:raise ValueError("Project exceeds size limit")
-    value=decode(path.read_bytes())
+    if os.name == "nt":
+        value=decode(read(path.absolute(),limit))
+    else:
+        if path.stat().st_size>limit:raise ValueError("Project exceeds size limit")
+        value=decode(path.read_bytes())
     if private and isinstance(value,dict) and "_stills" in value:
         import paint
         value=paint.thaw(value)
@@ -291,14 +300,25 @@ def default_mode():
 def save(path,p,private=False):
     """Atomically replace PATH. Keep an existing file's permissions; private copies are owner-only."""
     validate(p)
-    path=Path(path).resolve()
+    path=Path(path).absolute() if os.name == "nt" else Path(path).resolve()
     if path.suffix.lower()!=".gped":raise ValueError("Projects use the .gped extension")
     if any(o.get("paint") for o in p["props"].values()):
         if not private:raise ValueError("Use Save a copy as project to include project textures")
         import paint
         p=paint.private_data(p)
     data=json.dumps(p,indent=2,ensure_ascii=False)+"\n"
-    if len(data.encode("utf-8"))>(100 if private else 8)<<20:raise ValueError("Project exceeds size limit")
+    limit = PRIVATE_LIMIT if private else LOOSE_LIMIT
+    if len(data.encode("utf-8"))>limit:raise ValueError("Project exceeds size limit")
+    if os.name == "nt":
+        from project_storage import locked, read, relative, replace
+        relative(path.name)
+        with locked(path.parent):
+            try:
+                read(path, limit)
+            except FileNotFoundError:
+                pass
+            replace(path,data.encode("utf-8"))
+        return
     try:mode=stat.S_IMODE(path.stat().st_mode)
     except FileNotFoundError:mode=0o600 if private else default_mode()
     with tempfile.NamedTemporaryFile("w",dir=path.parent,prefix=".gped-",delete=False,encoding="utf-8") as f:
@@ -308,5 +328,5 @@ def save(path,p,private=False):
             f.flush()
             if hasattr(os,"fchmod"):os.fchmod(f.fileno(),mode)
             os.fsync(f.fileno())
-            f.close();os.replace(tmp,path)
+            f.close();move_into_place(tmp,path)
         finally:tmp.unlink(missing_ok=True)

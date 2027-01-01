@@ -1,5 +1,6 @@
 #include "steering_road.hpp"
 #include "steering.hpp"
+#include "collision.hpp"
 #include "steering_traffic.hpp"
 
 #include <algorithm>
@@ -67,6 +68,37 @@ int RoadMap::camera_region(Point eye) const {
     }
     return 0;
 }
+void RoadMap::remove_upper(const CollisionData& city,int region,int shape,Point p,int half_x,int half_z) const {
+    if(region<0 || std::size_t(region)>=regions.size() || std::size_t(region)>=city.regions.size())return;
+    const auto& r=regions[region];
+    const int mx=(p[0]>>15)*32768+16384,mz=(p[2]>>15)*32768+16384;
+    // 800e1390 finds the medium GRD instance within 256 units, even when
+    // the MOB and instance lie on different sides of a 128-unit key.
+    for(const auto& v:city.regions[region]) {
+        if(v.cell_kind!=1 || v.cell[0]!=mx || v.cell[2]!=mz || v.shape!=shape ||
+           std::abs(v.center[0]-p[0])>=256 || std::abs(v.center[2]-p[2])>=256)continue;
+        // The medium instance determines orientation, not the MOB flags.
+        // Sector colliders are clipped to the cell. Recover the matching
+        // quarter-turn but test centers against the original 800e37c0 box.
+        const auto fits=[&](int x,int z) {
+            return std::min(x,16384-std::abs(v.center[0]-mx))==v.half[0] &&
+                   std::min(z,16384-std::abs(v.center[2]-mz))==v.half[2];
+        };
+        if(!fits(half_x,half_z)) {
+            if(!fits(half_z,half_x))return;
+            std::swap(half_x,half_z);
+        }
+        // 800e1654 records just the nonempty upper cells strictly inside
+        // the placement. The lower templates and approach ramps survive.
+        for(int x:{mx-8192,mx+8192})for(int z:{mz-8192,mz+8192}) {
+            if(std::abs(x-p[0])>=half_x || std::abs(z-p[2])>=half_z)continue;
+            const int i=(x>>14)-r.x0,j=(z>>14)-r.z0;
+            if(i>=0 && i<r.width && j>=0 && j<r.height && r.cells[j*r.width+i].upper.tile)
+                removed_upper.insert({x>>14,z>>14});
+        }
+        return;
+    }
+}
 RoadMap::Surface RoadMap::surface(int region,Point p) const {
     if (region<0 || std::size_t(region)>=regions.size()) return {};
     const auto& r=regions[region];
@@ -74,7 +106,8 @@ RoadMap::Surface RoadMap::surface(int region,Point p) const {
     if (x<0 || z<0 || x>=r.width || z>=r.height) return {};
     const auto& c=r.cells[z*r.width+x];
     const bool lower_road=c.lower.tile>=2 && c.lower.tile<=40;
-    if (c.upper.tile && (!lower_road || std::abs(p[1]-c.upper.height)<std::abs(p[1]-c.lower.height)))
+    if (c.upper.tile && (removed_upper.empty() || !removed_upper.count({p[0]>>14,p[2]>>14})) &&
+        (!lower_road || std::abs(p[1]-c.upper.height)<std::abs(p[1]-c.lower.height)))
         return c.upper;
     return c.lower;
 }

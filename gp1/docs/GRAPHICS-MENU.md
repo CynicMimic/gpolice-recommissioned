@@ -1,5 +1,30 @@
 # Graphics Setup
 
+<a id="hud-texture-limit"></a>
+
+## The HD HUD on cards with small textures · 31 December 2026
+
+Every graphics card has a largest picture size it accepts. The HD HUD's biggest picture, a sheet of 60 letters and digits, is 1536 × 2304. Some old cards stop at 2048, among them the ThinkPad T43's Radeon X300. The driver refuses such a picture, and until this change that stopped the game at the start of a mission.
+
+| Renderer | Size the HD HUD needs | Why |
+| --- | --- | --- |
+| Legacy: chosen, automatic, or `OpenGLVersion` below 3.0 | 4096 | The legacy renderer enlarges each side to the next power of two |
+| OpenGL 3.0 and later | 2304 | The picture is stored at its own size |
+
+**What you see.** On a card below that size, the **HUD** row is greyed out and the game shows the original HUD. The menu gives no reason; the log does. There is nothing to install or set. `[HUD] Style = hd` stays in your settings file, so the HD HUD returns if the same file is used with a card that can show it. Every other setting is unaffected. The log has one line:
+
+```text
+[presentation] [HUD] Style = hd shows the original HUD: HUD pack needs 4096-pixel textures; this card allows 2048
+
+```text
+[presentation] [HUD] Style = hd shows the original HUD: HUD pack needs 4096-pixel textures; this card allows 2048
+```
+
+<a id="display-reject"></a>
+## When a display change is refused · 1 January 2027
+
+If the system refuses a new resolution or window mode, the window now goes back to its earlier size and place. If the driver refuses to turn V-Sync off, the game now reports that instead of success. Mario found both faults.
+
 <a id="desktop-safe"></a>
 ## Window Mode and the desktop · 26 December 2026
 

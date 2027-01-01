@@ -92,8 +92,18 @@ inline Vec3 world_vec(CollisionVector v,double scale=1) {
 }
 
 inline double retail_projectile_world(const FlightWorld& world,Vec3 origin,Vec3 velocity,
-                                      int clock_ticks,int half,Vec3* normal=nullptr,int region=-1) {
-    const auto hit=world.retail->sweep(region<0?world.region:region,fixed(origin,256),fixed(velocity,256./1040),clock_ticks,
+                                      int clock_ticks,int half,Vec3* normal=nullptr,int region=-1,
+                                      bool continues=false) {
+    if(clock_ticks<=0 || clock_ticks>=CollisionHit::miss) {
+        if(normal)*normal={};
+        return miss;
+    }
+    // 800258c0 and 80025cd8 truncate entry times. A continuing straight
+    // shot can enter during the last tick of a partial sweep. Include the
+    // whole tick in the candidate search, retaining the original contact
+    // deadline below. A shot that expires here has no further path.
+    const int span=clock_ticks+int(continues);
+    const auto hit=world.retail->sweep(region<0?world.region:region,fixed(origin,256),fixed(velocity,256./1040),span,
                                       {half*256,half*256,half*256},false);
     if(normal)*normal=hit.tick<=clock_ticks ? world_vec(hit.normal,1./16384) : Vec3{};
     return hit.tick<=clock_ticks ? double(std::max(0,hit.tick))/clock_ticks : miss;

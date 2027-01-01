@@ -1,5 +1,6 @@
 #include "../../../shared/fullscreen.h"
 #include "render.hpp"
+#include "result_hud.hpp"
 #include "../../../shared/menu_target.h"
 #include "crt/monitor.hpp"
 #include "fps_counter.hpp"
@@ -15,6 +16,7 @@
 #include "frame_parts.hpp"
 #include "surface.hpp"
 #include "surface_lamps.hpp"
+#include "../../../shared/texel_edges.h"
 #ifndef GL_TIME_ELAPSED
 #define GL_TIME_ELAPSED 0x88BF
 #endif
@@ -150,6 +152,10 @@ Renderer::Renderer(SDL_Window* window,const WorldData& world,const std::filesyst
     const auto caps=query_caps();
     const bool buffers=(caps.major>1 || (caps.major==1 && caps.minor>=5)) &&
                        gen_buffers_ && buffer_data_ && bind_buffer_ && delete_buffers_;
+    // Both multi-draw calls are core in 1.4. Resolve them for this context
+    // only, retaining the existing single draws if a function is missing.
+    if(buffers)
+        multi_arrays_=reinterpret_cast<PFNGLMULTIDRAWARRAYSPROC>(SDL_GL_GetProcAddress("glMultiDrawArrays"));
     // OpenGL 1.4 drivers can draw the retained client arrays without a second
     // copy in video memory. Function addresses alone do not establish support.
     // Transparency and triangle order are fixed for the lifetime of this world.
@@ -230,6 +236,7 @@ Renderer::Renderer(SDL_Window* window,const WorldData& world,const std::filesyst
         if(draw_range_) {
             // Core since GL 1.2. Keep the original draw path if the loader
             // cannot provide it; neither VBOs nor optional extensions are needed.
+            multi_elements_=reinterpret_cast<PFNGLMULTIDRAWELEMENTSPROC>(SDL_GL_GetProcAddress("glMultiDrawElements"));
             legacy_indices_.resize(legacy_index_vertices);
             for(std::size_t i=0;i<legacy_indices_.size();++i)legacy_indices_[i]=GLushort(i);
         }
@@ -638,6 +645,25 @@ void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering f
     if(features.crisp && !caps.crisp_sampling){
         graphics_notes_.push_back("anisotropic filtering uses driver sampling; exact crisp magnification needs GLSL 1.30");features.crisp=false;
     }
+    // MSAA smooths texel borders and cutout outlines too (docs/GRAPHICS.md#msaa-texels).
+    if(target_ && target_->samples()>0 && caps.post_processing && caps.crisp_sampling) {
+        const char* choice=std::getenv("WOJ_MSAA_TEXELS");
+        if(choice && !std::strcmp(choice,"0"))std::fprintf(stderr,"[graphics] WOJ_MSAA_TEXELS=0: MSAA smooths polygon edges only\n");
+        else {
+            features.texels=target_->samples();
+            features.texel_filter=sampling.mag_filter!=GL_NEAREST?TEXEL_LINEAR:sampling.min_filter==GL_NEAREST?TEXEL_NEAREST:TEXEL_MAGNIFIED;
+            features.texel_anisotropy=int(sampling.anisotropy);
+        }
+    }
+    const auto scene_program=[&](std::string& why) {
+        auto made=SceneShader::create(caps,features,why);
+        if(!made && features.texels) {
+            const std::string texel_why=why;features.texels=0;
+            made=SceneShader::create(caps,features,why);
+            if(made)graphics_notes_.push_back("MSAA smooths polygon edges only ("+texel_why+")");
+        }
+        return made;
+    };
     // Surface shading (docs/SURFACE-SHADING.md#program): the program of the
     // elements that the switch names or this Effects level holds, on the OpenGL
     // 3.0 renderer. Otherwise, and for the map light alone, today's.
@@ -657,25 +683,25 @@ void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering f
         } else {
             features.surface=true;features.surface_elements=surface_program.elements;
             std::string why;
-            scene_shader_=SceneShader::create(caps,features,why);
+            scene_shader_=scene_program(why);
             if(!scene_shader_) {std::fprintf(stderr,"[effects] Surface shading is off: %s\n",why.c_str());features.surface=false;features.surface_elements=0;}
         }
     }
-    if(!scene_shader_ && (features.crisp || features.radial || features.haze || features.bloom || features.motion)) {
+    if(!scene_shader_ && (features.crisp || features.radial || features.haze || features.bloom || features.motion || features.texels)) {
         std::string why;
-        scene_shader_=SceneShader::create(caps,features,why);
+        scene_shader_=scene_program(why);
         if(!scene_shader_ && features.motion) {
             graphics_notes_.push_back("motion vectors unavailable ("+why+"); using temporal scene samples");
             features.motion=false;
-            if(features.crisp || features.radial || features.haze || features.bloom)
-                scene_shader_=SceneShader::create(caps,features,why);
+            if(features.crisp || features.radial || features.haze || features.bloom || features.texels)
+                scene_shader_=scene_program(why);
         }
         if(!scene_shader_ && features.furthest) {
             graphics_notes_.push_back("Furthest shader unavailable ("+why+"); using Further");
             dome_ranges_.clear();
             view_range_=mission::view_range(display::ViewDepth::further,false,0);
             features.furthest=false;
-            scene_shader_=SceneShader::create(caps,features,why);
+            scene_shader_=scene_program(why);
         }
         if(!scene_shader_) {
             if(features.crisp)graphics_notes_.push_back("crisp anisotropic sampling is unavailable ("+why+
@@ -1245,14 +1271,18 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
         // keep using their immutable vertex colours. Only snapshot transient light.
         const auto* region_light=region && city_colours && colours==&city_colours->colours ? city_colours : nullptr;
         if(colours && !region_light)saved=*colours;
-        shadow_effects_.push_back([this,&mesh,pose,lit,saved=std::move(saved),region_light,region,removed,movement=object_motion_] {
+        // Region visibility belongs to this mesh until the next scene.
+        // Replay it in this scene before selecting any new city ranges.
+        // The separate shadow capture above still sees the whole region.
+        const auto* replay_visible=region?visible:nullptr;
+        shadow_effects_.push_back([this,&mesh,pose,lit,saved=std::move(saved),region_light,region,removed,replay_visible,movement=object_motion_] {
             if(using_motion_)scene_shader_->motion_view(movement.data(),1);
             glPushMatrix();glLoadMatrixd(pose.data());
             scene_gl::tex_env(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_COMBINE);
             scene_gl::tex_env(GL_TEXTURE_ENV,GL_COMBINE_RGB,GL_MODULATE);
             scene_gl::tex_envf(GL_TEXTURE_ENV,GL_RGB_SCALE,lit?2:1);
             const auto* replay_colours=region_light?&region_light->colours:saved.empty()?nullptr:&saved;
-            transparent_replay_=true;this->mesh(mesh,replay_colours,region,removed);transparent_replay_=false;
+            transparent_replay_=true;this->mesh(mesh,replay_colours,region,removed,nullptr,replay_visible);transparent_replay_=false;
             scene_gl::tex_envf(GL_TEXTURE_ENV,GL_RGB_SCALE,1);
             scene_gl::tex_env(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);glPopMatrix();
         });
@@ -1336,22 +1366,45 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
         glGetIntegerv(GL_FRONT_FACE,&old_front);glGetIntegerv(GL_CULL_FACE_MODE,&old_cull_mode);
     }
     const bool indexed=region && !city && !legacy_indices_.empty();
-    auto draw_arrays=[&](unsigned first,unsigned count) {
-        if(region){++city_stats_.draws;city_stats_.triangles+=count/3;}
-        if(!indexed){glDrawArrays(GL_TRIANGLES,first,count);return;}
-        // The same consecutive triangles, colours and UVs, in the same order.
-        // Bounded indexed submission avoids the expensive non-indexed client
-        // path on measured legacy drivers. Rebase all attributes together and
-        // split only at triangle boundaries; removal/transparency spans remain
-        // authoritative. The colour source may change every frame.
-        while(count) {
-            const auto n=std::min<unsigned>(count,legacy_indices_.size());
-            const auto* vertices=mesh.vertices.data()+first;
+    // Queue consecutive draws within one material. Cuts for hidden faces,
+    // removed placements and transparent layers still delimit each range.
+    // Rebase legacy arrays only when a new 16-bit window is needed.
+    constexpr unsigned capacity=64;
+    GLint starts[capacity];
+    GLsizei lengths[capacity];
+    const void* indices[capacity];
+    unsigned queued=0;
+    const bool grouped=region && (city?multi_arrays_!=nullptr:indexed && multi_elements_);
+    auto flush_city=[&] {
+        if(!queued)return;
+        if(indexed) {
+            const auto* vertices=mesh.vertices.data()+starts[0];
             glVertexPointer(3,GL_FLOAT,sizeof(WorldVertex),&vertices->x);
             glTexCoordPointer(2,GL_FLOAT,sizeof(WorldVertex),&vertices->u);
-            if(colours)glColorPointer(3,GL_FLOAT,0,(*colours)[first].data());
+            if(colours)glColorPointer(3,GL_FLOAT,0,(*colours)[starts[0]].data());
             else glColorPointer(3,GL_FLOAT,sizeof(WorldVertex),&vertices->r);
-            draw_range_(GL_TRIANGLES,0,n-1,n,GL_UNSIGNED_SHORT,legacy_indices_.data());
+            if(queued==1)
+                draw_range_(GL_TRIANGLES,0,lengths[0]-1,lengths[0],GL_UNSIGNED_SHORT,legacy_indices_.data());
+            else
+                multi_elements_(GL_TRIANGLES,lengths,GL_UNSIGNED_SHORT,indices,queued);
+        } else if(queued==1)glDrawArrays(GL_TRIANGLES,starts[0],lengths[0]);
+        else multi_arrays_(GL_TRIANGLES,starts,lengths,queued);
+        ++city_stats_.draws;
+        queued=0;
+    };
+    auto draw_arrays=[&](unsigned first,unsigned count) {
+        if(!region){glDrawArrays(GL_TRIANGLES,first,count);return;}
+        city_stats_.triangles+=count/3;
+        // Split only at triangle boundaries. The first vertex is also the
+        // base for colours and UVs, including a changing light buffer.
+        while(count) {
+            const unsigned n=indexed?std::min(count,legacy_index_vertices):count;
+            if(indexed && queued && (first<unsigned(starts[0]) ||
+               first-unsigned(starts[0])>legacy_index_vertices-n))flush_city();
+            starts[queued]=first;
+            lengths[queued]=n;
+            if(indexed)indices[queued]=legacy_indices_.data()+(first-unsigned(starts[0]));
+            if(++queued==capacity || !grouped)flush_city();
             first+=n;count-=n;
         }
     };
@@ -1426,9 +1479,11 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
                     if(start<it->first)draw_arrays(start,it->first-start);
                     const unsigned first=std::max(start,it->first);
                     start=std::min(end,it->end);
+                    flush_city();
                     glPushAttrib(GL_POLYGON_BIT);
                     glEnable(GL_CULL_FACE);glCullFace(GL_BACK);glFrontFace(GL_CW);
                     draw_arrays(first,start-first);
+                    flush_city();
                     glPopAttrib();
                 }
             }
@@ -1490,6 +1545,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             }
         }
         if(first<end) draw_visible(first,end);
+        flush_city();
         if(!repaint.empty()) {
             // Culling a partially covered wall would open holes beyond the
             // overlap. Resolve the facing colour after both sides have
@@ -1501,6 +1557,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             // alone still breaks up at oblique angles (Story 8).
             glPolygonOffset(-1.f/64,-2);
             for(const auto& r:repaint)draw_arrays(r.first,r.end-r.first);
+            flush_city();
             glPopAttrib();
             repaint.clear();
         }
@@ -3328,19 +3385,22 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();glOrtho(left,right,252,0,-1,1);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();
-    auto full_picture=[&] {
-        glBegin(GL_QUADS);glVertex2d(left,0);glVertex2d(right,0);glVertex2d(right,252);glVertex2d(left,252);glEnd();
+    auto full_picture=[&](double top=0,double bottom=252) {
+        glBegin(GL_QUADS);glVertex2d(left,top);glVertex2d(right,top);
+        glVertex2d(right,bottom);glVertex2d(left,bottom);glEnd();
     };
     // Post-deployment shots such as the credits share the movie masks.
     // The initial fly-in animates its own masks below.
-    if(sc.entry==Scenario::Entry::none && sc.scriptedCamera()) {
+    constexpr double movie_top=37,movie_bottom=217;
+    const bool masked=sc.entry==Scenario::Entry::none && sc.scriptedCamera();
+    if(masked) {
         // Retained PAL Database frames have an active movie rectangle at
         // capture rows37..216 in the252-line canvas. Keep the scene projection
         // unchanged: these are masks, not a narrower camera field of view.
         scene_gl::disable(GL_TEXTURE_2D);glColor4f(0,0,0,1);
         glBegin(GL_QUADS);
-        glVertex2d(left,0);glVertex2d(right,0);glVertex2d(right,37);glVertex2d(left,37);
-        glVertex2d(left,217);glVertex2d(right,217);glVertex2d(right,252);glVertex2d(left,252);
+        glVertex2d(left,0);glVertex2d(right,0);glVertex2d(right,movie_top);glVertex2d(left,movie_top);
+        glVertex2d(left,movie_bottom);glVertex2d(right,movie_bottom);glVertex2d(right,252);glVertex2d(left,252);
         glEnd();glColor4f(1,1,1,1);
     }
     // During a campaign victory, fade the instruments with the view. A
@@ -3357,7 +3417,12 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
             blend_equation_(GL_FUNC_ADD);scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         }
     };
-    if(!fade_hud && (sc.cinematic || sc.success_scene_clock>=0))end_fade();
+    // MAING 800abed8 writes one descriptor. In Movie 3 a late blast
+    // replaces the darkening fade, revealing the scene beneath the flash.
+    const bool movie=masked && sc.cinematic && sc.custom_required<0;
+    const bool movie_fade=movie && sc.cinematic_fade_clock>=0;
+    const bool flash_last=movie_fade && panel.destruction_flash.start>=sc.cinematic_fade_clock;
+    if(!fade_hud && !flash_last && (sc.cinematic || sc.success_scene_clock>=0))end_fade();
     const int clock=pal_clock(panel.elapsed_fields);
     if(fl.dock_start>=0 && panel.screen==Screen::flight) {
         // Story 14's chase view: two contracting green strips flank the
@@ -3382,12 +3447,16 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
         const int scan_age=dock_age-int(pal_clock(2));
         if(scan_age<1200)dock_flash=std::min(248,((255-scan_age*255/1200)*4/3)&~7);
     }
-    const int flash=std::max(dock_flash,panel.destruction_flash.intensity(clock));
+    const int destruction=movie_fade && !flash_last?0:panel.destruction_flash.intensity(clock);
+    const int flash=std::max(dock_flash,destruction);
     if(flash>0) {
         // Orion's mode0 selects source ABR1: add RGB, then restore HUD blending.
         scene_gl::disable(GL_TEXTURE_2D);scene_gl::blend_func(GL_ONE,GL_ONE);
         glColor4f(flash/255.f,flash/255.f,flash/255.f,1);
-        full_picture();
+        // PAL keeps both bars black through the destruction flash in Movie 3.
+        if(movie && !dock_flash)
+            full_picture(movie_top,movie_bottom);
+        else full_picture();
         scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     }
     // The HUD, briefing and pause panels keep the original 320x252 layout in
@@ -3422,6 +3491,33 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
         glMatrixMode(GL_MODELVIEW);glLoadIdentity();
         scene_gl::enable(GL_BLEND);
         end_fade();
+    }
+    if(panel.screen==Screen::flight && !sc.cinematic && sc.failure_scene_clock>=0) {
+        const auto outcome=result_hud(!world_.sky.stars.empty(),sc.scriptedCamera(),sc.custom_required>=0,
+                                      sc.source_clock(),sc.success_scene_clock,sc.failure_scene_clock);
+        if(outcome.white>0) {
+            // 800c90d4 closes the 256-line source picture around one bright
+            // scanline. The capture crops one line above and three below.
+            glViewport(scene_rect.x,scene_rect.y,scene_rect.w,scene_rect.h);
+            glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(left,right,252,0,-1,1);
+            glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+            scene_gl::disable(GL_TEXTURE_2D);scene_gl::enable(GL_BLEND);scene_gl::blend_func(GL_ONE,GL_ONE);
+            glColor3ub(outcome.white,outcome.white,outcome.white);
+            full_picture();
+            scene_gl::blend_func(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glColor4f(0,0,0,1);
+            auto edge=[](double l,double t,double r,double b) {
+                glVertex2d(l,t);glVertex2d(r,t);glVertex2d(r,b);glVertex2d(l,b);
+            };
+            glBegin(GL_QUADS);
+            edge(left,0,right,outcome.rows);
+            if(outcome.rows>3)edge(left,255-outcome.rows,right,252);
+            if(outcome.columns) {
+                const double width=outcome.columns*layout_.extend;
+                edge(left,0,left+width,252);
+                edge(right-width,0,right,252);
+            }
+            glEnd();glColor4f(1,1,1,1);
+        }
     }
     // 80089870 draws 38-line bars in a 256-line frame. The PAL 252-line
     // capture clips one top and three bottom lines from that picture.
@@ -3582,6 +3678,6 @@ void Renderer::capture(const std::filesystem::path& file) const {
     std::ofstream out(file,std::ios::binary);
     out<<"P6\n"<<w<<" "<<h<<"\n255\n";
     for (int y=h-1;y>=0;--y) out.write(reinterpret_cast<const char*>(data.data()+size_t(y)*w*3),w*3);
-    if (!out) throw std::runtime_error("Cannot save native capture " + file.string());
+    if (!out) throw std::runtime_error("Cannot save native capture " + file.u8string());
 }
 } // namespace woj::mission

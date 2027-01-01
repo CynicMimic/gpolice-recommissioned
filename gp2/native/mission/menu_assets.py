@@ -6,7 +6,6 @@ menu.txt uses UTF-8 quoted strings compatible with C++ std::quoted; menu.json is
 the same catalogue plus source identity for investigation and verification.
 """
 import array
-import fcntl
 import hashlib
 import json
 import mmap
@@ -18,6 +17,7 @@ import tempfile
 
 from catalog import FRONT_HASH, briefing_catalog, cstring, word
 from frontend_disc import FrontendDisc
+from import_lock import lock_exclusive
 from pal_disc import BOOT_HASH, BOOT_NAME, BOOT_SIZE, DEFAULT_CUE, checked_member, data_track, form1_data
 from presentation_assets import briefing_source, decode_audio, iso_files, read_xa
 from remaster_assets import write_pair, AudioPack, INDEX as AUDIO_INDEX
@@ -91,6 +91,9 @@ def menu_catalog(disc):
     weapons = [dict(index=i,label=labels[i if i<14 else 348+i-14],
                     description=cstring(raw,word(raw,descriptions+4*i))) for i in range(25)]
     routes = briefing_catalog(disc)
+    # Group 21 stores the PAL picture numbers in lexical order. Unlock bits
+    # and the gallery rows use numeric order, as in MainMenu::view.
+    gallery_ids = {number: rid for rid, number in enumerate(sorted(range(1, 91), key=str), 22)}
     return dict(format=1, disc='European PAL SCES-01625', boot_sha256=BOOT_HASH,
                 front_sha256=FRONT_HASH, text_sha256=hashlib.sha256(raw).hexdigest(),
                 labels=labels,
@@ -106,7 +109,7 @@ def menu_catalog(disc):
                 initial_database_masks=[1,0,0,7,0,0,0,0],
                 soundtrack=[dict(number=i,bank=bank,channel=channel,path=f'audio/music-{i}.pcm') for i,(bank,channel) in MENU_TRACKS.items()],
                 sounds=[dict(name=name,group=1209,resource=rid,path=f'audio/{name}.pcm') for name,rid in MENU_SOUNDS.items()],
-                galleries=[[22+18*gallery+i for i in range(18)] for gallery in range(5)],
+                galleries=[[gallery_ids[18*gallery+i+1] for i in range(18)] for gallery in range(5)],
                 pictures=[dict(resource=rid,group=g,width=w,height=h,path=f'menu/{rid}.rgba') for g,rid,w,h in PICTURES])
 
 
@@ -189,7 +192,7 @@ def export_menu(disc, directory):
             voice = briefing_source(disc, mission)
             if voice:
                 filename, channel = voice
-                prefix.with_suffix('.json').write_text(json.dumps([filename, channel, files[filename]]))
+                prefix.with_suffix('.json').write_text(json.dumps([filename, channel, files[filename]]), encoding="utf-8")
         for item in metadata['soundtrack']:
             item['file']=f"MUSICXA/GPMUS{item['bank']:02}.XA"
             pcm=read_xa(track,files[item['file']],item['channel'])
@@ -230,7 +233,7 @@ def prepare_menu(cue=DEFAULT_CUE, cache=None):
         signature.update(source.read_bytes())
     out=cache/signature.hexdigest()[:20];cache.mkdir(parents=True,exist_ok=True)
     with (cache/'import.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        lock_exclusive(lock)
         if out.is_dir():return out
         disc=FrontendDisc(cue)
         with tempfile.TemporaryDirectory(dir=cache) as temporary:

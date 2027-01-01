@@ -32,7 +32,7 @@ void Renderer::load_fonts(const std::filesystem::path& path,bool hd_hud_fonts) {
         }
     }
     if(pages.size()!=page_count || !expected.empty() || in.peek()!=EOF) {
-        std::cerr<<"[fonts] Invalid font cache "<<path<<". Using PAL fonts.\n";
+        std::cerr<<"[fonts] Invalid font cache "<<path.u8string()<<". Using PAL fonts.\n";
         return;
     }
     // Validate every page before replacing any of the original textures.

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Build the private native Mission 1 asset directory from the owner's PAL disc."""
 import argparse
-import fcntl
 import hashlib
 import os
 from pathlib import Path
+import stat as filemode
 import struct
 import tempfile
 
+from import_lock import lock_exclusive
 from disc_assets import MissionDisc, ROOT, form1_data
 from collision_assets import authored_substitutions, export_collision, placed_records
 from steering_assets import export_steering
@@ -49,9 +50,9 @@ def export_program(disc,mission,stage):
     for rid in (mission.script_id,mission.objective_id,*profiles,*sorted(shapes)):
         (stage/f"{rid}.bin").write_bytes(disc.resource(mission.group,rid))
     title = mission.title if mission.title==mission.database_name else f"{mission.title} — {mission.database_name}"
-    (stage/"mission.txt").write_text(f"{title}\n{mission.script_id} {mission.objective_id}\n")
+    (stage/"mission.txt").write_text(f"{title}\n{mission.script_id} {mission.objective_id}\n", encoding="utf-8")
     if mission.category == "movie":
-        (stage/"cinematic").write_text(f"{18+mission.number}\n")
+        (stage/"cinematic").write_text(f"{18+mission.number}\n", encoding="utf-8")
     if mission.grid_id is None:
         # Private source bytes for the PAL loader/allocator's untouched orbital
         # drawable depth. No RAM capture or actor-specific values enter assets.
@@ -60,6 +61,65 @@ def export_program(disc,mission,stage):
         cache=orbital_cache(disc,mission)
         if cache:
             (stage/'orbital-cache.bin').write_bytes(cache)
+
+
+def _inventory(root):
+    """Detect changes to the published files without rereading a whole world on F5."""
+    digest = hashlib.sha256()
+
+    def visit(folder):
+        with os.scandir(folder) as entries:
+            for entry in sorted(entries, key=lambda item: item.name):
+                info = entry.stat(follow_symlinks=False)
+                # mission_loading prepares this separately after every load.
+                # font_assets verifies the pack and links or copies it here.
+                if (folder == root and entry.name == "fonts.bin" and
+                        (filemode.S_ISLNK(info.st_mode) or filemode.S_ISREG(info.st_mode))):
+                    continue
+                name = os.fsencode(entry.name)
+                digest.update(struct.pack("<I", len(name)) + name)
+                if filemode.S_ISDIR(info.st_mode):
+                    digest.update(b"D")
+                    visit(entry.path)
+                    digest.update(b"E")
+                elif filemode.S_ISREG(info.st_mode):
+                    digest.update(b"F")
+                    digest.update(f"{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}".encode())
+                else:
+                    raise ValueError("Unexpected link or special file in mission cache")
+    visit(root)
+    return digest.hexdigest().encode() + b"\n"
+
+
+def _complete(out, receipt):
+    if out.is_symlink() or not out.is_dir() or receipt.is_symlink() or not receipt.is_file():
+        return False
+    try:
+        with receipt.open("rb") as stream:
+            expected = stream.read(66)
+        return len(expected) == 65 and _inventory(out) == expected
+    except (OSError, ValueError):
+        return False
+
+
+def _publish(stage, out, receipt):
+    # Keep the receipt outside the tree copied into editor missions. Stage
+    # everything before displacing an old directory, even on a full disk.
+    pending = stage.parent / "receipt"
+    pending.write_bytes(_inventory(stage))
+    previous = None
+    if out.exists():
+        previous = Path(tempfile.mkdtemp(dir=out.parent, prefix=".damaged-")) / out.name
+        out.rename(previous)
+    try:
+        stage.rename(out)
+        pending.replace(receipt)
+    except OSError:
+        if not stage.exists():
+            out.rename(stage)
+        if previous is not None:
+            previous.rename(out)
+        raise
 
 
 def prepare(cue, cache, category="story", number=1, progress=None):
@@ -74,18 +134,22 @@ def prepare(cue, cache, category="story", number=1, progress=None):
     for source in [*sources, ROOT / "pal_disc.py", COCKPIT_BUNDLE, CORSAIR_COCKPIT, RAPTOR_COCKPIT, RHINO_COCKPIT]:
         signature.update(source.read_bytes())
     out = cache / signature.hexdigest()[:20]
+    receipt = out.with_suffix(".ready")
     # Complete directories are published by a single rename. A warm F5 can
     # therefore use this exact revision while a different kit is importing.
     # A miss still waits for the writer and checks again under its lock.
-    if out.is_dir():
+    if _complete(out, receipt):
         if progress: progress(8)
         return out
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / "import.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if out.is_dir():
+        lock_exclusive(lock)
+        if _complete(out, receipt):
             if progress: progress(8)
             return out
+        if (out.is_symlink() or (out.exists() and not out.is_dir()) or
+                receipt.is_symlink() or (receipt.exists() and not receipt.is_file())):
+            raise ValueError("Mission cache path is blocked")
         disc = MissionDisc(cue)
         choices = attract_catalog(disc) if category == "attract" else movie_catalog(disc) if category == "movie" else catalog(disc)
         mission = next((m for m in choices if m.category==category and m.number==number),None)
@@ -115,7 +179,7 @@ def prepare(cue, cache, category="story", number=1, progress=None):
             # and the authored Raptor and Rhino completions.
             export_cockpit_completion(stage / "cockpit-completion.bin", disc=disc, group=mission.group)
             export_gamma(disc, mission.group, stage / "gamma.bin")
-            stage.rename(out)
+            _publish(stage, out, receipt)
             if progress: progress(8)
     return out
 

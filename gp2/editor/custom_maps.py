@@ -2,7 +2,8 @@
 from functools import cached_property, lru_cache
 import os
 
-from media import Kit, u32, CELL, PC_ROOT, kit, pc, routes
+from media import pc_snapshot, Kit, u32, CELL, PC_ROOT, kit, pc, routes
+from project_storage import move_into_place
 
 # These libraries supply the native controllers, block catalogue and materials.
 # The project owns its terrain, placements, program and presentation.
@@ -15,7 +16,7 @@ def require_games(editor=False, project=None, *, editing=False):
     from players import probe, select
     import json
     if installed:
-        status = json.loads((ROOT.parent / "installed.json").read_text())
+        status = json.loads((ROOT.parent / "installed.json").read_text(encoding="utf-8"))
         if not status.get("gp1") or not status.get("gp2"):
             raise FileNotFoundError("Custom maps require both games. Run setup with both discs.")
         if editor and not status.get("editor", True):
@@ -32,7 +33,7 @@ def require_games(editor=False, project=None, *, editing=False):
     if editing:
         return
     if project is None or project.get("game") == "gp1":
-        if not (PC_ROOT / "local/original-v2.gpn").is_file():
+        if not (pc_snapshot()).is_file():
             raise FileNotFoundError("Missing original-v2.gpn. Repair G-Police or choose its port folder in Game libraries.")
     if project is not None:
         return select(project)
@@ -155,7 +156,7 @@ def hud_path():
 
 def hud_layout():
     try:
-        value = hud_path().read_text().strip()
+        value = hud_path().read_text(encoding="utf-8").strip()
     except OSError:
         return "Auto"
     return value if value in ("GP1", "GP2") else "Auto"
@@ -167,9 +168,9 @@ def save_layout(value):
     from tempfile import NamedTemporaryFile
     path = hud_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
+    with NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as stream:
         stream.write(value)
-    os.replace(stream.name, path)
+    move_into_place(stream.name, path)
 
 
 def check_objectives(project, library):
@@ -224,8 +225,8 @@ def prepare_custom(project, library, disc, out):
     for field in ("briefing", "debrief"):
         (out / (field + ".txt")).write_bytes(project[field].encode("latin1"))
     required = sum(1 << (number-1) for number in objectives if number <= 16)
-    (out / "custom-map.txt").write_text(f"{required}\n")
-    (out / "custom-hud.txt").write_text(hud_layout())
+    (out / "custom-map.txt").write_text(f"{required}\n", encoding="utf-8")
+    (out / "custom-hud.txt").write_text(hud_layout(), encoding="utf-8")
     if project["environment"] == "City":
         pc_library = kit("gp1", 1)
         with (out / "hud.bin").open("ab") as hud:

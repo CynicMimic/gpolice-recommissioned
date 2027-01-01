@@ -1,13 +1,16 @@
+#include "platform/gl_proc.hpp"
 #include "shutter_shader.hpp"
 #define GL_GLEXT_PROTOTYPES
 #include "graphics.hpp"
 #include "city_depth.hpp"
+#include "windows_gl.hpp"
 #include "crash_log.hpp"
 #include "../../../shared/opengl_version.h"
 #include "surface.hpp" // first route to shared/surface_shading.h (WOJ_SURFACE_MAP_LIGHT)
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -15,7 +18,9 @@
 
 // Official SMAA 1x (iryoku/smaa 71c806a, MIT; the top-level shared/smaa, which
 // the first game's native_smaa.c uses too): colour edge detection, blending
-// weights and neighbourhood blending with the High preset.
+// weights and neighbourhood blending with the settings of smaa_settings.h.
+#include "../../../shared/smaa_settings.h"
+#include "../../../shared/texel_edges.h"
 #include "../../../shared/smaa/AreaTex.h"
 #include "../../../shared/smaa/SearchTex.h"
 // The string literal shared/embed-smaa.py generates from SMAA.hlsl.
@@ -43,6 +48,7 @@ Sampling sampling_for(TextureFiltering f) {
     return {};
 }
 
+#ifndef GPED_QT_WGL
 int set_vsync(bool on) {
     const int failed=SDL_GL_SetSwapInterval(on?1:0);
     const int interval=SDL_GL_GetSwapInterval();
@@ -70,7 +76,7 @@ ColourDepth prepare_colour_output() {
 namespace {
 bool has_extension(const char* name) {
     GLint count=0;glGetIntegerv(GL_NUM_EXTENSIONS,&count);
-    auto get_stringi=reinterpret_cast<PFNGLGETSTRINGIPROC>(SDL_GL_GetProcAddress("glGetStringi"));
+    auto get_stringi=reinterpret_cast<PFNGLGETSTRINGIPROC>(gp::gl_proc("glGetStringi"));
     if(get_stringi && count>0) {
         for(GLint i=0;i<count;++i)
             if(const auto* e=reinterpret_cast<const char*>(get_stringi(GL_EXTENSIONS,GLuint(i))); e && !std::strcmp(e,name))return true;
@@ -176,7 +182,7 @@ GraphicsCaps query_caps() {
     // (docs/GRAPHICS-SETUP.md#shader-limits).
     if(c.scene_shaders && has_extension("GL_ARB_fragment_program")) {
         using ProgramIv=void (APIENTRY*)(GLenum,GLenum,GLint*);
-        if(const auto program_iv=reinterpret_cast<ProgramIv>(SDL_GL_GetProcAddress("glGetProgramivARB")))
+        if(const auto program_iv=reinterpret_cast<ProgramIv>(gp::gl_proc("glGetProgramivARB")))
             program_iv(0x8804 /* GL_FRAGMENT_PROGRAM_ARB */,0x880E /* native ALU instructions */,&c.fragment_alu);
         while(glGetError()!=GL_NO_ERROR) {}
     }
@@ -191,6 +197,8 @@ GraphicsCaps query_caps() {
     while(glGetError()!=GL_NO_ERROR) {}
     return c;
 }
+
+#endif
 
 #define WOJ_GL_FUNCTIONS(X) \
     X(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC,BindFramebuffer) \
@@ -240,6 +248,13 @@ struct SceneTarget::Impl {
     GLint metrics[3]{};
     int width=0, height=0;
     bool smaa=false;
+    // SMAA's edge mask (docs/GRAPHICS.md#smaa-edge-mask): a stencil buffer the
+    // edge and weight targets share and nothing else uses. 0 with `full_weights`
+    // set when it is unavailable; the weight pass then covers every pixel, as it
+    // did before 1 January 2027, for the same picture.
+    GLuint edge_mask=0;
+    int mask_w=0, mask_h=0;
+    bool full_weights=false;
 
     // Bloom (docs/BLOOM.md): the emission attachment (a multisample
     // renderbuffer with MSAA, else a texture on the resolved target), its
@@ -261,10 +276,10 @@ struct SceneTarget::Impl {
 
     bool load(bool with_shaders) {
         bool ok=true;
-#ifdef GPED_CORE
+#if defined(GPED_CORE) && !defined(GPED_QT_WGL)
 #define LOAD(type,name) name=&gl##name;
 #else
-#define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));ok=ok && name;
+#define LOAD(type,name) name=reinterpret_cast<type>(gp::gl_proc("gl" #name));ok=ok && name;
 #endif
         WOJ_GL_FUNCTIONS(LOAD)
         if(with_shaders) {WOJ_SMAA_FUNCTIONS(LOAD) WOJ_BLOOM_FUNCTIONS(LOAD)}
@@ -341,7 +356,7 @@ struct SceneTarget::Impl {
         // A full-drawable triangle from gl_VertexID; no vertex arrays are read.
         static const char* vertex="#version 130\nout vec2 texcoord;\n"
             "void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);texcoord=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
-        static const char* prefix="#define SMAA_GLSL_3 1\n#define SMAA_PRESET_HIGH 1\n"
+        static const char* prefix="#define SMAA_GLSL_3 1\n" SHARED_SMAA_SETTINGS
             "#define SMAA_RT_METRICS metrics\nuniform vec4 metrics;\nin vec2 texcoord;\n";
         const GLuint vs=compile(GL_VERTEX_SHADER,{vertex},error);
         const char* version="#version 130\n";
@@ -394,6 +409,39 @@ struct SceneTarget::Impl {
         }
         smaa=true;
         return {};
+    }
+    void drop_edge_mask() {
+        if(!edge_mask)return;
+        for(const Target* t:{&edges,&weights})if(t->framebuffer) {
+            BindFramebuffer(GL_FRAMEBUFFER,t->framebuffer);
+            FramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,0);
+        }
+        BindFramebuffer(GL_FRAMEBUFFER,0);
+        DeleteRenderbuffers(1,&edge_mask);edge_mask=0;mask_w=mask_h=0;
+    }
+    // `replaced`: the edge or weight target was made again, so nothing is attached to it.
+    void make_edge_mask(int w,int h,bool replaced) {
+        if(full_weights || (edge_mask && !replaced && mask_w==w && mask_h==h))return;
+        drop_edge_mask();
+        // WOJ_SMAA_MASK=0: the full weight pass, to compare or to test.
+        if(const char* off=std::getenv("WOJ_SMAA_MASK");off && !std::strcmp(off,"0")) {
+            full_weights=true;std::fprintf(stderr,"[graphics] SMAA: the edge mask is off (WOJ_SMAA_MASK=0)\n");return;
+        }
+        for(int i=0;i<8 && glGetError()!=GL_NO_ERROR;++i) {}   // an error from earlier work is not the mask's
+        GenRenderbuffers(1,&edge_mask);BindRenderbuffer(GL_RENDERBUFFER,edge_mask);
+        RenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH24_STENCIL8,w,h);BindRenderbuffer(GL_RENDERBUFFER,0);
+        bool ok=true;
+        for(const Target* t:{&edges,&weights})if(ok) {
+            BindFramebuffer(GL_FRAMEBUFFER,t->framebuffer);
+            FramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,edge_mask);
+            ok=CheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        }
+        BindFramebuffer(GL_FRAMEBUFFER,0);
+        ok=ok && glGetError()==GL_NO_ERROR;
+        if(ok) {mask_w=w;mask_h=h;return;}
+        drop_edge_mask();full_weights=true;
+        for(int i=0;i<8 && glGetError()!=GL_NO_ERROR;++i) {}
+        std::fprintf(stderr,"[graphics] SMAA: no stencil buffer for the edge mask at %dx%d; blending weights are worked out for every pixel\n",w,h);
     }
     static void float_texture(GLuint& id,int w,int h) {
         glGenTextures(1,&id);glBindTexture(GL_TEXTURE_2D,id);
@@ -643,6 +691,7 @@ struct SceneTarget::Impl {
             if(velocity_ms)DeleteRenderbuffers(1,&velocity_ms);
             if(shutter)DeleteProgram(shutter);
             velocity_ms=shutter=0;motion_w=motion_h=0;recording_motion=false;
+            drop_edge_mask();
             drop(scene);drop(resolved);drop(edges);drop(weights);}
         for(auto& p:program)if(p && DeleteProgram)DeleteProgram(p),p=0;
         if(vao && DeleteVertexArrays)DeleteVertexArrays(1,&vao);
@@ -652,7 +701,15 @@ struct SceneTarget::Impl {
     }
     void smaa_pass(int i,GLuint target,std::initializer_list<GLuint> inputs) {
         BindFramebuffer(GL_FRAMEBUFFER,target);
-        if(target && i==0) {glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);}
+        // Edge detection discards fragments and the mask keeps the weight pass to
+        // the ones that stay, so both start from zero. The last pass writes every pixel.
+        if(i==0 && edge_mask) {
+            // Depth and stencil share their storage: clearing both is the fast path.
+            glDepthMask(GL_TRUE);glStencilMask(0xff);glClearStencil(0);glClearColor(0,0,0,0);
+            glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+            glEnable(GL_STENCIL_TEST);glStencilFunc(GL_ALWAYS,1,0xff);glStencilOp(GL_KEEP,GL_KEEP,GL_REPLACE);
+        } else if(i==0 || (i==1 && edge_mask)) {glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);}
+        if(i==1 && edge_mask) {glStencilFunc(GL_EQUAL,1,0xff);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);}
         UseProgram(program[i]);
         Uniform4f(metrics[i],1.f/width,1.f/height,float(width),float(height));
         // Bind only this pass's inputs; never the texture attached to the target.
@@ -978,6 +1035,21 @@ struct SceneShader::Impl {
     std::map<GLuint,Emission> emission;
     float emission_override=-1;
     GLint crisp=-1;bool smooth=false;   // smooth_sampling()
+    GLint texel=-1;bool own_alpha=false;   // MSAA's texel reads (Features::texels), own_alpha()
+    // The bound texture's size, asked of the driver once a pass for each name:
+    // reading it in the shader costs as much as reading the texture.
+    struct Size {unsigned pass=0;std::array<int,2> size{};};
+    std::vector<Size> sizes;unsigned pass=0;
+    std::array<int,2> texture_size(GLuint texture) {
+        if(texture>=sizes.size())sizes.resize(std::size_t(texture)+64);
+        auto& known=sizes[texture];
+        if(known.pass!=pass) {
+            known.pass=pass;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&known.size[0]);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&known.size[1]);
+        }
+        return known.size;
+    }
     GLint surface_class=-1;   // uniform locations, with Features::surface
     int surface_view=SURFACE_VIEW_NONE;
     bool surface_world=true;
@@ -987,9 +1059,9 @@ struct SceneShader::Impl {
     int metal_written=-1,lit_written=-1;
     GLint surface_fade=-1,surface_planes=-1;
     bool depth_bound=false;   // the scene depth copy is on its unit
-    struct State {int textured=-1, fog=-1, clamp_s=-1, clamp_t=-1, additive=-1, crisp=-1; float scale=-1, gain=-1; GLuint mask=0, unit1=0;
+    struct State {int textured=-1, fog=-1, clamp_s=-1, clamp_t=-1, additive=-1, crisp=-1, texel=-1; float scale=-1, gain=-1; std::array<int,2> size{}; GLuint mask=0, unit1=0;
         bool operator==(const State& o) const {return textured==o.textured && fog==o.fog && clamp_s==o.clamp_s && clamp_t==o.clamp_t &&
-                                                      additive==o.additive && crisp==o.crisp && scale==o.scale && gain==o.gain && mask==o.mask && unit1==o.unit1;}};
+                                                      additive==o.additive && crisp==o.crisp && texel==o.texel && size==o.size && scale==o.scale && gain==o.gain && mask==o.mask && unit1==o.unit1;}};
     State state;
 };
 SceneShader::SceneShader() : impl_(std::make_unique<Impl>()) {}
@@ -1023,7 +1095,7 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     s->features_=features;
     auto& m=*s->impl_;
     bool ok=true;
-#define LOAD(type,name) m.name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));ok=ok && m.name;
+#define LOAD(type,name) m.name=reinterpret_cast<type>(gp::gl_proc("gl" #name));ok=ok && m.name;
     WOJ_SHADER_FUNCTIONS(LOAD)
     LOAD(PFNGLUNIFORM1FPROC,Uniform1f)
     LOAD(PFNGLUNIFORM2IPROC,Uniform2i)
@@ -1041,9 +1113,13 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     std::string vertex_source=gl120?scene_legacy_glsl(scene_vertex):scene_vertex;
     std::string fragment_source=SceneShader::fragment_source(features,gl120,why);
     if(fragment_source.empty())return nullptr;
+    if(features.texels) {
+        vertex_source.insert(vertex_source.find("void main"),"centroid out vec2 texel_inside;\n");
+        vertex_source.insert(vertex_source.rfind('}'),"texel_inside=gl_TexCoord[0].xy;");
+    }
     if(features.motion) {
-        m.UniformMatrix4fv=reinterpret_cast<PFNGLUNIFORMMATRIX4FVPROC>(SDL_GL_GetProcAddress("glUniformMatrix4fv"));
-        m.Disablei=reinterpret_cast<PFNGLDISABLEIPROC>(SDL_GL_GetProcAddress("glDisablei"));
+        m.UniformMatrix4fv=reinterpret_cast<PFNGLUNIFORMMATRIX4FVPROC>(gp::gl_proc("glUniformMatrix4fv"));
+        m.Disablei=reinterpret_cast<PFNGLDISABLEIPROC>(gp::gl_proc("glDisablei"));
         if(!m.UniformMatrix4fv || !m.Disablei){why="motion vector functions unavailable";return nullptr;}
         vertex_source.insert(vertex_source.find("void main"),"uniform mat4 pastEye;uniform vec4 skyFrustum;uniform int motionMode;out vec3 currentClip,pastClip;\n");
         vertex_source.insert(vertex_source.rfind('}'),R"GLSL(
@@ -1070,6 +1146,7 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
         m.sky_projection=m.GetUniformLocation(m.program,"skyFrustum");
     }
     m.Uniform1i(m.GetUniformLocation(m.program,"image"),0);
+    if(features.texels){m.texel=m.GetUniformLocation(m.program,"texel_state");m.Uniform3f(m.texel,0,0,0);}
     m.crisp=m.GetUniformLocation(m.program,"crisp");m.Uniform1i(m.crisp,features.crisp?1:0);
     m.Uniform1i(m.GetUniformLocation(m.program,"radial"),features.radial?1:0);
     m.textured=m.GetUniformLocation(m.program,"textured");m.scale=m.GetUniformLocation(m.program,"rgb_scale");
@@ -1129,11 +1206,25 @@ std::string SceneShader::fragment_source(Features features,bool gl120,std::strin
             gl_FragData[2]=vec4(velocity,motionMode==1?log2(max(2.0,currentClip.z)):32.0,motionMode==2?0.0:1.0);
         )GLSL");
     }
+    if(features.texels) {
+        // MSAA: smooth texel borders and cutout outlines (shared/texel_edges.h, docs/GRAPHICS.md#msaa-texels).
+        // Added last, and only then, so every other setting keeps its program.
+        const std::string sampled="  } else t=texture(image,uv);\n";
+        const auto read=fragment_source.find(sampled),start=fragment_source.find("void main");
+        if(gl120 || read==std::string::npos || start==std::string::npos) {why="the scene source has no place for the texel reads";return {};}
+        fragment_source.insert(read+sampled.size(),
+            "  if(texel_state.x!=0.0)t=texel_edges(image,t,uv,texel_inside,texel_state);\n");
+        fragment_source.insert(fragment_source.find('{',start)+1,"TEXEL_KEEP_ALL;");
+        fragment_source.insert(start,"centroid in vec2 texel_inside;uniform vec3 texel_state;\n" SHARED_TEXEL_EDGES_GLSL);
+        fragment_source.insert(fragment_source.find('\n')+1,
+            SHARED_TEXEL_EDGES_EXTENSION "#define TEXEL_SAMPLES "+std::to_string(features.texels)+"\n#define TEXEL_FILTER "+std::to_string(features.texel_filter)+
+            "\n#define TEXEL_PROBES "+std::to_string(std::max(features.texel_anisotropy,1))+"\n");
+    }
     return fragment_source;
 }
 void SceneShader::begin(bool interface) {
     impl_->UseProgram(impl_->program);
-    impl_->state=Impl::State{};
+    impl_->state=Impl::State{};++impl_->pass;
     if(features_.surface)impl_->surface_world=!interface;
     active_scene=this;
     if(features_.haze || features_.bloom) {impl_->Uniform1i(impl_->haze,0);impl_->Uniform1i(impl_->sky,0);}
@@ -1277,6 +1368,11 @@ void SceneShader::smooth_sampling(bool on) {
     impl_->smooth=on;
     if(active_scene==this)sync();
 }
+void SceneShader::own_alpha(bool on) {
+    if(impl_->own_alpha==on)return;
+    impl_->own_alpha=on;
+    if(active_scene==this)sync();
+}
 bool SceneShader::interface_emitted() const {return impl_->ui_emitted;}
 void SceneShader::sync() {
     auto& m=*impl_;
@@ -1287,12 +1383,20 @@ void SceneShader::sync() {
     s.scale=1;
     if(mode==GL_COMBINE)glGetTexEnvfv(GL_TEXTURE_ENV,GL_RGB_SCALE,&s.scale);
     GLint bound=0;
-    if(s.textured && (features_.crisp || features_.bloom || features_.surface))glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
+    if(s.textured && (features_.crisp || features_.bloom || features_.surface || features_.texels))glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
     s.clamp_s=s.clamp_t=0;s.crisp=features_.crisp && !m.smooth?1:0;
     if(features_.crisp && bound) {
         GLint wrap=GL_REPEAT;
         glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,&wrap);s.clamp_s=wrap!=GL_REPEAT;
         glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,&wrap);s.clamp_t=wrap!=GL_REPEAT;
+    }
+    s.texel=0;
+    if(features_.texels && bound && !m.smooth && !m.ui) {
+        // The scene tests alpha against 0.5, so each sample keeps or drops
+        // itself. A draw with a value of its own gets a plain mean.
+        const int mode=m.own_alpha?TEXEL_PLAIN:TEXEL_CUTOUT;
+        if(features_.texel_filter!=TEXEL_LINEAR || mode==TEXEL_CUTOUT)s.texel=mode;
+        if(s.texel)s.size=m.texture_size(GLuint(bound));
     }
     s.additive=0;
     if((features_.haze || features_.bloom) && glIsEnabled(GL_BLEND)) {
@@ -1346,6 +1450,7 @@ void SceneShader::sync() {
     }
     if(s.additive!=m.state.additive)m.Uniform1i(m.additive,s.additive);
     if(features_.crisp && s.crisp!=m.state.crisp)m.Uniform1i(m.crisp,s.crisp);
+    if(features_.texels && (s.texel!=m.state.texel || s.size!=m.state.size))m.Uniform3f(m.texel,float(s.texel),float(s.size[0]),float(s.size[1]));
     if(s.textured!=m.state.textured)m.Uniform1i(m.textured,s.textured);
     if(s.fog!=m.state.fog)m.Uniform1i(m.fog,s.fog);
     if(s.scale!=m.state.scale)m.Uniform1f(m.scale,s.scale);
@@ -1374,6 +1479,7 @@ void haze_sky(bool on) {if(active_scene)active_scene->sky(on);}
 void surface_world(bool world) {if(active_scene)active_scene->surface_world(world);}
 void emission_override(float gain) {if(active_scene)active_scene->emission_override(gain);}
 void smooth_sampling(bool on) {if(active_scene)active_scene->smooth_sampling(on);}
+void own_alpha(bool on) {if(active_scene)active_scene->own_alpha(on);}
 void interface_emission(float gain) {
     interface_emission(gain,gain==SceneShader::hud_gain);
 }
@@ -1601,8 +1707,10 @@ bool SceneTarget::begin(int w,int h,bool motion) {
     // SMAA reads the scene as a texture: draw straight into it without MSAA.
     if(why.empty())why=m.make(m.resolved,w,h,0,!samples_);
     if(why.empty() && m.smaa) {
+        const bool replaced=m.edges.w!=w || m.edges.h!=h || m.weights.w!=w || m.weights.h!=h;
         why=m.make(m.edges,w,h,0,false,GL_RG8);
         if(why.empty())why=m.make(m.weights,w,h,0,false);
+        if(why.empty())m.make_edge_mask(w,h,replaced);
     }
     if(!why.empty()) {
         // A resize the driver cannot back (for example out of memory) turns
@@ -1680,8 +1788,14 @@ void SceneTarget::finish(const int* rect,const int* scene_rect,GLuint output) {
     if(m.smaa) {
         glViewport(0,0,w,h);
         m.BindVertexArray(m.vao);
+        GLboolean depth_mask=GL_TRUE;
+        if(m.edge_mask) {glGetBooleanv(GL_DEPTH_WRITEMASK,&depth_mask);glDisable(GL_STENCIL_TEST);}
         m.smaa_pass(0,m.edges.framebuffer,{m.resolved.colour_texture});
         m.smaa_pass(1,m.weights.framebuffer,{m.edges.colour_texture,m.area,m.search});
+        if(m.edge_mask) {
+            glDisable(GL_STENCIL_TEST);glStencilMask(~0u);glStencilFunc(GL_ALWAYS,0,~0u);
+            glDepthMask(depth_mask);
+        }
         // With the flight blur the gather applies the neighbourhood blend.
         if(!expose)m.smaa_pass(2,output,{m.resolved.colour_texture,m.weights.colour_texture});
         // Clear units 2, 1 and 0 and leave unit 0 active for the fixed-function HUD.
@@ -1805,11 +1919,11 @@ std::string SceneTarget::set_cast_light(bool on) {
     if(!on) {cast_light_=false;return {};}
     auto& m=*impl_;
     if(!m.load(true))return "a required OpenGL function is missing";
-#ifdef GPED_CORE
+#if defined(GPED_CORE) && !defined(GPED_QT_WGL)
     m.Uniform4fv=&glUniform4fv;m.Uniform3fv=&glUniform3fv;
 #else
-    m.Uniform4fv=reinterpret_cast<PFNGLUNIFORM4FVPROC>(SDL_GL_GetProcAddress("glUniform4fv"));
-    m.Uniform3fv=reinterpret_cast<PFNGLUNIFORM3FVPROC>(SDL_GL_GetProcAddress("glUniform3fv"));
+    m.Uniform4fv=reinterpret_cast<PFNGLUNIFORM4FVPROC>(gp::gl_proc("glUniform4fv"));
+    m.Uniform3fv=reinterpret_cast<PFNGLUNIFORM3FVPROC>(gp::gl_proc("glUniform3fv"));
 #endif
     if(!m.Uniform4fv || !m.Uniform3fv)return "a required OpenGL function is missing";
     if(!m.light) {

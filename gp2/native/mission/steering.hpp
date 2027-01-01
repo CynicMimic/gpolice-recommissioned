@@ -13,6 +13,12 @@ namespace woj::mission {
 struct CollisionData;
 struct CollisionGate;
 struct Flight;
+// The PlayStation keeps the low 32 bits of a product or sum. Overflow of a
+// plain int is undefined in C++, so a compiler may do anything else with it.
+constexpr int product32(int a,int b) {return static_cast<int>(static_cast<unsigned>(a)*static_cast<unsigned>(b));}
+constexpr unsigned squares32(int a,int b,int c=0) {
+    return static_cast<unsigned>(product32(a,a))+static_cast<unsigned>(product32(b,b))+static_cast<unsigned>(product32(c,c));
+}
 struct SteeringTables {
     struct Mount {
         int local_x=0;
@@ -93,13 +99,16 @@ struct Actor {
     Matrix orientation{};
     Vector position{}, fraction{}, formation_offset{};
     Vector separation_position{}; // Position published on the pilot's last update.
+    int section_clock=-1,previous_section_clock=-1; // Last two carrier section publications.
     Vector landing_pad{};
     int landing_spacing=0;
     int approach_gap=0,approach_flags=0;
     bool cargo_contact=false; // MOB+8 bit 6, consumed by a tug/container area check.
     bool landing_pad_active=false;
+    std::int16_t gate_return_state=0; // State preceding the current tunnel route (PAL +196).
     int type=-1, state=0, placed_flags=0, departure=0, spawn_yaw=0, command=-1, reference=-1, chosen=-1;
     bool parked=false, visible=false, settled=false;
+    bool gate_course=false; // Attack or Escort is approaching a different dome.
     int next_callback=0,last_clock=0,visible_depth=0,activation_clock=-1;
     unsigned generation=0;
     std::uint32_t command_clock=0;

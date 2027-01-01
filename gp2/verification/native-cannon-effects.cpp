@@ -14,15 +14,24 @@ int main(int argc,char**argv) try {
  for(auto& actor:session.scenario.actors)actor.model=0;session.scenario.civilians.slots.clear();
  for(auto& region:world.regions){region.geometry={};region.force_field={};region.replacements.clear();}
  session.panel.radio.clear();session.panel.screen=Screen::flight;
+ // The camera is from a live fight. Isolate this contact from shots and
+ // effects which were still active after the 700 neutral movie fields.
+ const auto inherited_effects=session.panel.effects.size();
+ const auto inherited_shots=session.flight.projectiles.size();
+ session.panel.effects.clear();
+ session.flight.projectiles.clear();
  Renderer renderer(window,world,assets/"hud.bin");
  auto snapshot=[&]{renderer.frame(session.scenario,session.flight,session.panel);std::vector<unsigned char> pixels(640*480*3);glReadPixels(0,0,640,480,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());return pixels;};
- auto empty=snapshot();const auto b=view->basis;const auto eye=view->eye;
+ const auto b=view->basis;const auto eye=view->eye;
  FlightImpact impact;impact.weapon=FlightWeapon::cannon;impact.type=0;impact.actor_id=-1;
  impact.position={eye.x+b[6]*5000./16384,eye.y+b[7]*5000./16384,eye.z+b[8]*5000./16384};
  impact.normal={-b[6]/16384.,-b[7]/16384.,-b[8]/16384.};
- cannon_contact_effects(session.panel.effects,impact,pal_clock(session.panel.elapsed_fields),true);
+ const auto contact_clock=pal_clock(session.panel.elapsed_fields);
+ session.panel.elapsed_fields+=5;
+ const auto empty=snapshot();
+ cannon_contact_effects(session.panel.effects,impact,contact_clock,true);
  if(session.panel.effects.size()!=2)throw std::runtime_error("Missing cannon world layers");
- session.panel.elapsed_fields+=5;auto first=snapshot();renderer.capture(output/"world-104ticks.ppm");
+ auto first=snapshot();renderer.capture(output/"world-104ticks.ppm");
  session.flight.yaw+=1;session.flight.pitch+=.5;session.flight.roll+=1;
  if(first!=snapshot())throw std::runtime_error("cannon effects depend on unrelated craft attitude");
  unsigned changed=0;for(size_t i=0;i<first.size();i+=3)changed+=first[i]!=empty[i]||first[i+1]!=empty[i+1]||first[i+2]!=empty[i+2];
@@ -36,10 +45,12 @@ int main(int argc,char**argv) try {
  if(!session.panel.effects.empty())throw std::runtime_error("cannon expiry emitted contact layers");
  FlightProjectile tracer{};tracer.weapon=FlightWeapon::cannon;tracer.type=7;
  tracer.position=impact.position;tracer.velocity={b[0]*10.,b[1]*10.,b[2]*10.};
+ const auto without_tracer=snapshot();
  session.flight.projectiles.push_back(tracer);auto projectile=snapshot();renderer.capture(output/"tracer.ppm");
  unsigned tracer_pixels=0;for(size_t i=0;i<projectile.size();i+=3)
-  tracer_pixels+=projectile[i]!=empty[i]||projectile[i+1]!=empty[i+1]||projectile[i+2]!=empty[i+2];
+  tracer_pixels+=projectile[i]!=without_tracer[i]||projectile[i+1]!=without_tracer[i+1]||projectile[i+2]!=without_tracer[i+2];
  if(tracer_pixels<20)throw std::runtime_error("Original cannon tracer mesh invisible");
  std::cout<<"cannon_world_layers 2 cannon_actor_layers 2 visible_pixels "<<changed
-          <<" tracer_pixels "<<tracer_pixels<<" attitude_changes 0 expiry_silent 1\n";return 0;
+          <<" tracer_pixels "<<tracer_pixels<<" attitude_changes 0 expiry_silent 1"
+          <<" inherited_effects "<<inherited_effects<<" inherited_shots "<<inherited_shots<<"\n";return 0;
 } catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

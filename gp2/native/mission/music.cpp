@@ -24,10 +24,10 @@ void MissionMusic::Track::open(const std::filesystem::path& path) {
     unsigned char header[12];
     if (!file.read(reinterpret_cast<char*>(header),sizeof header) ||
         le32(header) != input_rate || le16(header+4) != 2 || le16(header+6) != 16)
-        throw std::runtime_error("Invalid Mission 1 soundtrack " + path.string());
+        throw std::runtime_error("Invalid Mission 1 soundtrack " + path.u8string());
     frames = le32(header+8);
     if (!frames || std::filesystem::file_size(path) != 12ULL+4ULL*frames)
-        throw std::runtime_error("Truncated Mission 1 soundtrack " + path.string());
+        throw std::runtime_error("Truncated Mission 1 soundtrack " + path.u8string());
 }
 
 std::array<double,2> MissionMusic::Track::at(std::uint32_t frame) {
@@ -73,7 +73,8 @@ void MissionMusic::reset() {
     wait_ = 200/clock_rate;
 }
 
-void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_active, CutSpan* cut) {
+void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_active,
+                       CutSpan* cut, bool scripted) {
     if(cut)*cut={};
     const int requested=mood;
     if (!tracks_.count(requested)) throw std::runtime_error("Missing requested PAL soundtrack mood " + std::to_string(mood));
@@ -92,8 +93,9 @@ void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_act
     // Only a stock Database/story one-shot with the expected XA length
     // can drive a film caption. The ordinary song mixer has no observer.
     static constexpr unsigned lengths[]={1368864,1614816,2604672,1788192,1294272,1919232,1520064,1766016};
-    if(cut && (requested<19 || requested>26 || tracks_.at(requested).frames!=lengths[requested-19]))
-        cut=nullptr;
+    const bool stock_cut=requested>=19 && requested<=26 &&
+                         tracks_.at(requested).frames==lengths[requested-19];
+    if(!stock_cut)cut=nullptr;
     const double before=cut?tracks_.at(requested).position:0;
     unsigned leading=0;
     Track *track=&tracks_.at(current_);
@@ -101,7 +103,9 @@ void MissionMusic::mix(double* stereo, unsigned frames, int mood, bool radio_act
         if (current_ != requested && level_ <= 0) {
             current_ = requested;
             track=&tracks_.at(current_);
-            wait_ = 200/clock_rate;
+            // PAL Database playback includes the initial CD seek. A common
+            // one-second lead aligns the one-shots without changing pitch.
+            wait_ = scripted && stock_cut ? 1.0 : 200/clock_rate;
         }
         if (wait_ > 0) { wait_ -= dt; leading=i+1; continue; }
         const auto v = track->sample();

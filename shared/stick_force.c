@@ -1,7 +1,9 @@
 /* Linux input output only. SDL retains input, device selection and rumble.
  * Use the event node owned by the selected stick, never scan unrelated devices.
- * Unlike SDL2 haptics, evdev also exposes the square wave used for collisions. */
+ * Unlike SDL2 haptics, evdev also exposes the square wave used for collisions.
+ * Other systems get the empty implementation at the end and keep rumble. */
 #include "stick_force.h"
+#ifdef __linux__
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -177,3 +179,21 @@ void stick_refresh(uint32_t now) {
         }
     }
 }
+#else
+#include <stdio.h>
+
+int stick_open(const char *path,unsigned vendor,unsigned product,unsigned strength) {
+    (void)path;(void)vendor;(void)product;
+    if(strength)fprintf(stderr,"[force] Stick forces are only available on Linux. Keeping rumble.\n");
+    return 0;
+}
+int stick_connected(void) {return 0;}
+void stick_close(void) {}
+int stick_play(unsigned slot,const StickForce *force,uint32_t now,int update) {
+    (void)slot;(void)force;(void)now;(void)update;
+    return 0;
+}
+int stick_playing(unsigned slot,uint32_t now) {(void)slot;(void)now;return 0;}
+void stick_stop(unsigned slot) {(void)slot;}
+void stick_refresh(uint32_t now) {(void)now;}
+#endif

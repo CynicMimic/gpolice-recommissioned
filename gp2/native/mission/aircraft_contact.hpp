@@ -2,7 +2,7 @@
 #include "steering.hpp"
 
 namespace woj::mission::steering {
-// MAING 8007f2bc omits the urban environment body for three special craft
+// MAING 8007f2bc omits the environment body for three special craft
 // and the four cargo-link profiles. Their actor-pair components are separate.
 inline bool urban_environment_body(int type) {
     switch(type) {
@@ -11,7 +11,7 @@ inline bool urban_environment_body(int type) {
     default: return type>=0;
     }
 }
-// MAING 80075444 reflects the component directed into a city surface.
+// MAING 80075444 reflects the component directed into a surface in the local frame.
 inline Vector aircraft_contact_velocity(Vector velocity,Vector normal,bool dead=false,Vector drift={}) {
     for(int i=0;i<3;++i)velocity[i]-=drift[i];
     int inward=0;

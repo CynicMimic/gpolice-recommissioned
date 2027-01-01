@@ -101,6 +101,43 @@ int main(int argc,char**argv)try {
  route.clear();s.scenario.result=MissionResult::success;s.scenario.objective[0]=ObjectiveState::complete;menu.begin_debrief(s,"story",30);field(true);check(menu.state()=="debrief1" && route.empty(),"success opens narrative before ending");capture("final-success-narrative");field(false,true);check(route.empty(),"Back ignores narrative");field(true);check(route=="movie" && number==9 && page=="root","ending follows narrative exit");
  menu.begin(s,"story",1);auto first=menu.view(controls);check(first.preview_depth==100000 && first.preview_angle==0,"craft starts at original arrival depth/yaw");capture("briefing-arrival");for(int i=0;i<43;++i)field();check(menu.view(controls).preview_depth==14000,"craft arrives after43 callbacks");capture("briefing-arrived");field(true);check(menu.state()=="loadout","briefing continues immediately");field(false,true);check(menu.state()=="briefing" && menu.view(controls).preview_depth==100000,"Back restarts arrival");
  menu.begin_debrief(s,"story",1);auto before=menu.view(controls);woj::controls::Controls::Navigation nav;nav.scroll=1;menu.field({},nav,controls,renderer);auto after=menu.view(controls);check(before.text[1].y-after.text[1].y==1,"manual down scroll is one source pixel");capture("statistics-scrolled");
+ // Check the reserved space, blink boundaries, clipping and next page independently.
+ auto notice=[&](bool reserved,bool lit) {
+     bool seen=false,primary=false;
+     for(const auto& t:menu.view(controls).text) {
+         if(t.text=="Primary Objectives")primary=t.y==(reserved?91:69);
+         if(t.text=="Secret mission available") {
+             check(!seen && t.x==40 && t.y==69 && t.colour==white && t.clip_top==25 && t.clip_bottom==124 &&
+                   t.tracking==fonts::menu_copy_tracking,"secret mission notice style");
+             seen=true;
+         }
+         check(t.text.find("@Secret")==std::string::npos && t.text.find("available !")==std::string::npos,
+               "secret mission formatting stays hidden");
+     }
+     check(primary && seen==lit,"secret mission notice visibility and objective spacing");
+ };
+ menu.begin_debrief(s,"story",2,true);
+ for(int tick=0;tick<=65;++tick) {
+     if(tick)field();
+     if(tick==0 || tick==21 || tick==44 || tick==64)notice(true,false);
+     if(tick==22 || tick==43 || tick==65)notice(true,true);
+     if(tick==21)capture("secret-hidden");
+     if(tick==22)capture("secret-visible");
+ }
+ field(true);
+ check(menu.state()=="debrief1","story award continues to narrative");
+ for(const auto& t:menu.view(controls).text)
+     check(t.text.find("Secret mission available")==std::string::npos,"notice stays on statistics page");
+ for(const auto& kind:{"story","bonus"}) {
+     menu.begin_debrief(s,kind,2,std::string(kind)=="bonus");
+     for(int i=0;i<22;++i)field();
+     notice(false,false);
+ }
+ s.scenario.result=MissionResult::failure;
+ menu.begin_debrief(s,"story",2,true);
+ for(int i=0;i<22;++i)field();
+ notice(false,false);
+ s.scenario.result=MissionResult::success;
  // Use real briefing and equipment records for every campaign and bonus selection.
  unsigned routes_checked=0,weapons_checked=0;
  for(const std::string kind:{"story","bonus"})for(int index=1;index<=(kind=="story"?30:15);++index) {

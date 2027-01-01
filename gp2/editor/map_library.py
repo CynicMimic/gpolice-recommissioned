@@ -10,6 +10,7 @@ import uuid
 
 from media import ROOT, PC_ROOT, PcArchive, routes
 from project import create, load, save, source
+from project_storage import move_into_place
 
 
 def library_root():
@@ -101,12 +102,12 @@ def prepare_game(game):
                 stage.mkdir()
                 for entry in entries:
                     save(stage / (entry[2] + ".gped"), retail_project(game, entry))
-                (stage / ".edited").write_text("[]")
+                (stage / ".edited").write_text("[]", encoding="utf-8")
                 (stage / ".native").mkdir()
                 if game == "gp1":
                     link_stock_pc(stage)
                 version = versions / ("rev-" + uuid.uuid4().hex)
-                stage.rename(version)
+                move_into_place(stage, version, False)
                 activate(folder, version)
         for entry in entries:
             name = entry[2] + ".gped"
@@ -181,7 +182,7 @@ def build_pal(stage, previous, project, edited):
         return
     bank = linked_assets(project)
     out = compile_gp2(kit, project, bank.changed, stage, getattr(bank, "sector_skies", None))
-    if (out / "mission.txt").read_text().splitlines()[-1] != f"{kit.script_id} {kit.objective_id}":
+    if (out / "mission.txt").read_text(encoding="utf-8").splitlines()[-1] != f"{kit.script_id} {kit.objective_id}":
         raise ValueError("Published mission program has the wrong native IDs")
     for rid in (kit.script_id, kit.objective_id):
         expected = bank.changed[rid][0] if rid in bank.changed else kit.get(rid)
@@ -197,7 +198,7 @@ def build_pal(stage, previous, project, edited):
             raise ValueError("The native PAL briefing uses Latin-1 characters.") from None
         (out / ".campaign-briefing").write_bytes(text)
         (out / "briefing.txt").write_text(project["briefing"], encoding="utf-8")
-    out.rename(stage / ".native" / name)
+    move_into_place(out, stage / ".native" / name, False)
 
 
 def collect(folder, current):
@@ -227,7 +228,7 @@ def publish(path, project, expected, restore=False):
             raise ValueError("This mission changed on disk. Reopen it or save your edits with Save As.")
         if project == stored:
             return project
-        edited = set(json.loads((previous / ".edited").read_text()))
+        edited = set(json.loads((previous / ".edited").read_text(encoding="utf-8")))
         if project == stock:
             edited.discard(path.name)
         else:
@@ -241,13 +242,13 @@ def publish(path, project, expected, restore=False):
                 if document.name != path.name:
                     os.link(document, stage / document.name)
             save(stage / path.name, project)
-            (stage / ".edited").write_text(json.dumps(sorted(edited)))
+            (stage / ".edited").write_text(json.dumps(sorted(edited)), encoding="utf-8")
             if game == "gp1":
                 build_pc(stage, edited)
             else:
                 build_pal(stage, previous, project, path.name in edited)
             version = versions / ("rev-" + uuid.uuid4().hex)
-            stage.rename(version)
+            move_into_place(stage, version, False)
             activate(folder, version)
         try:
             collect(folder, version)

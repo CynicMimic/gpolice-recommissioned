@@ -13,7 +13,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#include <direct.h>
+#define fseeko _fseeki64
+#define ftruncate(fd,length) _chsize_s((fd),(length))
+#define mkdir(path,mode) _mkdir(path)
+#define unlink _unlink
+#define rmdir _rmdir
+#define unsetenv(name) _putenv_s((name),"")
+static int setenv(const char *name,const char *value,int overwrite){return !overwrite&&getenv(name)?0:_putenv_s(name,value);}
+#else
 #include <unistd.h>
+#endif
 
 static char dir[256];
 static void set(GPConfig *c,const char *s,const char *k,const char *v){char e[256];assert(!gp_config_set(c,s,k,v,e,sizeof e));}
@@ -25,6 +37,14 @@ static void pack(const char *name,uint64_t length,const uint8_t *const *blocks,c
     FILE *f=fopen(path(name),"wb");assert(f);
     for(int i=0;i<count;i++){assert(!fseeko(f,(off_t)at[i],SEEK_SET));assert(fwrite(blocks[i],1,sizes[i],f)==sizes[i]);}
     assert(!fflush(f));assert(!ftruncate(fileno(f),(off_t)length));fclose(f);
+}
+/* Two pictures; the second is the longer one, w by hh. */
+static void make_hud_sized(const char *name,uint32_t w,uint32_t hh){
+    uint8_t h[12]="GPHUD004",e[2][48]={{0}};put32(h+8,2);
+    const uint32_t s2[2][2]={{192,128},{w,hh}};uint64_t at[3]={0,12,12+48+2ull*192*128*4};
+    for(int i=0;i<2;i++){put32(e[i]+12,16);put32(e[i]+16,8);put32(e[i]+24,s2[i][0]);put32(e[i]+28,s2[i][1]);put32(e[i]+32,4);put32(e[i]+40,s2[i][0]*s2[i][1]*4);}
+    const uint8_t *b[]={h,e[0],e[1]};size_t s[]={12,48,48};
+    pack(name,at[2]+48+2ull*w*hh*4,b,s,at,3);
 }
 static void make_hud(const char *name,uint64_t extra){
     uint8_t h[12]="GPHUD004",e[48]={0};put32(h+8,1);
@@ -197,9 +217,43 @@ int main(int argc,char **argv){
     gp_config_settle_presentation(&c);
     assert(!gp_config_int(&c,"HUD","Remastered")&&!gp_config_int(&c,"Frontend","Enabled")&&!gp_config_int(&c,"CRT","Enabled"));
 
-    const char *names[]={"hud.bin","hud-long.bin","menus.bin","menus4.bin","menus-short.bin","fonts.bin","fonts-long.bin","monitor.bin",
+    /* 7. A pack whose pictures the driver cannot hold (docs/GRAPHICS-MENU.md#hud-texture-limit). */
+    make_hud_sized("hud-tall.bin",1536,2304);make_hud_sized("hud-wide.bin",2304,1536);
+    assert(gp_presentation_probe(GP_PACK_HUD,path("hud-tall.bin"))==GP_PACK_PRESENT&&gp_presentation_hud_side()==2304);
+    assert(gp_presentation_probe(GP_PACK_HUD,path("hud-wide.bin"))==GP_PACK_PRESENT&&gp_presentation_hud_side()==2304);
+    assert(gp_presentation_probe(GP_PACK_HUD,path("hud.bin"))==GP_PACK_PRESENT&&gp_presentation_hud_side()==192);
+    assert(gp_presentation_probe(GP_PACK_HUD,path("hud-long.bin"))==GP_PACK_DAMAGED&&!gp_presentation_hud_side());
+    all_present();
+    assert(!gp_config_limit_pack(GP_PACK_HUD,2304,2304)&&!gp_config_limit_pack(GP_PACK_HUD,4096,16384)); /* Fits. */
+    assert(!gp_config_limit_pack(GP_PACK_HUD,2304,0)&&!gp_config_limit_pack(GP_PACK_HUD,0,2048)); /* Nothing known. */
+    assert(!gp_config_limit_pack(-1,2304,2048)&&!gp_config_limit_pack(GP_PACK_COUNT,2304,2048));
+    assert(gp_config_pack(GP_PACK_HUD)==GP_PACK_PRESENT);
+    c=medium();shows(&c,1,2);assert(gp_config_limit_pack(GP_PACK_HUD,2304,2048));gp_config_resolve(&c);
+    assert(is(&c,"HUD","Style","hd"));shows(&c,0,2);
+    {char why[96];assert(gp_config_presentation_unavailable(&c,0,1,why,sizeof why)&&
+        !strcmp(why,"HUD pack needs 2304-pixel textures; this card allows 2048"));} /* For the log. */
+    hint(&c,GP_GRAPHICS_HUD,"");hint(&c,GP_GRAPHICS_MENUS,""); /* No line in the menu. */
+    assert(gp_graphics_disabled(&c,GP_GRAPHICS_HUD)&&!gp_graphics_can_step(&c,GP_GRAPHICS_HUD,-1)&&!gp_graphics_can_step(&c,GP_GRAPHICS_HUD,1));
+    assert(gp_graphics_preset(&c,3)&&is(&c,"HUD","Style","hd")&&!gp_config_int(&c,"HUD","Remastered")); /* The choice is kept. */
+    set(&c,"HUD","Style","original");gp_config_resolve(&c);assert(!gp_graphics_step(&c,GP_GRAPHICS_HUD,1)); /* HD cannot be chosen. */
+    /* A missing, damaged or switched-off pack keeps its own reason. */
+    for(int state=GP_PACK_MISSING;state<=GP_PACK_OFF;state++){
+        gp_config_set_pack(GP_PACK_HUD,state);assert(!gp_config_limit_pack(GP_PACK_HUD,2304,2048)&&gp_config_pack(GP_PACK_HUD)==state);
+    }
+    /* Schema 1: only the HUD switch goes off. */
+    all_present();gp_config_defaults(&c);set(&c,"Native","ConfigVersion","1");
+    set(&c,"HUD","Remastered","true");set(&c,"Frontend","Enabled","true");set(&c,"CRT","Enabled","true");
+    assert(gp_config_limit_pack(GP_PACK_HUD,4096,2048));gp_config_settle_presentation(&c);
+    assert(!gp_config_int(&c,"HUD","Remastered")&&gp_config_int(&c,"Frontend","Enabled")&&gp_config_int(&c,"CRT","Enabled"));
+    all_present();
+
+    const char *names[]={"hud-tall.bin","hud-wide.bin","hud.bin","hud-long.bin","menus.bin","menus4.bin","menus-short.bin","fonts.bin","fonts-long.bin","monitor.bin",
                          "monitor-crc.bin","monitor-long.bin","empty.bin","first-run.ini","saved.ini"};
     for(size_t i=0;i<sizeof names/sizeof *names;i++)assert(!unlink(path(names[i])));
+#ifdef _WIN32
+    /* The Windows transaction lock is persistent and belongs to this fixture. */
+    assert(!unlink(path("saved.ini.lock")));
+#endif
     assert(!rmdir(path("folder.bin"))&&!rmdir(dir));
     puts("hd presentation: probe, defaults, grey-out, hints and fallback passed");
     return 0;

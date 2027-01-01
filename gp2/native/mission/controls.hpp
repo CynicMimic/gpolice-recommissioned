@@ -37,6 +37,7 @@ struct FieldInput {
 
 int profile_binding(const Settings&,Action);
 
+struct FlightPulse;
 class Controls {
 public:
     Controls(const Settings&, SDL_Window*);
@@ -69,10 +70,11 @@ public:
     void arm_binding_capture();
     int binding_event(const SDL_Event&) const;
     void rumble(unsigned strength,unsigned milliseconds);
+    void feedback(const FlightPulse&);
     // List navigation for the debug panels, once per field: arrows, Page
     // Up/Down, Home/End, the D-pad and LB/RB, with key repeat (the first
     // game's menu navigation). `step` is -1/+1 a row, -10/+10 a page.
-    struct Navigation { int step=0, adjust=0; bool home=false, end=false, shift=false; int wheel=0,scroll=0; };
+    struct Navigation { int step=0, adjust=0; bool home=false, end=false, shift=false, west=false; int wheel=0,scroll=0; };
     Navigation navigation();
     Device last_device() const {return last_device_;}
     // Lines for the log: controllers opened or closed, capture changes.
@@ -124,7 +126,7 @@ private:
     bool capture_requested_=false; // Flight still receives window motion if SDL refuses capture.
     std::optional<Uint32> last_capture_failure_;
     bool captured_=false, look_ready_=false, first_=true, stick_held_=false;
-    bool focused_=true;
+    bool focused_=true, west_held_=false;
     int pointer_x_=0, pointer_y_=0;
     bool pointer_known_=false, click_previous_=false, click_blocked_=false;
     bool camera_mode_=false;
@@ -135,6 +137,9 @@ private:
     Context context_=Context::menu;
     Device last_device_=Device::keyboard_mouse;
     SDL_JoystickID last_pad_=-1;
+    SDL_JoystickID force_pad_=-1;
+    void close_force();
+    void stop_force();
     bool mouse_navigation_=false;
     std::vector<std::string> notes_;
     Trace trace_;

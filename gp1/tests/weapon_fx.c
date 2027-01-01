@@ -17,6 +17,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+static int setenv(const char *name,const char *value,int overwrite){
+    return !overwrite&&getenv(name)?0:_putenv_s(name,value);
+}
+static int unsetenv(const char *name){return _putenv_s(name,"");}
+#endif
 
 static uint8_t guest[0x600000];
 int hle_vm_read_owned(uint32_t address,void *out,size_t size){

@@ -5,6 +5,19 @@
 
 namespace woj::mission::steering {
 struct TeamThreat {int actor;std::uint32_t clock;int priority=0;};
+// 800a19c0. A joining pilot and a protected formation both contribute
+// their active attackers. Prepend new nodes in traversal order. Existing
+// nodes keep their place and priority, with the later timestamp.
+template<class Active>
+void merge_threats(std::vector<TeamThreat>& team,const std::vector<TeamThreat>& list,Active active) {
+    for(const auto& threat:list) {
+        if(!active(threat.actor))continue;
+        auto found=std::find_if(team.begin(),team.end(),
+            [&](const TeamThreat& row){return row.actor==threat.actor;});
+        if(found==team.end())team.insert(team.begin(),{threat.actor,threat.clock,0});
+        else found->clock=std::max(found->clock,threat.clock);
+    }
+}
 inline void boost_threats(std::vector<TeamThreat>& threats,const std::vector<int>& targets,int amount) {
     for(int target:targets)for(auto& threat:threats)if(threat.actor==target) {threat.priority+=amount;break;}
 }

@@ -64,7 +64,8 @@ def profiles(folder):
         cmd, env = launch_spec(p, stage, profile=v)
         ini = Path(cmd[-1] if name == "relay-gp1" else cmd[2])
         assert "ViewDepth = furthest" in ini.read_text()
-        subprocess.run([cmd[0], "--check-config", ini], env=env, check=True, stdout=subprocess.DEVNULL)
+        # gped-player only opens maps. The sequel's player reads the same settings file.
+        subprocess.run([cmd[0] if name == "relay-gp1" else GP2_BINARY, "--check-config", ini], env=env, check=True, stdout=subprocess.DEVNULL)
         if name == "relay-shift":
             assert (stage/"mission/custom-graphics.txt").read_text().split()[0] == "0"
         region = SimpleNamespace(columns=8, rows=8)

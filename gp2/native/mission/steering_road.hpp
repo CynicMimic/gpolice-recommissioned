@@ -3,9 +3,11 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <vector>
 
 namespace woj::mission {
+struct CollisionData;
 struct RoadMap {
     using Point=std::array<int,3>;
     struct Surface {int tile=0, rotation=0, height=0;};
@@ -20,6 +22,8 @@ struct RoadMap {
         bool missing=false;
     };
     std::vector<Region> regions;
+    mutable std::set<std::array<int,2>> removed_upper;
+    void remove_upper(const CollisionData&,int region,int shape,Point p,int half_x,int half_z) const;
     std::array<std::array<std::uint8_t,48>,114> lanes{};
     std::array<std::array<std::uint8_t,4>,114> junctions{};
     static RoadMap load(const std::filesystem::path&);

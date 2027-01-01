@@ -13,6 +13,13 @@ RaptorLegPose raptor_leg_pose(const SteeringTables&,steering::Vector hip,steerin
 steering::Matrix raptor_foot_rotation(const SteeringTables&,int heading,steering::Vector normal);
 steering::Matrix raptor_limb_matrix(const SteeringTables&,int yaw,int pitch);
 
+// GAMERAPT 80111d38..80111d90, ground speed from one frame's stride. mult keeps
+// 32 bits, and a landing at a run can overflow it before the divisions.
+constexpr int raptor_stride_speed(int stride,int scale,int dt) {
+    const int scaled=product32(stride,256);
+    return product32(scaled<0?-scaled:scaled,scale)/1024/dt;
+}
+
 struct RaptorMotion {
     using V=steering::Vector;
     struct Track { int frame=0, frame_clock=0; };
@@ -34,17 +41,20 @@ struct RaptorMotion {
     bool walking=false,started=false,head_identity=true,npc=false;
     int direction_mode=0;
     int npc_period=16,npc_roll=0,npc_yaw=0;
-    bool npc_gait_rotation=false;
+    bool npc_gait_rotation=false,npc_body_identity=true;
     steering::Matrix npc_upper{};
 
     steering::Matrix update(const SteeringTables&,unsigned pad,int elapsed,int ground_distance,
-                            const std::function<void(RaptorMotion&)>& sample_feet={});
+                            const std::function<void(RaptorMotion&)>& sample_feet={},const V* lock=nullptr);
     void advance_gait(const SteeringTables&,bool run,bool reverse,int now);
     int leg_height=500, hover_pitch=0, hover_roll=0,previous_side_mode=3;
     int ground_clearance=0,contact=1,jet_state=0,previous_speed=0,jet_frames=0;
     bool landing_recoil=false;
     void pose_legs();
     void steer(unsigned pad,int elapsed,int clearance);
+    void follow(const SteeringTables&,const V& delta);
+    void wall_impact(const SteeringTables&,const V& reflected);
+    void jets(unsigned pad,bool tracking);
     static bool landing_contact(int mode,int phase,bool contact) {
         return contact && (mode==10 || (phase==4 && mode==2));
     }

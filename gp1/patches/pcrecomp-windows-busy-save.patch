@@ -1,0 +1,56 @@
+--- a/runtime/win32hle/hle_file_open_win32.inc
++++ b/runtime/win32hle/hle_file_open_win32.inc
+@@ -44,0 +45,12 @@
++/* Set by kernel32_file_win32.c: whether the guest itself has this file open. */
++int (*hle_path_guest_has_open)(const BY_HANDLE_FILE_INFORMATION *file);
++static int nt_guest_blocks(hle_nt_create_file_fn create, OBJECT_ATTRIBUTES *object) {
++    /* An attributes-only open is never refused for sharing. */
++    HANDLE probe = INVALID_HANDLE_VALUE; IO_STATUS_BLOCK io; memset(&io, 0, sizeof io);
++    BY_HANDLE_FILE_INFORMATION info; int ours = 0;
++    if (!hle_path_guest_has_open || (LONG)create(&probe, FILE_READ_ATTRIBUTES | SYNCHRONIZE, object, &io, NULL,
++            0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
++            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0) < 0) return 0;
++    if (GetFileInformationByHandle(probe, &info)) ours = hle_path_guest_has_open(&info);
++    CloseHandle(probe); return ours;
++}
+@@ -66,0 +79,14 @@
++    /* The guest opens its saves without sharing. Antivirus and backup programs
++     * read a file for a moment after it is written: wait up to two seconds for
++     * them, for writes only, instead of losing the save. When the guest itself
++     * has the file open, waiting cannot help: after a damaged save the front
++     * end keeps it open and tries again every frame. */
++    int wait = (ULONG)status == 0xC0000043u &&
++        (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA)) &&
++        !nt_guest_blocks(create, &object_attributes);
++    for (unsigned waited = 0; wait && (ULONG)status == 0xC0000043u && waited < 2000u; waited += 20u) {
++        Sleep(20);
++        status = create(&handle, access | SYNCHRONIZE, &object_attributes,
++            &io, NULL, attributes, share, disposition,
++            options | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
++    }
+--- a/runtime/win32hle/kernel32_file_win32.c
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -16 +16,14 @@
+-typedef struct { HANDLE native; DWORD access; } hle_win_file;
++typedef struct hle_win_file { HANDLE native; DWORD access; struct hle_win_file *next; } hle_win_file;
++static hle_win_file *g_open_files;
++static SRWLOCK g_open_files_lock = SRWLOCK_INIT;
++extern int (*hle_path_guest_has_open)(const BY_HANDLE_FILE_INFORMATION *file);
++static int guest_has_open(const BY_HANDLE_FILE_INFORMATION *file) {
++    int found = 0; BY_HANDLE_FILE_INFORMATION info;
++    AcquireSRWLockShared(&g_open_files_lock);
++    for (const hle_win_file *f = g_open_files; f && !found; f = f->next)
++        found = GetFileInformationByHandle(f->native, &info) &&
++            info.dwVolumeSerialNumber == file->dwVolumeSerialNumber &&
++            info.nFileIndexHigh == file->nFileIndexHigh && info.nFileIndexLow == file->nFileIndexLow;
++    ReleaseSRWLockShared(&g_open_files_lock);
++    return found;
++}
+@@ -22,0 +36,3 @@
++    AcquireSRWLockExclusive(&g_open_files_lock);
++    for (hle_win_file **f = &g_open_files; *f; f = &(*f)->next) if (*f == file) { *f = file->next; break; }
++    ReleaseSRWLockExclusive(&g_open_files_lock);
+@@ -30,0 +47,3 @@
++    AcquireSRWLockExclusive(&g_open_files_lock);
++    file->next = g_open_files; g_open_files = file; hle_path_guest_has_open = guest_has_open;
++    ReleaseSRWLockExclusive(&g_open_files_lock);

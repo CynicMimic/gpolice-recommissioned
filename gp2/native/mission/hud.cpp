@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "result_hud.hpp"
 #include "hud_panels.hpp"
 #include "hud_instruments.hpp"
 #include "fonts.hpp"
@@ -505,6 +506,11 @@ void Renderer::hud(const Scenario& sc,const Flight& f,const Panel& p,bool colour
     // A mission can take the camera again after deployment. PAL draws
     // the radio panel (including credits) over that shot without instruments.
     const bool scripted=sc.scriptedCamera();
+    const bool space=!world_.sky.stars.empty();
+    const auto outcome=p.screen==Screen::flight && !sc.cinematic?
+        result_hud(space,scripted,sc.custom_required>=0,sc.source_clock(),
+                   sc.success_scene_clock,sc.failure_scene_clock):ResultHud{};
+    if(outcome.closing) {debug_overlays(p);return;}
     if(!scripted && f.view_mode!=5 && !p.hud_hidden)
         layer([&]{flight_instruments(sc,f,p);});
     if((scripted || f.view_mode!=5) && !p.radio.empty() && p.screen==Screen::flight && !p.hud_hidden) {
@@ -525,13 +531,17 @@ void Renderer::hud(const Scenario& sc,const Flight& f,const Panel& p,bool colour
             draw_rows(text,x,top+pad_y);
         });
     }
-    // MAING 80109448..801094c4: in end state 4 the original blinks this caption
-    // in the instrument font, hidden for the first 201 clocks of every 1024.
-    if(p.screen==Screen::flight && !sc.cinematic && sc.success_scene_clock>=0 && sc.source_clock()%1024>=201) {
+    if(!outcome.caption.empty()) {
         layer([&] {
             if(colour_pass)scene_gl::interface_emission(SceneShader::hud_gain);
             glColor3f(1,1,1);
-            instrument_text("MISSION ACCOMPLISHED",100,131);
+            if(space && sc.custom_required<0) {
+                glPushMatrix();glTranslatef(9*320.f/512,-1,0);glScalef(320.f/512,1,1);
+                if(remastered_fonts_)
+                    auxiliary_text(fonts::Auxiliary::orbital_narrow,outcome.caption,outcome.x,131,6,8,false,true);
+                else instrument_text(outcome.caption,outcome.x,131);
+                glPopMatrix();
+            } else instrument_text(outcome.caption,outcome.x,131);
         });
     }
     switch (p.screen) {

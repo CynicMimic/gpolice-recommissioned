@@ -10,6 +10,7 @@ FIELDS={"gp1_root":"G-Police native port folder","gp1_data":"G-Police PC data fo
 
 
 from desktop_io import user_directory as xdg
+from project_storage import move_into_place
 
 
 def config_path():
@@ -30,7 +31,7 @@ def save(paths):
         temp=Path(f.name)
         try:
             json.dump(paths,f,indent=2);f.write("\n");f.flush();os.fsync(f.fileno())
-            f.close();os.replace(temp,path)
+            f.close();move_into_place(temp,path)
         finally:temp.unlink(missing_ok=True)
 
 

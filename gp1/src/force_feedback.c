@@ -2,7 +2,7 @@
  * computes the parameters, including changes while a weapon is firing.
  * Serve just the IDirectInputEffect calls used by that code. */
 #include "force_feedback.h"
-#include "stick_force.h"
+#include "../../shared/stick_force.h"
 #include "win32hle.h"
 #include <SDL2/SDL.h>
 #include <string.h>

@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 /* ThinkPad T43 benchmark: per-frame log and scripted keyboard input.
  * See docs/T43-BENCHMARK.md for the formats and how play.sh bench uses them.
  *
@@ -23,7 +24,7 @@ typedef struct { step_kind kind; SDL_Scancode key; unsigned ms, every, timeout; 
 
 static step steps[MAX_STEPS];
 static unsigned step_count;
-static FILE *frames;
+static FILE *frames,*completion,*states;
 static int world_gpu_column; /* GP_SURFACE_TIMERS: the frame log has world_gpu_ms */
 static int surface_state_column; /* GP_SURFACE_ALTERNATE: surface_state, and world_gpu_state with the timers */
 static SDL_atomic_t section_index,game_frames,menu_frames,window_id,started,failed;
@@ -77,6 +78,36 @@ static unsigned now_ms(void){return (unsigned)SDL_GetTicks64();}
  * reached the window (shown_ms, docs/RENDER-THREAD.md#latency). */
 static int row_open;static uint64_t row_ready;
 static void close_log(void){if(frames){if(row_open)fputs(",\n",frames);row_open=0;fflush(frames);fclose(frames);frames=NULL;}}
+
+/* Opt-in A/B observer: no rendering/state change outside benchmark runs.
+ * Section timestamps follow an actual GPU drain, not command submission. */
+void gp_bench_shutdown(void){
+    close_log();
+    if(completion){fflush(completion);fclose(completion);completion=NULL;}
+    if(states){fflush(states);fclose(states);states=NULL;}
+}
+static void completion_boundary(const char *section){
+    if(!completion)return;
+    gp_render_info info;
+    if(!gp_render_get_info(&info)||info.drawable_width<=0||info.drawable_height<=0)return;
+    size_t bytes=(size_t)info.drawable_width*info.drawable_height*3;
+    uint8_t *pixels=malloc(bytes);uint64_t begin=SDL_GetPerformanceCounter();
+    int ok=pixels&&gp_render_read_rgb(pixels,bytes);uint64_t end=SDL_GetPerformanceCounter();free(pixels);
+    fprintf(completion,"%s,%llu,%llu,%u,%.6f,%d\n",section,(unsigned long long)frame_number,
+        (unsigned long long)end,(unsigned)SDL_AtomicGet(&virtual_ms)-VIRTUAL_START,
+        (double)(end-begin)*1000.0/frequency,ok);fflush(completion);
+    if(!ok){fprintf(stderr,"[bench] GPU-completion boundary failed\n");exit(2);}
+}
+static void state_row(void){
+    if(!states)return;
+    uint32_t eye=0,sim=0;uint8_t mission=0;int32_t position[3]={0};int16_t matrix[9]={0};
+    int ok=hle_vm_read(0x541d60,&eye,4)&&eye&&eye<=UINT32_MAX-0x22&&
+        hle_vm_read(eye+0x16,position,sizeof position)&&hle_vm_read(0x53dea4,matrix,sizeof matrix)&&
+        hle_vm_read(0x509e90,&sim,4)&&hle_vm_read(0x509e88,&mission,1);
+    fprintf(states,"%llu,%s,%u,%u,%d,%d,%d,%d",(unsigned long long)frame_number,
+        sections[SDL_AtomicGet(&section_index)],sim,(unsigned)mission,ok,position[0],position[1],position[2]);
+    for(unsigned i=0;i<9;i++)fprintf(states,",%d",matrix[i]);fputc('\n',states);
+}
 
 static void push_key(SDL_Scancode sc,int down){
     SDL_Event e;SDL_zero(e);
@@ -170,17 +201,18 @@ timeout:
 }
 
 static void capture(const step *s){
-    const char *dir=getenv("GP_BENCH_CAPTURE_DIR");
-    if(!dir||!*dir){fprintf(stderr,"[bench] capture %s skipped: GP_BENCH_CAPTURE_DIR is not set\n",s->name);return;}
+    char *dir=gp_host_getenv_path("GP_BENCH_CAPTURE_DIR");
+    if(!dir||!*dir){free(dir);fprintf(stderr,"[bench] capture %s skipped: GP_BENCH_CAPTURE_DIR is not set\n",s->name);return;}
     gp_render_info info;
     if(!gp_render_get_info(&info)||info.drawable_width<=0||info.drawable_height<=0){
-        fprintf(stderr,"[bench] capture %s failed: no presented frame\n",s->name);return;
+        free(dir);fprintf(stderr,"[bench] capture %s failed: no presented frame\n",s->name);return;
     }
     size_t bytes=(size_t)info.drawable_width*(size_t)info.drawable_height*3;
     uint8_t *pixels=malloc(bytes);
-    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback: %s\n",s->name,gp_render_error());return;}
+    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(dir);free(pixels);fprintf(stderr,"[bench] capture %s failed: readback: %s\n",s->name,gp_render_error());return;}
     char path[1024];FILE *f=NULL;
-    if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=fopen(path,"wb");
+    if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=gp_host_fopen(path,"wb");
+    free(dir);
     int ok=f&&fprintf(f,"P6\n%d %d\n255\n",info.drawable_width,info.drawable_height)>0&&fwrite(pixels,1,bytes,f)==bytes;
     if(f&&fclose(f))ok=0;
     free(pixels);
@@ -207,7 +239,7 @@ static void hook_script(int game,unsigned long long frame_draws,unsigned wall){
         }
         int done=1;
         switch(s->kind){
-        case S_SECTION:SDL_AtomicSet(&section_index,(int)s->ms);fprintf(stderr,"[bench] section %s\n",sections[s->ms]);break;
+        case S_SECTION:completion_boundary(sections[s->ms]);SDL_AtomicSet(&section_index,(int)s->ms);fprintf(stderr,"[bench] section %s\n",sections[s->ms]);break;
         case S_DOWN:push_key(s->key,1);break;
         case S_UP:push_key(s->key,0);break;
         case S_TAP:
@@ -286,6 +318,7 @@ static void presented(const gp_render_present_sample *p){
         if(!p->startup&&!movie&&p->phase==GP_RENDER_GAME)SDL_AtomicSet(&below_ms,(int)(t?t:1));
     }
     const int game=!p->startup&&!movie&&p->phase==GP_RENDER_GAME;
+    if(game)state_row();
     pace(game);
     const unsigned long long frame_draws=draws-previous_draws;
     if(!frames){previous_draws=draws;if(step_ms)hook_script(game,frame_draws,t);return;}
@@ -328,7 +361,7 @@ static void presented(const gp_render_present_sample *p){
 }
 
 static int parse(const char *path){
-    FILE *f=fopen(path,"r");
+    FILE *f=gp_host_fopen(path,"r");
     if(!f){fprintf(stderr,"[bench] cannot read %s\n",path);return 0;}
     char line[256];unsigned number=0;
     while(fgets(line,sizeof line,f)){
@@ -365,15 +398,27 @@ static int parse(const char *path){
 }
 
 void gp_bench_configure(void){
-    const char *log=getenv("GP_FRAME_LOG"),*script=getenv("GP_BENCH_INPUT"),*step=getenv("GP_BENCH_STEP_MS"),*pace_env=getenv("GP_BENCH_PACE_MS");
+    char *log=gp_host_getenv_path("GP_FRAME_LOG"),*script=gp_host_getenv_path("GP_BENCH_INPUT");
+    const char *step=getenv("GP_BENCH_STEP_MS"),*pace_env=getenv("GP_BENCH_PACE_MS");
+    char *completed_path=gp_host_getenv_path("GP_BENCH_COMPLETION_LOG"),*state_path=gp_host_getenv_path("GP_BENCH_STATE_LOG");
+    if(completed_path&&*completed_path){
+        completion=gp_host_fopen(completed_path,"w");if(!completion){perror(completed_path);exit(2);}
+        fputs("section,frames,ticks,game_ms,drain_ms,complete\n",completion);
+    }
+    if(state_path&&*state_path){
+        states=gp_host_fopen(state_path,"w");if(!states){perror(state_path);exit(2);}
+        fputs("frame,section,sim_ms,mission,valid,x,y,z,m0,m1,m2,m3,m4,m5,m6,m7,m8\n",states);
+    }
+    if(completion||states)atexit(gp_bench_shutdown);
     /* GP_SURFACE_TIMERS=1 adds the world's GPU time (docs/SURFACE-SHADING.md#timers). */
     {const char *timers=getenv("GP_SURFACE_TIMERS");world_gpu_column=timers&&!strcmp(timers,"1");}
     /* GP_SURFACE_ALTERNATE=N adds each frame's surface state (docs/SURFACE-SHADING.md#alternate). */
     surface_state_column=gp_render_surface_alternate_frames()>0;
     snprintf(sections[0],NAME,"-");
     frequency=SDL_GetPerformanceFrequency();
+    if(completion)fprintf(stderr,"[bench] completion counter frequency=%llu\n",(unsigned long long)frequency);
     if(log&&*log){
-        frames=fopen(log,"w");
+        frames=gp_host_fopen(log,"w");
         if(!frames)fprintf(stderr,"[bench] cannot write the frame log %s\n",log);
         else{
             setvbuf(frames,NULL,_IOFBF,1<<16);
@@ -403,4 +448,5 @@ void gp_bench_configure(void){
     }
     if(gp_film_configure())gp_render_film_probe(film_focus);
     if(frames||step_count||step_ms||gp_film_requested())gp_render_present_hook(presented);
+    free(log);free(script);free(completed_path);free(state_path);
 }

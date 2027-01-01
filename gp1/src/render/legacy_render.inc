@@ -324,8 +324,9 @@ static int legacy_draw(GLenum primitive,const gp_render_material *m,uint32_t tex
     if(!legacy_array){legacy_End();r.info.draw_calls++;}
     return check_gl("legacy draw");
 }
+static int legacy_side(int side){int n=1;while(n<side)n*=2;return n;}
 static int legacy_texture(int width,int height,const uint8_t *pixels){
-    int w=1,h=1;while(w<width)w*=2;while(h<height)h*=2;
+    const int w=legacy_side(width),h=legacy_side(height);
     GLint limit=0;gl_GetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);
     if(w>limit||h>limit)return fail("Legacy padded texture exceeds driver limit");
     if(w==width&&h==height){gl_TexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);return 1;}

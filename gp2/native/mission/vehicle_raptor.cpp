@@ -103,16 +103,49 @@ void RaptorMotion::steer(unsigned pad,int dt,int clearance) {
     if((!look && !aim_rate) || next_aim < -10012 || next_aim > 9102)servo_pitch=0;
     servo_command=look;
     aim=std::clamp(next_aim,-10012,9102);
+}
+
+void RaptorMotion::wall_impact(const SteeringTables& t,const V& reflected) {
+    // GAMERAPT 80121314..135c writes the reflected world axes directly
+    // into the next step and clears both drive commands.
+    forward=reflected[2];
+    side=reflected[0];
+    speed=t.root(squares32(forward,side));
+    forward_command=side_command=0;
+}
+
+void RaptorMotion::follow(const SteeringTables& t,const V& delta) {
+    // GAMERAPP 801240c4..801243d0. Delta is target minus head in
+    // 32-unit steps. The final snap uses the signed angles after the step.
+    auto approach=[](int value,int goal) {
+        const int d=goal-value;
+        if(d< -32768 || (d>0 && d<32768))value=std::int16_t(value+384);
+        if(d>32768 || (d<0 && d> -32768))value=std::int16_t(value-384);
+        return std::abs(value-goal)<384?goal:value;
+    };
+    const auto x=unsigned(delta[0]),z=unsigned(delta[2]);
+    const int horizontal=int(t.root(x*x+z*z));
+    const int elevation=t.polar(horizontal,-delta[1]).angle;
+    // Preserve the two exact-axis branches at 80124318..80124340.
+    const int bearing=!z?-32768:!x?-16384:t.polar(delta[2],delta[0]).angle;
+    aim=std::max(approach(aim,elevation),-10012);
+    heading=approach(heading,bearing);
+    servo_restart=false;
+    if(aim==-10012)servo_pitch=0;
+}
+
+void RaptorMotion::jets(unsigned pad,bool tracking) {
+    const int look=(pad&0x400)?1:(pad&0x1000)?-1:0;
     if(mode==2)jet_angle=std::max(-16384,jet_angle-1024);
     else if(jet_angle)jet_angle=std::min(16384,jet_angle+1024);
     if(mode==2) {
-        hover_pitch=std::clamp(hover_pitch+80*look,-4551,3641);
+        if(!tracking)hover_pitch=std::clamp(hover_pitch+80*look,-4551,3641);
         if(side_mode==3) {
             hover_roll-=hover_roll/16;
             if(std::abs(hover_roll)<=16)hover_roll=0;
         } else hover_roll=std::clamp(hover_roll+(side_mode==1?-256:256),-4096,4096);
     } else {
-        if(mode!=10)hover_pitch=0;
+        if(!tracking && mode!=10)hover_pitch=0;
         hover_roll=0;
     }
 }
@@ -205,28 +238,28 @@ void RaptorMotion::move(const SteeringTables& t,int dt,const steering::Matrix& p
     if(contact_phase==1 || contact_phase==2) {
         const int speed_angle=movement_direction;
         movement_direction=speed_angle;
-        const int amplitude=(std::abs(stride[2])*256*gait_scale/1024)/dt;
+        const int amplitude=raptor_stride_speed(stride[2],gait_scale,dt);
         int magnitude=amplitude;
         if(speed_angle) {
             const int projection=std::abs(local[0])<std::abs(local[2])?t.cosine(speed_angle):t.sine(speed_angle);
-            magnitude=std::abs(amplitude*projection/16384);
+            magnitude=std::abs(product32(amplitude,projection)/16384);
         }
         int surge=0,lateral=0;
         if(mode==4 || mode==7) {
-            surge=amplitude*t.cosine(speed_angle)/16384;
+            surge=product32(amplitude,t.cosine(speed_angle))/16384;
             if(forward_command<run_limit && !surge)surge=forward_command;
             else if(forward_command>0 && surge<0)surge=-surge;
         } else if(mode==5 || mode==6) {
-            surge=direction_mode?(speed_angle<16384 || speed_angle>49152?std::abs(amplitude*t.cosine(speed_angle)/16384):0):magnitude;
+            surge=direction_mode?(speed_angle<16384 || speed_angle>49152?std::abs(product32(amplitude,t.cosine(speed_angle))/16384):0):magnitude;
             if(!direction_mode && forward_command<walk_limit)surge=std::min(surge,forward_command);
         } else if(mode==8) {
-            const int reverse=direction_mode?(unsigned(speed_angle)-0x4001<0x7fffu?std::abs(amplitude*t.cosine(speed_angle)/16384):0):magnitude;
+            const int reverse=direction_mode?(unsigned(speed_angle)-0x4001<0x7fffu?std::abs(product32(amplitude,t.cosine(speed_angle))/16384):0):magnitude;
             surge=forward_command<0?-reverse:reverse;
             if(!surge && forward_command>-walk_limit)surge=forward_command;
             if(!direction_mode && std::abs(forward_command)<walk_limit && std::abs(forward_command)<std::abs(surge))surge=forward_command;
         }
         if(side_mode!=3) {
-            const int sideways=direction_mode?std::abs(amplitude*t.sine(speed_angle)/16384):magnitude;
+            const int sideways=direction_mode?std::abs(product32(amplitude,t.sine(speed_angle))/16384):magnitude;
             lateral=side_mode==1?sideways:-sideways;
             if(!direction_mode) {
                 if(side_mode==1 && side_command<walk_limit)lateral=std::min(lateral,side_command);
@@ -276,7 +309,7 @@ void RaptorMotion::move(const SteeringTables& t,int dt,const steering::Matrix& p
     }
     for(int i:{0,2})velocity[i]=std::clamp(velocity[i],-8000,8000);
     forward=local[2];side=local[0];
-    speed=t.root(forward*forward+side*side);
+    speed=t.root(squares32(forward,side));
 }
 
 void RaptorMotion::pose_legs() {
@@ -352,16 +385,18 @@ void RaptorMotion::animate(const SteeringTables& t,unsigned pad) {
 }
 
 steering::Matrix RaptorMotion::update(const SteeringTables& t,unsigned pad,int dt,int distance,
-                                               const std::function<void(RaptorMotion&)>& sample_feet) {
+                                               const std::function<void(RaptorMotion&)>& sample_feet,const V* lock) {
     const auto previous=body(t);
     command(pad,dt,distance);
     move(t,dt,previous);
-    steer(pad,dt,ground_clearance);
+    if(lock)follow(t,*lock);
+    else steer(pad,dt,ground_clearance);
+    jets(pad,lock!=nullptr);
     if(t.cosine(aim)!=16384)head_identity=false;
     const auto chassis=body(t);
     const int pose_state=jet_state,pose_phase=jet_frames;
     if(rendered_pose.positions.empty())rendered_pose={standing_positions(t),standing_rotations(t)};
-    animate(t,pad);
+    animate(t,lock?pad&~3u:pad);
     rendered_pose=jet_pose(t,pose_state,pose_phase,rendered_pose);
     if(((pose_state&4) && !gait_flags) || ((pose_state&33)==33) || (!gait_flags && !jet_state && contact))
         rendered_pose={standing_positions(t),standing_rotations(t)};
@@ -418,7 +453,7 @@ RaptorLegPose raptor_leg_pose(const SteeringTables& t,steering::Vector hip,steer
                              int upper,int lower,unsigned side) {
     // GAMERAPT 8011a04c, two-link inverse kinematics and the original angular quadrants.
     auto angle=[&](int a,int b) {return int(std::uint16_t(t.polar(b,a).angle));};
-    auto root=[&](int v) {return int(t.root(unsigned(v)));};
+    auto root=[&](unsigned v) {return int(t.root(v));};
     const int dx=hip[0]-foot[0],dy=hip[1]-foot[1],dz=hip[2]-foot[2];
     const int distance=root(dx*dx+dy*dy+dz*dz);
     int divisor=(-2*lower*distance)/1024;
@@ -441,9 +476,9 @@ RaptorLegPose raptor_leg_pose(const SteeringTables& t,steering::Vector hip,steer
     }
     const int ux=hip[0]-pose.joint[0],uy=hip[1]-pose.joint[1],uz=hip[2]-pose.joint[2];
     const int lx=pose.joint[0]-foot[0],ly=pose.joint[1]-foot[1],lz=pose.joint[2]-foot[2];
-    int up_pitch=angle(root(ux*ux+uz*uz),std::abs(uy));
+    int up_pitch=angle(root(squares32(ux,uz)),std::abs(uy));
     if(uz>=0 && uy<0)up_pitch=32768-up_pitch;
-    int down_pitch=angle(root(lx*lx+lz*lz),std::abs(ly));
+    int down_pitch=angle(root(squares32(lx,lz)),std::abs(ly));
     if(lz<0 || ly<0)down_pitch=65535-down_pitch;
     const int projected=16384-angle(std::abs(uz),std::abs(ux));
     int up_yaw=ux>0?projected:-projected;
@@ -483,7 +518,7 @@ RaptorMotion::GaitPose RaptorMotion::gait_pose(const SteeringTables& t,bool run,
     auto blend=[&](V a,V b) {for(int i=0;i<3;++i)a[i]+=(b[i]-a[i])*fraction/30;return a;};
     auto foot_rotate=[&](V foot,V hip) {
         const int dx=std::int16_t(foot[0]-hip[0]),dz=std::int16_t(foot[2]-hip[2]);
-        int radius=std::int16_t(t.root(dx*dx+dz*dz));if(!radius)radius=1;
+        int radius=std::int16_t(t.root(squares32(dx,dz)));if(!radius)radius=1;
         int direction=movement_direction;
         if(unsigned(direction-0x4327)<0x3cd9)direction+=0x7fff;
         if(unsigned(direction-0x8000)<0x3cd4)direction-=0x8000;

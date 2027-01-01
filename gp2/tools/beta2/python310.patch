@@ -56,12 +56,13 @@
 +        return sha256_stream(f)
 --- a/gp2/native/mission/font_assets.py
 +++ b/gp2/native/mission/font_assets.py
-@@ -11,11 +11,14 @@
+@@ -11,12 +11,15 @@
  import tempfile
  import unicodedata
 
 +from PIL import Image
 +
+ from import_lock import lock_exclusive
  from disc_assets import ROOT
  from frontend_disc import FrontendDisc
  from pal_disc import data_track

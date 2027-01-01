@@ -1,5 +1,36 @@
 # Weapons of Justice public development record
 
+<a id="source-20270101"></a>
+<a id="windows-build"></a>
+<a id="windows-stability"></a>
+<a id="raptor-stride"></a>
+## 1 January 2027 · Windows, anti-aliasing, finished artwork and mission accuracy
+
+**What changed since `3fbeaf5`.**
+
+- **Windows.** Mario's 64-bit port of the game and GPed is merged. [Guide](WINDOWS.md)
+- **Anti-aliasing.** The same [MSAA](../../gp1/docs/NATIVE-MSAA.md) and [SMAA](../../gp1/docs/NATIVE-SMAA.md) work as the first game, through `shared/texel_edges.h` and `shared/smaa_settings.h`.
+- **Artwork.** The four completed cockpits, the HD police mark and a blue icon are supplied. The cockpits and the mark are the same bytes as the tools in `gp2/tools` make from the discs.
+- **GPed's F5 shows the HD HUD** in City and Orbital maps. Before, it used the original lettering. [How it works](GPED-IMPLEMENTATION.md#hd-hud)
+- **The Raptor's landing speed.** A landing at a run multiplied past 32 bits, and compilers disagreed about the result. It now follows the original processor. `verification/raptor-stride.py --cue CUE` compares it with the instructions on your disc. Recordings of Raptor flights made before 31 December can play differently.
+- **Missions and films.** Aircraft orders, attackers, rolling and falling craft, convoys, placed weapons, gates, doors, mission triggers, lap times, debriefs and the eight films were compared with the PAL disc and corrected. 32-bit x86 builds use SSE2 arithmetic, so both Linux builds reach the same outcomes.
+
+**Linux.** Release builds, English PAL SCES_016.25, boot SHA-256 `8c89fea443bb78b28a403a2a88b7eb02efab3804b760fb46f7a7bb26847256cb`. Private home, settings and cards, silent audio.
+
+| Program | x86-64 | i686 |
+| --- | --- | --- |
+| `woj-native-mission` | `ae87f2ed66a3d16b7e9416e545a29fcf1965b62cab42ab782a11983ad93e3b2d` | `d6c9c6b60ed66cff07c2256e8ed1c18093e59d56d7b9da3414f4ca395fec7ea9` |
+| `gped-player` | `a27a6dfaf11ed4d8209f77635cd1d16112f16f8b97b225c4dd45a2bb0bf0aa9a` | `c087a0350e6aed3f54b7ee3be402d29d39da937f0f889cc1f135f1cb9cf6bec7` |
+| `gped-routes` | `867e3b974419fcf2657a660d68a55063198221f4288aa6cf9f3acccb750e6f2a` | `a25e223318f0d76cbc1d84cb57a689c79b95cb0f1f5258009b3ab875e272f0c7` |
+| `libgped-preview.so` | `649192af105faf11f4f04e3d2b4a8267b32fcb9442c0be1e94d72c47ad57f118` | `1c7779a03465c9a4a13c66421cecc719c83cf4af041257c24ef211d6b5da69f1` |
+| `WOJMonitor.bin` | `e9ad02326c3629e408f13a40d8744d58ac5094d55bf73ac1a904b7290d905290` | `e9ad02326c3629e408f13a40d8744d58ac5094d55bf73ac1a904b7290d905290` |
+
+The native suite passes on both builds. The SMAA, MSAA and motion blur checks pass on a GeForce GTX 1660 SUPER and on Mesa's software renderer. In flights on that card the pictures compare as the first game's do. On x86-64, GPed's check of all 11 sample maps, its custom map flights and its editor, road, street, surface, mission and graphics checks pass, with F5 Play.
+
+**Windows.** The suite passes 25 of 26 tests, with the MSAA test skipped. `woj-native-mission.exe` starts with SHA-256 `275C41027E94519B`. GPed's check passes with F5 for a custom map, the sequel and G-Police.
+
+**From this repository.** The x86-64 builds were repeated from a new folder with only these files, the imported PC disc and the pinned recompiler. `verify_patches.py --apply` and `prepare-dev.sh` made the rest, and the disc tables matched `disc-tables.sha256`. All six programs equal the ones in the tables above and in the [first game's record](../../gp1/docs/DEVELOPMENT.md#source-20270101). Both suites, `presentation.sha256` and the installer tests pass there. The i686 and Windows builds were made from the development checkout.
+
 <a id="mission-2-seek"></a>
 ## 29 December 2026 · Mission 2 replay and Mission 8 walls
 

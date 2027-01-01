@@ -4,6 +4,7 @@ import numpy as np
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 from time import monotonic
@@ -13,11 +14,11 @@ from block_library import edges, opposite, SIDES, STEP
 from city_workshop import frame
 from construction import (by_square, expand, fresh, grid_key, neighbour, occupied,
                           position, recipe, roads, snapshot, write)
-from media import ROOT, resolve
+from media import ROOT, CUSTOM_BINARY, resolve
 from project import validate
 from world_assets import rotate
 
-CHECKER = ROOT / "build/gped-routes"
+CHECKER = CUSTOM_BINARY.with_name("gped-routes.exe") if os.name == "nt" else ROOT / "build/gped-routes"
 MODES = ("Street", "Motorway", "Raised crossing", "Upper deck")
 MAX_CELLS = 24
 
@@ -385,10 +386,10 @@ def drive(p, requests, stop):
         if not CHECKER.is_file():
             raise RuntimeError("Route driver unavailable · install gped-routes or use Within one block (8 × 8)")
         with CHECKER.open("rb") as driver:
-            check_machine(driver.read(20), route.build.arch)
+            check_machine(driver, route.build.arch)
         deadline=monotonic()+8
         with subprocess.Popen([CHECKER,out],text=True,stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE, encoding="utf-8") as proc:
             try:
                 while not stop.is_set() and monotonic()<deadline:
                     try:

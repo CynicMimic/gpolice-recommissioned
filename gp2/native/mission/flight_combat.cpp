@@ -436,7 +436,7 @@ void Flight::weapons(const FlightInput& input, const FlightWorld& world) {
     const int weapon_elapsed=20+int(collision_fields%5!=1);
     const bool starburst=world.space && inventory.secondary==2;
     // Corsair samples the aiming list at the same 300-clock boundary as its locks.
-    if(!starburst || armament.clock+weapon_elapsed-armament.lock_last>300)
+    if(!input.raptor_tracking && (!starburst || armament.clock+weapon_elapsed-armament.lock_last>300))
         acquisition.select(target_projection_,world.space,starburst,reticle_x,reticle_y);
     if(std::none_of(target_projection_.begin(),target_projection_.end(),
                    [&](const auto& t){return t.id==acquisition.current;}))acquisition.current=-1;

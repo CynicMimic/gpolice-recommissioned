@@ -4,7 +4,7 @@
 #include "win32hle.h"
 #include "input_host.h"
 #include "bindings.h"
-#include "stick_force.h"
+#include "../../shared/stick_force.h"
 #include "force_feedback.h"
 #include <SDL2/SDL.h>
 #include <assert.h>

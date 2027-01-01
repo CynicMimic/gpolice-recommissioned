@@ -1,11 +1,13 @@
 #!/usr/bin/python3
-"""Prepare the user's Beta 2 games from adjacent original discs and optional sound packs."""
+"""Prepare the games from adjacent original discs and optional sound packs."""
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +23,15 @@ from disc_source import copy_audio
 from import_disc import BIN_SHA, EXE_SHA, FILES, TRACKS, import_bin
 from pal_disc import data_track
 
-RELEASE = "0.2.0-beta.2"
+PRIVATE_PIN = LIB / "private-beta3.commit"
+SOURCE_COMMIT = None  # Stamped only by the private packaging mode.
+if SOURCE_COMMIT is None and PRIVATE_PIN.exists():
+    raise ValueError("Unexpected private source marker in Beta 2")
+if SOURCE_COMMIT is not None and (not re.fullmatch(r"[0-9a-f]{40}", SOURCE_COMMIT)
+                                  or not PRIVATE_PIN.is_file()
+                                  or PRIVATE_PIN.read_bytes() != (SOURCE_COMMIT + "\n").encode()):
+    raise ValueError("Invalid private Beta 3 source marker")
+RELEASE, BETA = ("0.3.0-beta.3.pre1", 3) if SOURCE_COMMIT else ("0.2.0-beta.2", 2)
 PAL_BIN_SHA = "d8ab752890a3f186a97f42758632c072606b6f63703c2c5a4e9ac70938d9b20d"
 
 
@@ -179,6 +189,13 @@ def register_editor(root, editor):
             entry.replace(path)
 
 
+def installation_metadata(pal, editor, sounds):
+    metadata = dict(version=RELEASE, beta=BETA, gp1=True, gp2=bool(pal), editor=editor, sounds=sounds)
+    if SOURCE_COMMIT:
+        metadata.update(private=True, source_commit=SOURCE_COMMIT)
+    return metadata
+
+
 def prepare(version, folder, pc, pal, jobs, editor=None):
     editor = editor_enabled(pal, editor)
     gp1, gp2 = version / "gp1", version / "gp2"
@@ -204,17 +221,14 @@ def prepare(version, folder, pc, pal, jobs, editor=None):
             raise ValueError("The sequel requires the complete English PAL SCES-01625 track")
         cue = media / "Weapons of Justice.cue"
         cue.write_text('FILE "Weapons of Justice.bin" BINARY\n TRACK 01 MODE2/2352\n INDEX 01 00:00:00\n')
-        run(gp2, sys.executable, "tools/bundle-first-game-cockpit.py", gp1 / "local/oem-disc", gp1 / "assets/cockpit/extension.json", "--cue", cue)
-        for craft in ("corsair", "raptor", "rhino"):
-            run(gp2, sys.executable, f"tools/author-{craft}-cockpit.py", "--cue", cue)
+        # The package carries all artwork finished, cockpits included.
+        run(gp2, "sha256sum", "-c", "tools/release-ui.sha256")
         compile_game(gp2, "woj-native-mission")
         for name in ("woj-native-mission", "gped-player", "gped-routes", "libgped-preview.so"):
             if not (gp2 / "build" / name).is_file():
                 raise ValueError(f"Incomplete native editor installation. Missing {name}")
         shutil.copy2(LIB / "WOJMonitor.bin", gp2 / "build/WOJMonitor.bin")
-        run(gp2, "sha256sum", "-c", "tools/release-ui.sha256")
-    (version / "installed.json").write_text(json.dumps(dict(version=RELEASE, beta=2, gp1=True,
-                                                        gp2=bool(pal), editor=editor, sounds=sounds)))
+    (version / "installed.json").write_text(json.dumps(installation_metadata(pal, editor, sounds)))
     env = dict(os.environ, GPED_NO_SETTINGS="1", GPED_GP1_ROOT=str(gp1),
                GPED_GP1_DATA=str(gp1/"local/oem-disc"), WOJ_CUE=str(version/"media/Weapons of Justice.cue"),
                GPED_PLAYER=str(gp2/"build/gped-player"),
@@ -228,6 +242,25 @@ def prepare(version, folder, pc, pal, jobs, editor=None):
         (gp2 / "GPed").unlink()
         shutil.rmtree(gp2 / "editor")
         shutil.rmtree(gp2 / "examples/gped")
+
+
+def preserve_settings(root, version, pal):
+    """Keep pre-upgrade INIs with this generation, independent of subsequent edits."""
+    if not (root / "current/installed.json").is_file():
+        return
+    paths = {"GPoliceNative.ini": root / "GPoliceNative.ini"}
+    if pal:
+        # Match the sequel's environment and default paths. A per-launch
+        # --config override is only known to the player at launch time.
+        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+        if not config.is_absolute():
+            config = Path.home() / ".config"
+        paths["GPoliceWOJ.ini"] = Path(os.environ.get("WOJ_CONFIG") or config / "gpolice-woj/GPoliceWOJ.ini")
+    previous = version / "previous-settings"
+    for name, path in paths.items():
+        if path.is_file():
+            previous.mkdir(mode=0o700, exist_ok=True)
+            shutil.copyfile(path, previous / name)
 
 
 def main():
@@ -245,7 +278,7 @@ def main():
     if args.jobs < 1:
         ap.error("--jobs must be at least one")
     if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() not in ("i386", "amd64"):
-        ap.error("Beta 2 requires x86 Linux (amd64 or i386).")
+        ap.error(f"Beta {BETA} requires x86 Linux (amd64 or i386).")
     folder = args.folder.resolve(strict=True)
     pc, pal = identify(folder)
     editor = editor_enabled(pal, args.editor)
@@ -253,15 +286,29 @@ def main():
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (root / "install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        version = Path(tempfile.mkdtemp(prefix="beta2-", dir=root))
+        version = Path(tempfile.mkdtemp(prefix=f"beta{BETA}-", dir=root))
         try:
             print(f"Building in {version}. Both games keep your settings and saves between installations.", flush=True)
             prepare(version, folder, pc, pal, args.jobs, editor)
-            ini = root / "GPoliceNative.ini"
-            if not ini.exists():
-                shutil.copyfile(version / "gp1/config/GPoliceNative.ini", ini)
+            preserve_settings(root, version, pal)
             (root / "saves").mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=root) as temp:
+                ini = root / "GPoliceNative.ini"
+                if not ini.is_file():
+                    # A short copy must never become the persistent settings.
+                    # Link a complete file without replacing a concurrent edit.
+                    staged = Path(temp) / ini.name
+                    shutil.copyfile(version / "gp1/config/GPoliceNative.ini", staged)
+                    try:
+                        os.link(staged, ini)
+                    except FileExistsError:
+                        if not ini.is_file():
+                            raise ValueError(f"Settings path is not a regular file: {ini}") from None
+                    except OSError as exc:
+                        if exc.errno in (errno.EPERM, errno.ENOSYS, errno.EOPNOTSUPP, errno.EMLINK):
+                            raise ValueError(f"Cannot create settings safely at {ini}. "
+                                             "Use a writable location that allows hard links.") from exc
+                        raise
                 link = Path(temp) / "current"
                 link.symlink_to(version.name)
                 link.replace(root / "current")
@@ -269,7 +316,15 @@ def main():
             if (root / "current").resolve() != version:
                 shutil.rmtree(version)
             raise
-        register_editor(root, editor)
+        if (version / "previous-settings").is_dir():
+            print(f"Previous settings saved in {version.name}/previous-settings.")
+        # The new generation is already active. A desktop failure does not
+        # undo that switch and must not tell the player that setup failed.
+        try:
+            register_editor(root, editor)
+        except OSError as exc:
+            print(f"Games installed in {version.name}. Could not update the GPed desktop shortcut ({exc}).",
+                  file=sys.stderr)
     print("Installed G-Police." + (" Weapons of Justice is ready." if pal else
           " Add the sequel disc and rerun setup to install both games.") + (" GPed is ready." if editor else ""))
 

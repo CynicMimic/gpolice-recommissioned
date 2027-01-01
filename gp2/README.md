@@ -1,5 +1,14 @@
 # G-Police: Weapons of Justice
 
+<a id="source-20270101"></a>
+**1 January 2027 · Update and build again** ([Linux](#build-the-native-player), [Windows](../docs/WINDOWS-BUILD.md#windows-gp2-and-gped)). There is nothing to set.
+
+- **Smoother edges.** With **MSAA**, the borders inside close textures and the outlines of cutouts are smooth. **SMAA**, the default, also smooths dark edges. [How it works](../gp1/docs/NATIVE-MSAA.md), the same in both games.
+- **Artwork included.** The completed cockpits and the HD police mark come with the source. [Nothing to make](#prepare-your-game-libraries)
+- **Closer to the original.** Aircraft, convoys, wingmen, mission triggers and the eight films follow the PlayStation's timing, aiming and damage more closely. The Raptor lands with its original speed. A recorded Raptor flight made before 31 December may play differently.
+- **New icon.** Blue, in the shape of the first game's.
+- **Windows.** [What works and what was tested](docs/WINDOWS.md)
+
 **29 December 2026 · Flight saves and replay.** After [preparing your game](#prepare-your-game-libraries), run `./build.sh --native` and `./play --menu`. In a story or bonus flight, **F6** saves one point per mission and **F9** loads it at the same difficulty. [Quicksaves](docs/DEBUG-TOOLS.md#quick-flight) are separate from campaign slots.
 
 To try the [replay fix](docs/DEBUG-TOOLS.md#demo-seek), assign Demo browser, Demo play / pause and Seek forward under **Options → Controls → Mouse and keyboard**. These actions start unbound. Play a recording, pause it and skip five seconds. You can skip directly from the current position without first returning to the beginning. Existing version 1 recordings work with the matching mission data.
@@ -47,7 +56,7 @@ Run `./play --native` from `gp2`. Settings live in `~/.config/gpolice-woj/GPolic
 
 **Installed Beta 2 player.** The Games menu shortcut opens the main menu. Run `gpolice-woj --menu-page boot` for the three startup logos and intro, or `gpolice-woj --movie 0` for *The Aftermath*. The game decodes the films and their soundtracks from the installed PAL image on first use. The Debian package includes the remastered menu scenes, five loading portraits and loading emblem. [Installation](tools/beta2/INSTALL.md) · [Startup behavior](tools/beta2/README.md#startup-films)
 
-The native Linux player imports its maps, mission data and audio from your English European PAL disc (SCES-01625). Keep the CUE and its matching BIN together. The completed Havoc cockpit also uses the first game's PC OEM v1.19.2 data. Prepare that data using the [PC disc importer](../gp1/BUILDING.md). GPed can use the same libraries.
+The native Linux player imports its maps, mission data and audio from your English European PAL disc (SCES-01625). Keep the CUE and its matching BIN together. You need nothing from the first game's disc to play. GPed uses both games. Prepare G-Police with the [PC disc importer](../gp1/BUILDING.md) for its maps. On Windows follow the [Windows guide](../docs/WINDOWS-BUILD.md#windows-gp2-and-gped).
 
 ## Build the native player
 
@@ -62,20 +71,14 @@ For an i686 build, install the multilib compiler and 32-bit SDL2, OpenGL, FreeTy
 
 ## Prepare your game libraries
 
-From `gp2/`, substitute the absolute path to your CUE. The following tools generate four cockpit descriptions locally. The first command uses the PC data directory created by the contributor importer.
+From `gp2/`, substitute the absolute path to your CUE and check the supplied artwork.
 
 ```sh
 export WOJ_CUE="/absolute/path/to/G-Police - Weapons of Justice (Europe).cue"
-python3 tools/bundle-first-game-cockpit.py ../gp1/local/oem-disc ../gp1/assets/cockpit/extension.json --cue "$WOJ_CUE"
-python3 tools/author-corsair-cockpit.py --cue "$WOJ_CUE"
-python3 tools/author-raptor-cockpit.py --cue "$WOJ_CUE"
-python3 tools/author-rhino-cockpit.py --cue "$WOJ_CUE"
-python3 tools/import-menu-cursor.py ../gp1/local/oem-disc
-python3 tools/import-hud-police-mark.py ../gp1/local/oem-disc
 sha256sum -c presentation.sha256
 ```
 
-These steps also prepare the cursor and police emblem from the supported PC data. Keep the generated files and the supplied artwork together in `.local/ui`. Both architectures use the same [artwork](presentation.sha256).
+The artwork is finished and there is nothing to make: menu pictures, loading portraits, emblem and police mark in the hidden `.local/ui` folder, and the four completed cockpits in `assets/cockpit`. Keep both folders when you copy the game. Linux and Windows use the same [files](presentation.sha256). *Until 1 January 2027* you made the cockpits and the police mark here from both discs.
 
 **Sound in a source checkout.** The [Beta 2 installer](tools/beta2/INSTALL.md) handles its optional sound ZIPs as before. For a manual build without remastered sound, use the existing Beta 2 empty index for disc audio. The following commands preserve a prepared pack. Run them from `gp2` before first launch or testing GPed.
 
@@ -94,7 +97,7 @@ With `WOJ_CUE` set, run `./play --menu` for the main menu or `./play --native --
 
 ## Beta 2 package artwork
 
-The Linux release packager includes five remastered menu scenes, five vehicle loading portraits, the blue GP loading emblem and the dispatch-room animation. Both player architectures use the same twelve files. When installing the packaged version, extract the entire ZIP, including the hidden `.local/ui/` directory beside `play`. To verify the artwork, run this from the extracted game directory. Each file should report `OK`.
+The Linux release packager includes five remastered menu scenes, five vehicle loading portraits, the blue GP loading emblem and the dispatch-room animation. Both player architectures use the same files. From Beta 3 the police mark and the four cockpits are included too. When installing the packaged version, extract the entire ZIP, including the hidden `.local/ui/` directory beside `play`. To verify the artwork, run this from the extracted game directory. Each file should report `OK`.
 
 ```sh
 sha256sum -c tools/release-ui.sha256

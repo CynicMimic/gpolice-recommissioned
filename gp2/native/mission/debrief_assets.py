@@ -34,7 +34,7 @@ def export_debrief(disc,mission,directory,track,files,pack):
     from presentation_assets import read_xa
     source=debrief_source(disc,mission)
     (directory/'debrief.txt').write_text(source['text'],encoding='latin1')
-    (directory/'debrief.json').write_text(json.dumps(source,indent=2)+'\n')
+    (directory/'debrief.json').write_text(json.dumps(source,indent=2)+'\n', encoding="utf-8")
     if source['voice']:
         voice=source['voice']
         original=read_xa(track,files[voice['file']],voice['channel'])

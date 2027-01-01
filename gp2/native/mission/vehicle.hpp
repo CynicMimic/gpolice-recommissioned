@@ -42,13 +42,19 @@ struct PlayerInventory {
     std::array<int,15> slots{}, capacity{};
     unsigned count = 15;
     int primary = 0, secondary = -1;
+    bool cycle_requested=false;
+    // GPed exposes both lasers as authored weapon choices.
+    bool custom_gyro=false;
 
     void configure(int model);
+    void update_support(bool escort,bool ground_team);
     void select_secondary(bool cycle=false);
+    void resolve_secondary();
+    void next_preview();
     // The first game's Weapon_Select_Down: the previous loaded secondary, the
     // reverse of select_secondary(true). Not part of the PAL controls.
     void select_previous_secondary();
-    int secondary_amount() const {return secondary<0 ? 0 : slots[secondary];}
+    int secondary_amount() const {return secondary<=0 ? 0 : slots[secondary];}
     void rearm(const std::vector<int>& signed_bytes, bool docking=false);
 };
 

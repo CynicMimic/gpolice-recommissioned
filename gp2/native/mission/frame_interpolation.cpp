@@ -1,4 +1,5 @@
 #include "frame_interpolation.hpp"
+#include "scene_timing.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -137,6 +138,19 @@ steering::Vector FrameInterpolation::Track::at(int clock) const {
     return p;
 }
 
+// A measured infantry shot changes vertical speed at the body update even
+// when the next steering callback is still ahead. Both advances preserve
+// position. If both run in one field, join only the short interval between
+// them. The ends of that interval are available in the two motion records.
+std::optional<steering::Vector> FrameInterpolation::Track::across_body(const Track& later,int clock) const {
+    if(!body || later.body<=body || later.last<body || clock<last || clock>later.next)return {};
+    const int first=std::min(next,body);
+    if(first<=last || (first==later.last && at(first)!=later.position))return {};
+    if(clock<=first)return at(clock);
+    if(clock>=later.last)return later.at(clock);
+    return lerp_vector(at(first),later.position,double(clock-first)/(later.last-first));
+}
+
 FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
     Snapshot out;
     out.flying=s.panel.screen==Screen::flight;
@@ -170,8 +184,22 @@ FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
     if(scene.view_mode && scene.viewpoint>=0 && scene.view_target>=0) {
         out.script_clock=int(scene.source_clock());
         out.script_mode=scene.view_mode;
+        out.previous_eye=scene.previous_movie_eye_;
         out.previous_subject=scene.previous_movie_target_;
+        out.offset=scene.view_offset;
+        out.draw_aim=scene.movie_draw_aim_;
         out.subject_clock=scene.movie_target_clock_;
+        if(!scene.cinematic) {
+            // A timed player-view release can reuse the same marker before
+            // the field ends. The rounded pilot tick can lead the integral
+            // script clock by one, placing the cut at the upper endpoint.
+            out.released_marker=scene.entry==Scenario::Entry::none && scene.fields_ &&
+                out.previous_eye==scene.viewpoint && scene.actors.at(scene.viewpoint).actor_class==12 &&
+                int(pal_clock(scene.fields_-1))<out.subject_clock &&
+                out.subject_clock<=int(std::lround(scene.clock*1040));
+            if(out.released_marker)out.subject_clock=std::min(out.subject_clock,out.script_clock);
+            else out.previous_eye=-1;
+        }
         auto track=[&](int id) -> Track {
             const auto& actor=scene.actors.at(id);
             const auto& c=actor.steering;
@@ -185,12 +213,18 @@ FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
                     return {id,r.previous_clock,r.next_clock,r.position,r.fraction,r.velocity};
             } else if(c.active && (actor.ground_motion_active ||
                       ((actor.actor_class==1 || actor.actor_class==3) && c.position==flight_math::fixed(actor.position)))) {
-                return {id,c.last_clock,c.next_callback,c.position,c.fraction,c.motion.velocity};
+                Track result{id,c.last_clock,c.next_callback,c.position,c.fraction,c.motion.velocity};
+                if(scene.shot_ && actor.ground_motion_active && actor.ground_spawn_ready &&
+                   (actor.model==3933 || actor.model==3942) &&
+                   scene.shot_->infantry(actor.ground_spawn_clock-scene.shot_start_))
+                    result.body=actor.ground_body_clock;
+                return result;
             }
             return {id};
         };
         out.eye=track(scene.viewpoint);
         out.subject=track(scene.view_target);
+        out.movie_marker=scene.cinematic && scene.actors.at(scene.viewpoint).actor_class==12;
     }
 
     out.actors.reserve(s.scenario.actors.size());
@@ -225,7 +259,11 @@ FrameInterpolation::Snapshot FrameInterpolation::capture(const Session& s) {
 }
 
 void FrameInterpolation::write(Session& s,const Snapshot& in) {
-    if(s.scenario.cinematic && in.subject.id>=0)s.scenario.view_target=in.subject.id;
+    if((s.scenario.cinematic || in.released_marker) && in.eye.id>=0 && in.subject.id>=0) {
+        s.scenario.viewpoint=in.eye.id;
+        s.scenario.view_target=in.subject.id;
+        s.scenario.movie_draw_aim_=in.draw_aim;
+    }
     s.panel.camera_shake.yaw=in.shake_yaw;s.panel.camera_shake.pitch=in.shake_pitch;
     auto& f=s.flight;
     const auto& p=in.flight;
@@ -365,14 +403,61 @@ FrameInterpolation::Snapshot FrameInterpolation::blend(const Snapshot& now,const
             if(const auto m=blend_basis(*old.asteroid_pose,*pose.asteroid_pose,t))pose.asteroid_pose=*m;
         ++stats_.actors;
     }
-    // Timed changes of aim are cuts. The upper field has already executed
-    // the action, but draws before its deadline still use the old subject.
-    // The Applied guard restores the live target just like the actor poses.
-    if(now.script_mode && now.script_mode==was.script_mode && now.eye.id==was.eye.id &&
-       was.subject.id>=0 && was.subject.id==now.previous_subject && was.subject.id!=now.subject.id &&
+    // The upper field has already executed the movie cut. Until its
+    // deadline retain the previous eye and subject together. The Applied
+    // guard restores both endpoints and the optional draw-only aim.
+    if(now.script_mode && now.script_mode==was.script_mode && now.offset==was.offset &&
+       was.eye.id>=0 && was.eye.id==now.previous_eye &&
+       was.subject.id>=0 && was.subject.id==now.previous_subject &&
+       (was.eye.id!=now.eye.id || was.subject.id!=now.subject.id) &&
        was.script_clock<now.subject_clock && now.subject_clock<=now.script_clock &&
-       t<double(now.subject_clock-was.script_clock)/(now.script_clock-was.script_clock))
+       t<double(now.subject_clock-was.script_clock)/(now.script_clock-was.script_clock) &&
+       std::size_t(was.eye.id)<now.actors.size() && now.actors[was.eye.id].drawn) {
+        out.eye=was.eye;
         out.subject=was.subject;
+        const int clock=lerp_int(was.script_clock,now.script_clock,t);
+        auto previous=[&](const Track& a) {
+            return a.next>a.last && a.last<=clock && clock<=a.next?
+                a.at(clock):flight_math::fixed(was.actors[a.id].position);
+        };
+        // Until the cut, use the outgoing tracks where their deadlines
+        // cover the requested clock. The next order may already have
+        // changed the marker's speed or the subject's steering.
+        if(was.movie_marker) {
+            auto covers=[clock](const Track& a) {
+                return a.next>a.last && a.last<=clock && clock<=a.next;
+            };
+            if(covers(was.eye))
+                out.actors[was.eye.id].position=flight_math::world_vec(was.eye.at(clock));
+            if(covers(was.subject))out.draw_aim=was.subject.at(clock);
+        }
+        // A recycled camera marker can move to a distant location during
+        // the release. Its outgoing view still follows the previous track.
+        if(now.released_marker && std::size_t(was.eye.id)<was.actors.size()) {
+            auto& pose=out.actors[was.eye.id];
+            const auto& prior=was.actors[was.eye.id];
+            if(prior.drawn && prior.model==pose.model && spread(prior.position,pose.position)>teleport)
+                pose.position=flight_math::world_vec(previous(was.eye));
+        }
+        // A cut can retire its subject. Aim along the last known track
+        // without resurrecting it or falling back to its spawn.
+        const auto id=std::size_t(was.subject.id);
+        if(id<was.actors.size() && id<now.actors.size() && was.actors[id].drawn && !now.actors[id].drawn)
+            out.draw_aim=previous(was.subject);
+    } else if(now.movie_marker && now.script_mode==was.script_mode &&
+              now.eye.last==now.subject_clock && now.eye.next>now.eye.last &&
+              now.eye.velocity!=steering::Vector{} &&
+              was.eye.id==now.previous_eye && was.subject.id==now.previous_subject &&
+              (was.eye.id!=now.eye.id || was.subject.id!=now.subject.id) &&
+              was.script_clock<now.subject_clock && now.subject_clock<=now.script_clock &&
+              t>=double(now.subject_clock-was.script_clock)/(now.script_clock-was.script_clock)) {
+        // A moving camera can start at the cut. Follow its new segment
+        // immediately instead of blending from its earlier parked location.
+        const int clock=lerp_int(was.script_clock,now.script_clock,t);
+        auto& pose=out.actors.at(now.eye.id);
+        if(pose.drawn && clock<=now.eye.next)
+            pose.position=flight_math::world_vec(now.eye.at(clock));
+    }
 
     // A straight blend starts a stopped camera early or carries it past
     // its final key. Sample the two segments on the original script clock
@@ -390,6 +475,17 @@ FrameInterpolation::Snapshot FrameInterpolation::blend(const Snapshot& now,const
             auto& pose=out.actors[id];
             if(!old.drawn || !pose.drawn || old.model!=pose.model ||
                spread(old.position,now.actors[id].position)>teleport)return;
+            if(const auto body=a.across_body(b,clock)) {
+                pose.position=flight_math::world_vec(*body);
+                return;
+            }
+            // A chained MoveCamera can stop and leave the same point
+            // one tick later. There is no intermediate integer clock.
+            if(a.next>was.script_clock && b.last<=now.script_clock &&
+               b.last-a.next==1 && a.at(a.next)==b.position) {
+                pose.position=flight_math::world_vec((clock<b.last?a:b).at(clock));
+                return;
+            }
             // Steering can be one clock ahead of the field's script keys.
             const int join=std::min(a.next,std::max(b.last,now.script_clock));
             if(join<was.script_clock || a.at(join)!=b.at(join))return;

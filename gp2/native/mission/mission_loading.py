@@ -1,6 +1,5 @@
 """Prepare one catalogue, briefing, world or film for the live SDL player."""
 import argparse
-import fcntl
 import json
 import mmap
 import os
@@ -8,9 +7,10 @@ from pathlib import Path
 import signal
 import tempfile
 
+from import_lock import lock_exclusive
 from disc_assets import ROOT
 from campaign_storage import campaign_menu, prepare_world
-from pal_disc import DEFAULT_CUE, data_track
+from pal_disc import DEFAULT_CUE, data_track, validate_native_media
 from presentation_assets import read_xa
 from remaster_assets import write_pair, AudioPack
 
@@ -30,10 +30,10 @@ def prepare_voice(cue, menu, kind, number):
         return prefix.with_suffix('.txt')
     voice = prefix.with_suffix('.pcm')
     with prefix.with_suffix('.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_exclusive(lock)
         retail = voice.parent / "original" / voice.name
         if not voice.is_file() or not retail.is_file():
-            filename, channel, extent = json.loads(prefix.with_suffix('.json').read_text())
+            filename, channel, extent = json.loads(prefix.with_suffix('.json').read_text(encoding="utf-8"))
             with data_track(cue).open('rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as track:
                 original = read_xa(track, extent, channel)
                 pcm = AudioPack().speech(filename, channel, original)
@@ -66,6 +66,8 @@ def main():
     elif not 1 <= args.number <= {'story': 30, 'bonus': 15, 'movie': 8, 'attract': 4}[args.kind]:
         parser.error('mission outside the PAL catalogue')
     cue = Path(os.environ.get('WOJ_CUE', DEFAULT_CUE)).resolve()
+    if os.name == 'nt':
+        validate_native_media(cue)
     def cancel(*_):
         raise SystemExit(130)
     signal.signal(signal.SIGTERM, cancel)
@@ -85,10 +87,10 @@ def main():
     elif args.phase == 'briefing':
         base = args.menu / '.base'
         text = args.menu / 'briefings' / f'{args.kind}-{args.number}.txt'
-        if base.exists() and text.resolve().name == '.campaign-briefing':
+        if os.name != 'nt' and base.exists() and text.resolve().name == '.campaign-briefing':
             out = text
         else:
-            out = prepare_voice(cue, base.resolve() if base.exists() else args.menu, args.kind, args.number)
+            out = prepare_voice(cue, base.resolve() if os.name != 'nt' and base.exists() else args.menu, args.kind, args.number)
     else:
         from font_assets import prepare_fonts
         print('stage 0', flush=True)

@@ -655,6 +655,7 @@ struct Saved {
         glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);glGetTexEnviv(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,&env);glGetIntegerv(GL_DEPTH_FUNC,&depth_func);
         glGetFloatv(GL_ALPHA_TEST_REF,&alpha_ref);glGetFloatv(GL_POLYGON_OFFSET_FACTOR,&factor);glGetFloatv(GL_POLYGON_OFFSET_UNITS,&units);
         glGetFloatv(GL_FOG_COLOR,fog_colour);glGetFloatv(GL_CURRENT_COLOR,colour);
+        scene_gl::own_alpha(true);   // a mark fades by its alpha threshold
     }
     ~Saved() {
         auto set=[](GLenum cap,GLboolean on){if(on)scene_gl::enable(cap);else scene_gl::disable(cap);};
@@ -669,6 +670,7 @@ struct Saved {
         scene_gl::bind_texture(GL_TEXTURE_2D,GLuint(bound));
         set(GL_POLYGON_OFFSET_FILL,offset);set(GL_ALPHA_TEST,alpha);set(GL_CULL_FACE,cull);set(GL_LIGHTING,lighting);
         set(GL_FOG,fog);set(GL_TEXTURE_2D,texture);set(GL_BLEND,blend);
+        scene_gl::own_alpha(false);
     }
 };
 } // namespace

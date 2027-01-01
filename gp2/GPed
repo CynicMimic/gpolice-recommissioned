@@ -84,7 +84,7 @@ def main():
         import json
         from players import exec_player, verify_session
         record=verify_session(p,path.parent)
-        profile=json.loads((path.parent/"graphics.json").read_text())
+        profile=json.loads((path.parent/"graphics.json").read_text(encoding="utf-8"))
         def progress(name):
             (path.parent/name).touch(exist_ok=False)
         compile_project(p,stage,progress=progress)
@@ -98,6 +98,10 @@ def main():
             raise ValueError("Player changed during setup. Reopen GPed and retry.")
         print(f"GPed · {route.build.path.name} {route.build.digest[:12]} · "+message,flush=True)
         exec_player(record,cmd,env)
+    if os.name == "nt":
+        if a.ui == "gtk":
+            ap.error("Windows GPed requires the Qt workspace")
+        a.ui = "qt"
     if a.ui != "gtk":
         try:
             from PySide6 import QtWidgets, QtOpenGLWidgets  # noqa: F401

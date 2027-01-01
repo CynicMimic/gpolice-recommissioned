@@ -1,7 +1,9 @@
 #include "../../../shared/fullscreen.h"
 #include "session.hpp"
+#if !defined(_WIN32) || defined(GPED_WINDOWS_PLAYER)
 #include "gped_connections.hpp"
 #include "gped_session.hpp"
+#endif
 #include "gped_profile.hpp"
 #include "player_entry.hpp"
 #include "crash_log.hpp"
@@ -12,6 +14,7 @@
 #include "frame_queue.hpp"
 #include "fps_counter.hpp"
 #include "controls.hpp"
+#include "flight_events.hpp"
 #include "debug_tools.hpp"
 #include "main_menu.hpp"
 #include "../../../shared/subtitle_s1.h"
@@ -20,8 +23,10 @@
 #include "mission_loading.hpp"
 #include "loading_art.hpp"
 #include "presentation.hpp"
+#include "offscreen_device.hpp"
 #include <future>
 #include <atomic>
+#include "windows_platform.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -37,6 +42,24 @@ using namespace woj::mission;
 namespace fs=std::filesystem;
 namespace display=woj::display;
 namespace {
+fs::path native_executable() {
+#ifdef _WIN32
+    return gp::host::executable_path();
+#else
+    return fs::read_symlink("/proc/self/exe");
+#endif
+}
+fs::path native_launcher(const fs::path& executable) {
+#ifdef _WIN32
+    if(auto path=gp::host::environment_path(L"WOJ_LAUNCHER")) {
+        if(!path->is_absolute())throw std::runtime_error("WOJ_LAUNCHER must be absolute");
+        return *path;
+    }
+#else
+    if(const char* path=std::getenv("WOJ_LAUNCHER"))return fs::path(path);
+#endif
+    return executable.parent_path().parent_path()/"play";
+}
 // HD presentation (docs/GRAPHICS-SETUP.md#hd-presentation). The runtime
 // settings take what this system can show; the INI keeps the player's choice.
 // parsed: the settings were just read from the INI and hold the saved choice.
@@ -65,6 +88,7 @@ struct SDLGuard {
         // Set before SDL video initialization so GP2 groups separately from GP1.
         SDL_setenv("SDL_VIDEO_X11_WMCLASS","gpolice-woj",1);
         SDL_SetHint("SDL_APP_NAME","G-Police 2: Weapons of Justice");
+        if(flags & SDL_INIT_VIDEO)select_offscreen_software_device();
         if (SDL_Init(flags)!=0)
             throw std::runtime_error(SDL_GetError());
     }
@@ -106,13 +130,13 @@ std::vector<std::string> parse_options(int argc,char** argv,LaunchOptions& o) {
     auto check=[](const std::optional<std::string>& error) {if(error)throw std::runtime_error(*error);};
     for(;i<args.size();++i) {
         const auto& a=args[i];
-        if(a=="--config") {o.config=fs::path(value(a));o.no_config=false;}
+        if(a=="--config") {o.config=fs::u8path(value(a));o.no_config=false;}
         else if(a=="--pal-loading")o.pal_loading=true;
-        else if(a=="--load-save")o.load_save=fs::absolute(value(a));
+        else if(a=="--load-save")o.load_save=fs::absolute(fs::u8path(value(a)));
         else if(a=="--save-route")o.save_route=value(a);
         else if(a=="--menu-page")o.menu_page=value(a);
         else if(a=="--return-menu")o.return_menu=value(a);
-        else if(a=="--menu-assets")o.menu_assets=fs::absolute(value(a));
+        else if(a=="--menu-assets")o.menu_assets=fs::absolute(fs::u8path(value(a)));
         else if(a=="--campaign-state")o.campaign_state=value(a);
         else if(a=="--blur-mode")check(display::parse_blur_mode(value(a),o.overrides));
         else if(a=="--blur-intensity")check(display::parse_blur_intensity(value(a),o.overrides));
@@ -153,11 +177,11 @@ std::vector<std::string> parse_options(int argc,char** argv,LaunchOptions& o) {
         else if(a=="--shadow-softness")check(display::parse_shadow_softness(value(a),o.overrides));
         else if(a=="--bloom")check(display::parse_bloom(value(a),o.overrides));
         else if(a=="--bloom-strength")check(display::parse_bloom_strength(value(a),o.overrides));
-        else if(a=="--frame-log")o.frame_log=fs::absolute(fs::path(value(a)));
-        else if(a=="--controls-log")o.controls_log=fs::absolute(fs::path(value(a)));
-        else if(a=="--mission-inputs")o.mission_inputs=fs::absolute(fs::path(value(a)));
-        else if(a=="--mission-captures")o.mission_captures=fs::absolute(fs::path(value(a)));
-        else if(a=="--virtual-controller" || a=="--virtual-joystick") {o.virtual_controller=fs::absolute(fs::path(value(a)));o.virtual_raw=a=="--virtual-joystick";}
+        else if(a=="--frame-log")o.frame_log=fs::absolute(fs::u8path(value(a)));
+        else if(a=="--controls-log")o.controls_log=fs::absolute(fs::u8path(value(a)));
+        else if(a=="--mission-inputs")o.mission_inputs=fs::absolute(fs::u8path(value(a)));
+        else if(a=="--mission-captures")o.mission_captures=fs::absolute(fs::u8path(value(a)));
+        else if(a=="--virtual-controller" || a=="--virtual-joystick") {o.virtual_controller=fs::absolute(fs::u8path(value(a)));o.virtual_raw=a=="--virtual-joystick";}
         else break;
     }
     return {args.begin()+std::ptrdiff_t(i),args.end()};
@@ -174,7 +198,7 @@ class VirtualController {
 public:
     explicit VirtualController(const fs::path& path,bool raw=false):raw_(raw) {
         std::ifstream in(path);
-        if(!in)throw std::runtime_error("Cannot read the virtual controller script "+path.string());
+        if(!in)throw std::runtime_error("Cannot read the virtual controller script "+path.u8string());
         for(std::string line;std::getline(in,line);) {
             line=line.substr(0,line.find('#'));
             std::istringstream row(line);
@@ -263,7 +287,7 @@ private:
 
 void report_problems(const display::Loaded& loaded) {
     for(const auto& p:loaded.parsed.problems)
-        std::cerr<<"[display] "<<loaded.path.string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
+        std::cerr<<"[display] "<<loaded.path.u8string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
 }
 // Mouse, keyboard and controller settings from the same file (docs/CONTROLS.md).
 struct LaunchControls { woj::controls::Settings settings=woj::controls::defaults(); fs::path controller_db, config; };
@@ -272,7 +296,7 @@ LaunchControls read_controls(const display::Loaded& loaded) {
     if(loaded.source==display::Source::builtin)return out;
     const auto parsed=woj::controls::parse(loaded.text);
     for(const auto& p:parsed.problems)
-        std::cerr<<"[controls] "<<loaded.path.string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
+        std::cerr<<"[controls] "<<loaded.path.u8string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
     out.settings=parsed.settings;
     out.config=loaded.path;
     // An SDL mapping file beside the INI adds controllers SDL does not know, as in the first game.
@@ -287,14 +311,14 @@ void configure_subtitles(const display::Settings& s) {
 display::Settings launch_settings(const LaunchOptions& o,LaunchControls* controls,const std::string& mode) {
     const auto loaded=display::load(o.config,o.no_config?display::LoadMode::builtin:display::LoadMode::launch);
     if(loaded.source==display::Source::builtin)std::cerr<<"[display] settings: built-in defaults (no configuration file)\n";
-    else std::cerr<<"[display] settings: "<<loaded.path.string()
+    else std::cerr<<"[display] settings: "<<loaded.path.u8string()
                   <<(loaded.source==display::Source::created?" (created from the template)":"")<<'\n';
     report_problems(loaded);
     auto settings=loaded.settings;
     display::apply(settings,o.overrides);
     configure_subtitles(settings);
-    install_crash_log(loaded.path.empty()?fs::path{}:loaded.path.parent_path()/(loaded.path.filename().string()+".crash.log"));
-    crash_launch(mode+" route="+(o.save_route.empty()?"unspecified":o.save_route)+" config="+(loaded.path.empty()?"built-in":loaded.path.filename().string())
+    install_crash_log(crash_log_path(loaded.path));
+    crash_launch(mode+" route="+(o.save_route.empty()?"unspecified":o.save_route)+" config="+(loaded.path.empty()?"built-in":loaded.path.filename().u8string())
                  +" load_save="+(o.load_save?"yes":"no")+"\nsettings="+display::describe(settings));
     select_opengl_version(settings.opengl_version);
     std::cerr<<"[display] requested: "<<display::describe(settings)<<(o.overrides.any()?" (with session options)":"")<<'\n';
@@ -316,17 +340,17 @@ int check_config(const LaunchOptions& o) {
         return 2;
     }
     if(loaded.source==display::Source::builtin) {
-        std::cout<<(loaded.path.empty()?std::string("No configuration file"):loaded.path.string()+" does not exist")
+        std::cout<<(loaded.path.empty()?std::string("No configuration file"):loaded.path.u8string()+" does not exist")
                  <<"; the game uses built-in defaults: "<<display::describe(loaded.settings)<<'\n';
         return 0;
     }
     for(const auto& p:loaded.parsed.problems)
-        std::cout<<loaded.path.string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
+        std::cout<<loaded.path.u8string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
     const auto controls=woj::controls::parse(loaded.text);
     for(const auto& p:controls.problems)
-        std::cout<<loaded.path.string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
-    std::cout<<loaded.path.string()<<": "<<display::describe(loaded.settings)<<'\n';
-    std::cout<<loaded.path.string()<<": controls: "<<woj::controls::describe(controls.settings)<<'\n';
+        std::cout<<loaded.path.u8string()<<(p.line?":"+std::to_string(p.line):std::string())<<": "<<p.message<<'\n';
+    std::cout<<loaded.path.u8string()<<": "<<display::describe(loaded.settings)<<'\n';
+    std::cout<<loaded.path.u8string()<<": controls: "<<woj::controls::describe(controls.settings)<<'\n';
     return loaded.parsed.problems.empty() && controls.problems.empty()?0:2;
 }
 
@@ -335,7 +359,7 @@ int list_modes(const LaunchOptions& o) {
     auto settings=loaded.settings;
     display::apply(settings,o.overrides);
     SDLGuard sdl(SDL_INIT_VIDEO);
-    std::cout<<"Settings: "<<(loaded.path.empty()?std::string("built-in defaults"):loaded.path.string()+
+    std::cout<<"Settings: "<<(loaded.path.empty()?std::string("built-in defaults"):loaded.path.u8string()+
                (loaded.source==display::Source::builtin?" (not created yet; defaults shown)":""))<<'\n'
              <<"Current: "<<display::describe(settings)<<'\n'
              <<"Video driver: "<<SDL_GetCurrentVideoDriver()<<'\n';
@@ -349,10 +373,11 @@ int set_display(const LaunchOptions& o) {
     if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --effects, --blur-mode, --blur-intensity, --bloom, --bloom-strength, --shadows, --shadow-distance or --shadow-opacity");
     const auto loaded=display::load(o.config);
     report_problems(loaded);
-    if(!loaded.parsed.supported)throw std::runtime_error(loaded.path.string()+" uses a newer schema; it was not changed");
+    if(!loaded.parsed.supported)throw std::runtime_error(loaded.path.u8string()+" uses a newer schema; it was not changed");
     auto settings=loaded.settings;
     display::apply(settings,o.overrides);
     if(settings.resolution==display::ResolutionMode::fixed && settings.fullscreen) {
+        select_offscreen_software_device();
         if(SDL_Init(SDL_INIT_VIDEO)==0) {
             const auto list=display::modes_for(settings.monitor);
             const bool offered=list.offers(settings.width,settings.height);
@@ -366,10 +391,10 @@ int set_display(const LaunchOptions& o) {
     auto changes=display::changes_for(o.overrides);
     // Desktop keeps the last fixed size, so only the mode key changes.
     const auto text=display::apply_changes(loaded.text,changes);
-    if(text==loaded.text) {std::cout<<"Unchanged "<<loaded.path.string()<<": "<<display::describe(settings)<<'\n';return 0;}
+    if(text==loaded.text) {std::cout<<"Unchanged "<<loaded.path.u8string()<<": "<<display::describe(settings)<<'\n';return 0;}
     display::save_text(loaded.path,loaded.text,text);
     const auto check=display::parse(text);
-    std::cout<<"Saved "<<loaded.path.string()<<": "<<display::describe(check.settings)<<'\n';
+    std::cout<<"Saved "<<loaded.path.u8string()<<": "<<display::describe(check.settings)<<'\n';
     return 0;
 }
 
@@ -389,7 +414,7 @@ struct MissionInput {
         char name[32];std::snprintf(name,sizeof name,"%s-%02d.pad",kind.c_str(),number);
         const auto path=*dir/name;
         std::error_code ec;if(!fs::exists(path,ec))return std::nullopt;
-        std::ifstream in(path);if(!in)throw std::runtime_error("Cannot read mission input "+path.string());
+        std::ifstream in(path);if(!in)throw std::runtime_error("Cannot read mission input "+path.u8string());
         MissionInput m;m.source=path;
         for(std::string line;std::getline(in,line);) {
             line=line.substr(0,line.find('#'));
@@ -397,25 +422,24 @@ struct MissionInput {
             if(op=="run") {
                 int count=0;unsigned pad=0;
                 if(!(row>>count>>std::hex>>pad) || row>>extra || count<1 || count>1000000 || pad>0x3fff)
-                    throw std::runtime_error("Invalid mission input line in "+path.string()+": "+line);
+                    throw std::runtime_error("Invalid mission input line in "+path.u8string()+": "+line);
                 m.pads.insert(m.pads.end(),std::size_t(count),pad);
             } else if(op=="snap") {
-                std::string snap;if(!(row>>snap) || row>>extra)throw std::runtime_error("Invalid snapshot in "+path.string());
+                std::string snap;if(!(row>>snap) || row>>extra)throw std::runtime_error("Invalid snapshot in "+path.u8string());
                 m.snaps.emplace_back(m.pads.size(),snap);
             } else if(op=="start") {
-                std::string where;if(!(row>>where) || row>>extra || (where!="flight" && where!="briefing"))throw std::runtime_error("Use 'start flight' or 'start briefing' in "+path.string());
+                std::string where;if(!(row>>where) || row>>extra || (where!="flight" && where!="briefing"))throw std::runtime_error("Use 'start flight' or 'start briefing' in "+path.u8string());
                 m.from_flight=where=="flight";
             } else if(op=="blend")continue;
-            else throw std::runtime_error("Unknown mission input command "+op+" in "+path.string());
+            else throw std::runtime_error("Unknown mission input command "+op+" in "+path.u8string());
         }
-        if(m.pads.empty() || (!m.from_flight && !(m.pads.front()&1)))throw std::runtime_error("Mission input must start with a Cross (deploy) field: "+path.string());
+        if(m.pads.empty() || (!m.from_flight && !(m.pads.front()&1)))throw std::runtime_error("Mission input must start with a Cross (deploy) field: "+path.u8string());
         return m;
     }
 };
 
 fs::path launcher_path() {
-    if(const char* path=std::getenv("WOJ_LAUNCHER"))return path;
-    return fs::read_symlink("/proc/self/exe").parent_path().parent_path()/"play";
+    return native_launcher(native_executable());
 }
 
 // A menu or tool can request the next world from inside a field callback.
@@ -864,7 +888,7 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
         std::cerr<<"[loading] briefing "<<category<<" "<<index<<'\n';
         const auto file=prepare_selection(launcher,catalogue,"briefing",category,index,[&](int stage){loading.service(stage);});
         const auto name=category+"-"+std::to_string(index)+".txt";
-        auto text=display::read_text(catalogue/"briefings"/name);
+        auto text=display::read_text(catalogue/"briefings"/fs::u8path(name));
         voice=file.extension()==".pcm"?file:fs::path{};
         if(s1_enabled())audio.subtitle_story(category=="story"?index:0);
         menu->begin(text,category,index);kind=category;number=index;
@@ -908,8 +932,8 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
     while(world.empty()) {
         if(ticks%25==0)crash_activity("frontend page="+menu->state()+" route="+kind+"-"+std::to_string(number)+" field="+std::to_string(ticks));
         crash_operation("frontend");
-        if(!pump(window,&renderer,&controls,menu.get()))throw WindowClosed{};
         if(pad)pad->field(ticks);
+        if(!pump(window,&renderer,&controls,menu.get()))throw WindowClosed{};
         const auto nav=controls.navigation();
         const auto in=controls.field(woj::controls::Context::menu,SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS);
         if(music!=menu->music() || revision!=menu->music_revision()) {
@@ -955,21 +979,21 @@ int run(int argc,char** argv) {
     frame_parts::configure();
     const auto arg=[&](std::size_t i){return i<args.size()?args[i]:std::string();};
     if(arg(0)=="--inspect-save" && args.size()==2) {
-        const auto save=woj::debug::read_save(args[1]);
+        const auto save=woj::debug::read_save(fs::u8path(args[1]));
         std::cout<<(save.next_mission()==31?"menu credits":"story "+std::to_string(save.next_mission()))<<'\n';return 0;
     }
     if(arg(0)=="--validate-save-assets" && args.size()==3) {
-        validate_save_assets(woj::debug::read_save(args[1]),args[2]);
+        validate_save_assets(woj::debug::read_save(fs::u8path(args[1])),fs::u8path(args[2]));
         return 0;
     }
     if(arg(0)=="--check-config" && args.size()<=2) {
-        if(args.size()==2)options.config=fs::path(args[1]),options.no_config=false;
+        if(args.size()==2)options.config=fs::u8path(args[1]),options.no_config=false;
         return check_config(options);
     }
     if(arg(0)=="--display-modes" && args.size()==1) return list_modes(options);
     if(arg(0)=="--set-display" && args.size()==1) return set_display(options);
     if (args.size()==2 && arg(0)=="--check-placed") {
-        const auto source=load_mission_files(args[1]);
+        const auto source=load_mission_files(fs::u8path(args[1]));
         const Scenario s(source.script,source.objectives,source.profiles);
         for(const auto& a:s.actors) if(a.actor_class==6) {
             std::cout<<a.id<<' '<<a.model<<' '<<a.max_hull<<' '<<a.hull<<' '
@@ -979,7 +1003,7 @@ int run(int argc,char** argv) {
         return 0;
     }
     if (args.size()==2 && arg(0)=="--check-scenario") {
-        auto source=load_mission_files(args[1]);
+        auto source=load_mission_files(fs::u8path(args[1]));
         Scenario scenario(source.script,source.objectives,source.profiles);
         const auto at=scenario.actors.at(scenario.player_id).position;
         for (int f=0;f<100;++f) scenario.tick(.02,at);
@@ -987,7 +1011,7 @@ int run(int argc,char** argv) {
         return 0;
     }
     if (args.size()==2 && arg(0)=="--check-world") {
-        const auto world=load_world(args[1]);
+        const auto world=load_world(fs::u8path(args[1]));
         std::size_t triangles=0;
         for (const auto& region:world.regions) triangles+=region.geometry.vertices.size()/3;
         // Disc materials only; bundled cockpit completion textures are counted separately.
@@ -998,7 +1022,7 @@ int run(int argc,char** argv) {
         return 0;
     }
     if (args.size()==2 && arg(0)=="--check-script") {
-        std::ifstream input(args[1],std::ios::binary);
+        std::ifstream input(fs::u8path(args[1]),std::ios::binary);
         if (!input) throw std::runtime_error("Cannot read PAL mission script");
         MissionBytes bytes{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
         const auto program=decode_program(bytes);
@@ -1082,7 +1106,7 @@ void scripted_movie(int number,PlayerDisplay display,MissionAudio& audio,const f
         launch.parent_audio=&audio;
         if(prepared && prepared->world.valid())launch.prepared_world=&prepared->world;
         run_world({window,monitor,controls,config,movie_settings,attract?ticks:nullptr,attract?trace:nullptr},
-                  movie,{dir.string(),"flight","",""},
+                  movie,{dir.u8string(),"flight","",""},
                   profile,loading,launch);
     } catch(const std::exception& e) {
         std::cerr<<"[movie] Could not play scripted "<<kind<<" "<<number<<": "<<e.what()<<"; returning to game\n";
@@ -1094,11 +1118,11 @@ void scripted_movie(int number,PlayerDisplay display,MissionAudio& audio,const f
 // The campaign dispatcher above is never entered by gped-player.
 int run_flight(LaunchOptions& options,std::vector<std::string>& args,const std::string& custom_world) {
     const bool custom=!custom_world.empty();
-    fs::path assets=args[0];
+    fs::path assets=fs::u8path(args[0]);
     std::optional<woj::debug::SavedGame> loaded_save;
     LaunchControls control_config;
-    auto settings=launch_settings(options,&control_config,args[1]+" assets="+assets.filename().string());
-    crash_activity("launch mode="+args[1]+" route="+options.save_route+" assets="+assets.filename().string());
+    auto settings=launch_settings(options,&control_config,args[1]+" assets="+assets.filename().u8string());
+    crash_activity("launch mode="+args[1]+" route="+options.save_route+" assets="+assets.filename().u8string());
     if(!custom && options.load_save) {
         if(!args[2].empty())throw std::runtime_error("Load game cannot be combined with a verification replay");
         loaded_save=woj::debug::read_save(*options.load_save);
@@ -1138,15 +1162,15 @@ int run_flight(LaunchOptions& options,std::vector<std::string>& args,const std::
     {
         std::error_code ec;
         if(!control_config.controller_db.empty() && fs::exists(control_config.controller_db,ec)) {
-            const int added=SDL_GameControllerAddMappingsFromFile(control_config.controller_db.string().c_str());
-            std::cerr<<"[controls] "<<control_config.controller_db.string()<<": "
+            const int added=SDL_GameControllerAddMappingsFromFile(control_config.controller_db.u8string().c_str());
+            std::cerr<<"[controls] "<<control_config.controller_db.u8string()<<": "
                      <<(added<0?std::string("cannot read: ")+SDL_GetError():std::to_string(added)+" controller mappings")<<'\n';
         }
     }
     std::unique_ptr<VirtualController> virtual_pad;
     if(options.virtual_controller) {
         virtual_pad=std::make_unique<VirtualController>(*options.virtual_controller,options.virtual_raw);
-        std::cerr<<"[controls] virtual controller script: "<<options.virtual_controller->string()<<'\n';
+        std::cerr<<"[controls] virtual controller script: "<<options.virtual_controller->u8string()<<'\n';
     }
     woj::controls::Controls controls(control_config.settings,window.get());
     for(const auto& note:controls.take_notes())std::cerr<<"[controls] "<<note<<'\n';
@@ -1154,9 +1178,9 @@ int run_flight(LaunchOptions& options,std::vector<std::string>& args,const std::
     std::unique_ptr<std::ofstream> controls_log;
     if(options.controls_log) {
         controls_log=std::make_unique<std::ofstream>(*options.controls_log);
-        if(!*controls_log)throw std::runtime_error("Cannot write the controls log "+options.controls_log->string());
+        if(!*controls_log)throw std::runtime_error("Cannot write the controls log "+options.controls_log->u8string());
         *controls_log<<"field,screen,device,actions,pad,mouse_dx,mouse_dy,wheel,stick_yaw,stick_pitch,look_yaw,look_pitch,captured,yaw_degrees,pitch_degrees,speed,cannon,secondary_slot,secondary_amount,pointer,hover,click,vehicle,debug,journal,x,y,z,tick,mission_clock,elapsed_fields,objectives,entry\n";
-        std::cerr<<"[controls] controls log: "<<options.controls_log->string()<<'\n';
+        std::cerr<<"[controls] controls log: "<<options.controls_log->u8string()<<'\n';
     }
     woj::campaign::Profile campaign=options.campaign_state.empty()?woj::campaign::Profile{}:woj::campaign::decode(options.campaign_state);
     if(loaded_save)campaign=loaded_save->effective_profile();
@@ -1171,7 +1195,7 @@ int run_flight(LaunchOptions& options,std::vector<std::string>& args,const std::
     Monitor monitor(options.camera,settings.crt);
     if(!custom && args[0]=="--video") {
         crash_operation("movie");
-        int result=play_video(args[1],window,monitor,controls,settings,args[2],args[3]);
+        int result=play_video(fs::u8path(args[1]),window,monitor,controls,settings,fs::u8path(args[2]),fs::u8path(args[3]));
         if(options.return_menu.empty())return 0;
         while(result==0 && options.return_menu.rfind("boot:",0)==0) {
             const int number=std::stoi(options.return_menu.substr(5));
@@ -1199,7 +1223,7 @@ int run_flight(LaunchOptions& options,std::vector<std::string>& args,const std::
             catalogue_ready=true;
             args[1]="flight";
         }
-        args[0]=assets.string();
+        args[0]=assets.u8string();
         auto route=run_world({window,monitor,controls,control_config,settings,&ticks,controls_log.get()},options,args,campaign,loading,
                              {custom_world,loaded_save?&*loaded_save:nullptr,deferred,from_review,virtual_pad.get()});
         if(!route)return 0;
@@ -1226,14 +1250,14 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
     const bool embedded=parent_audio!=nullptr;
     std::optional<NextRoute> route;
     const bool custom=!custom_world.empty();
-    const fs::path assets=args[0];
+    const fs::path assets=fs::u8path(args[0]);
     std::optional<MissionInput> mission_input;
     if(from_review) {
         const auto split=options.save_route.find(':');
         mission_input=MissionInput::open(options.mission_inputs,options.save_route.substr(0,split),std::stoi(options.save_route.substr(split+1)));
     }
     const bool play_entry=from_review && !mission_input;
-    crash_activity("loading world route="+options.save_route+" assets="+assets.filename().string());
+    crash_activity("loading world route="+options.save_route+" assets="+assets.filename().u8string());
     crash_operation("world loading");
     auto read_world=[&]{return load_world(assets/"world.bin");};
     auto world=[&]{
@@ -1245,13 +1269,21 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
     if(custom && custom_world!=(world.sky.stars.empty()?"City":"Orbital"))
         throw std::runtime_error("GPed world does not match its session. Rebuild the map.");
     loading.service(10);
-    crash_activity("loading mission audio assets="+assets.filename().string());
+    crash_activity("loading mission audio assets="+assets.filename().u8string());
     crash_operation("mission audio loading");
     MissionAudio audio(assets/"audio",settings.remastered_sound,parent_audio);
     audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     // GPed writes these per-run preferences beside the compiled combined map.
     // Never apply them to a campaign, or read them from portable map JSON.
+#ifdef _WIN32
+    #ifdef GPED_WINDOWS_PLAYER
+    const auto map=custom?map_profile(assets,settings):MapProfile{view_range(settings),1,0};
+#else
+    const MapProfile map{view_range(settings),1,0};
+#endif
+#else
     const auto map=map_profile(assets,settings);
+#endif
     auto range_for_play=map.range;
     const int animation_step=map.step,flare=map.flare;
     loading.service(11);
@@ -1340,7 +1372,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
                  <<" orbital scenery groups ("<<pieces<<" pieces) here change with distance"<<(world.sky.stars.empty()?" (a city: none)":"")<<'\n';
     }
     loading.service(13);
-    crash_activity("creating mission session assets="+assets.filename().string());
+    crash_activity("creating mission session assets="+assets.filename().u8string());
     crash_operation("session construction");
     auto create_session=[&]{return std::make_unique<Session>(world,assets,audio,from_review || loaded_save || args[1]=="briefing",
         civilians,range_for_play.fade,settings.traffic_density,campaign.difficulty,play_entry);};
@@ -1403,7 +1435,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
     if (!args[2].empty()) {
         renderer.set_screen_offset(settings.screen_x,settings.screen_y);
         crash_operation("replay");
-        replay(args[2],args[3],s,renderer,window,settings,audio);
+        replay(fs::u8path(args[2]),fs::u8path(args[3]),s,renderer,window,settings,audio);
         if(!options.replay_to_menu)return {};
         s.set_civilian_collisions(settings.civilian_ship_collisions && !s.scenario.cinematic);
         log_civilian_collisions();
@@ -1505,7 +1537,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
         if(controls_log)controls_log->flush();
         route=NextRoute{m.kind,m.number,std::string_view(m.kind)=="menu"?"credits":"root"};
     };
-    const auto mission_key=(assets.filename().empty()?assets.parent_path():assets).filename().string();
+    const auto mission_key=(assets.filename().empty()?assets.parent_path():assets).filename().u8string();
     woj::debug::DebugTools tools(control_config.settings,s,audio,mission_key,settings.fov_degrees,debug_host);
     if(!from_review)mission_input=MissionInput::open(options.mission_inputs,debug_host.kind,debug_host.number);
     FrameInterpolation blend;
@@ -1526,7 +1558,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
             mission_input->active=true;
             if(mission_input->from_flight) {PlayerInput start;start.confirm=true;s.field(start);}
             else {mission_input->last=mission_input->pads[0];s.field(mission_input->pads[0]);mission_input->next=1;}
-            std::cerr<<"[mission-input] "<<mission_input->source.string()<<": "<<mission_input->pads.size()<<" fields from deployment\n";
+            std::cerr<<"[mission-input] "<<mission_input->source.u8string()<<": "<<mission_input->pads.size()<<" fields from deployment\n";
         } else {PlayerInput start;start.confirm=true;s.field(start);}
         controls.rearm();
     };
@@ -1548,7 +1580,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
         menu_host.launch=[&](const std::string& kind,int number,const std::string& page) {
             controls.rumble(0,0);
             if(kind=="deploy") {start_flight();return;}
-            if(kind=="menu") {return_to_menu(page);return;}
+            if(kind=="menu") {return_to_menu(page.empty()?options.return_menu:page);return;}
             if(kind=="story" && number==31) {return_to_menu("credits");return;}
             if(kind=="movie" || kind=="attract") {
                 frontend_movie(number,page,options,display,audio,*menu,menu_music,kind=="attract");
@@ -1601,9 +1633,9 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
     if(settings.show_fps)std::cerr<<"[frame-rate] FPS counter on ([Overlay] ShowFPS)\n";
     std::unique_ptr<FrameLog> frame_log;
     if(options.frame_log) {
-        frame_log=std::make_unique<FrameLog>(options.frame_log->string());
-        if(!frame_log->good())throw std::runtime_error("Cannot write the frame log "+options.frame_log->string());
-        std::cerr<<"[frame-rate] frame log: "<<options.frame_log->string()<<'\n';
+        frame_log=std::make_unique<FrameLog>(*options.frame_log);
+        if(!frame_log->good())throw std::runtime_error("Cannot write the frame log "+options.frame_log->u8string());
+        std::cerr<<"[frame-rate] frame log: "<<options.frame_log->u8string()<<'\n';
     }
     woj::frontend::Blur frontend_blur;
     Screen blur_screen=s.panel.screen;int blur_view=s.flight.view_mode;bool blur_free_camera=tools.camera_active();
@@ -1664,7 +1696,22 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
     bool quit=false;
     bool captured_entry=false;
     const bool attract_playback=fs::exists(assets/"attract");
-    const char* editor_state_path=std::getenv("GPED_PLAYTEST_STATE");
+    const bool automatic_return=s.scenario.cinematic && (embedded || !options.return_menu.empty());
+    auto leave_movie=[&]() -> std::optional<NextRoute> {
+        std::cerr<<(attract_playback?"[attract] Scene":"[movie] Scene")<<" ends at field "<<s.fields<<", clock "<<s.scenario.source_clock()<<": "
+                 <<(s.panel.screen!=Screen::result?"player input":s.scenario.result==MissionResult::success?"scripted success":
+                    s.scenario.result==MissionResult::failure?"scripted failure":"scripted end")<<'\n';
+        if(embedded)return {};
+        return NextRoute{"menu",0,options.return_menu};
+    };
+    // GPed's live mission state during F5. A reader can hold the file for a
+    // moment on Windows; the state is then written again ten fields later.
+#ifdef _WIN32
+    const auto editor_state_path=gp::host::environment_path(L"GPED_PLAYTEST_STATE");
+#else
+    std::optional<fs::path> editor_state_path;
+    if(const char* path=std::getenv("GPED_PLAYTEST_STATE"))editor_state_path=fs::path(path);
+#endif
     std::string previous_editor_state;
     while (!quit && pump(window,&renderer,&controls,menu.get())) {
         if(graphics_pacing_changed) {choose_rate(false);graphics_pacing_changed=false;}
@@ -1687,7 +1734,13 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
             do {
                 field_late=std::max(field_late,std::chrono::duration<double>(now-next).count());
                 if(smooth || settings.blur_mode==display::BlurMode::remastered)blend.before_field(s,settings.blur_mode==display::BlurMode::remastered);
-                if(virtual_pad)virtual_pad->field(fields_run);
+                if(virtual_pad) {
+                    // A virtual update changes both polled state and the SDL event queue.
+                    // Consume its events on this field, including catch-up fields. Otherwise
+                    // the next frame can latch a press again after its scripted release.
+                    virtual_pad->field(fields_run);
+                    if(!pump(window,&renderer,&controls,menu.get())) {quit=true;break;}
+                }
                 const bool focused=(SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS)!=0;
                 const auto screen=s.panel.screen;
                 crash_operation("input");
@@ -1726,8 +1779,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
                         in=recorded;pointer_visible=false;
                     }
                 }
-                const int prior_hull=s.scenario.player_id>=0?s.scenario.actors.at(s.scenario.player_id).hull:0;
-                const int prior_primary=s.flight.primary_shots,prior_secondary=s.flight.secondary_shots;
+                const woj::controls::FlightEvents feedback(s.scenario,s.flight);
                 // Debug tools, quitting and the session field (debug_tools.cpp).
                 if(menu && menu->active() && menu->state()=="debrief0" && s.scenario.result==MissionResult::failure &&
                    (controls.pressed(woj::controls::QuickLoad) || in.load_game)) {
@@ -1749,13 +1801,9 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
                     s.panel.frontend=menu->view(controls);
                 } else {
                     const bool attract_input=attract_playback && (navigation.step || navigation.adjust || navigation.wheel || controls.trace().keys);
-                    if(s.scenario.cinematic && (embedded || !options.return_menu.empty()) && (in.player.confirm || in.player.back || in.player.pause || in.click || attract_input || s.panel.screen==Screen::result)) {
-                        std::cerr<<(attract_playback?"[attract] Scene":"[movie] Scene")<<" ends at field "<<s.fields<<", clock "<<s.scenario.source_clock()<<": "
-                                 <<(s.panel.screen!=Screen::result?"player input":s.scenario.result==MissionResult::success?"scripted success":
-                                    s.scenario.result==MissionResult::failure?"scripted failure":"scripted end")<<'\n';
-                        if(embedded)return {};
-                        return NextRoute{"menu",0,options.return_menu};
-                    }
+                    if(automatic_return && (in.player.confirm || in.player.back || in.player.pause ||
+                                            in.click || attract_input || s.panel.screen==Screen::result))
+                        return leave_movie();
                     const auto action=tools.field(controls,in,navigation,renderer,focused);
                     if(route) {++fields_run;return route;}
                     if(action.quit) {
@@ -1773,13 +1821,21 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
                             preparation.reset();
                         }
                     }
+                    bool secret_mission=false;
                     if(live && !custom && !campaign_completed && s.panel.screen==Screen::result && s.scenario.result==MissionResult::success && !s.scenario.cinematic) {
-                        if(debug_host.kind=="story") {campaign.record_story(debug_host.number,s.performance());campaign.complete_story(debug_host.number,s.scenario.flag(33));}
+                        if(debug_host.kind=="story") {
+                            const auto missions=campaign.database[2];
+                            campaign.record_story(debug_host.number,s.performance());
+                            campaign.complete_story(debug_host.number,s.scenario.flag(33));
+                            // FRONT 80077220 checks the Missions mask after all rewards.
+                            secret_mission=(campaign.database[2]&~missions)!=0;
+                        }
                         else if(debug_host.kind=="bonus")campaign.complete_bonus(debug_host.number);
                         campaign_completed=true;
                     }
-                    if(live && menu && !options.return_menu.empty() && s.panel.screen==Screen::result && !s.scenario.cinematic) {
-                        if(debug_host.kind=="bonus")return_to_menu(options.return_menu);
+                    if(live && menu && !options.return_menu.empty() && s.panel.screen==Screen::result && !s.scenario.cinematic &&
+                       (debug_host.kind=="story" || debug_host.kind=="bonus")) {
+                        // FRONT 80077220 opens the statistics page for both. Only story results play intermission movies.
                         if(debug_host.kind=="story") {
                             const bool no_failed=std::none_of(s.scenario.objective.begin(),s.scenario.objective.end(),[](auto o){return o==ObjectiveState::failed;});
                             const int movie=s.scenario.result==MissionResult::success?woj::campaign::intermission_movie(debug_host.number,no_failed):0;
@@ -1788,19 +1844,18 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
                                 next=next_frame=now=Clock::now();
                                 blend.reset();pacer.reset();
                             }
-                            preparation.reset();
-                            audio.silence();menu_music=-999;menu->begin_debrief(s,debug_host.kind,debug_host.number);controls.rearm();
                         }
+                        preparation.reset();
+                        audio.silence();menu_music=-999;menu->begin_debrief(s,debug_host.kind,debug_host.number,secret_mission);controls.rearm();
                     }
                     if((screen==Screen::pause || screen==Screen::result) && s.panel.screen==Screen::flight)campaign_completed=false;
                 }
-                // PC haptic adaptation: only actual shot counters or lost hull
-                // trigger a pulse; menu/focus transitions stop both motors.
-                if(!focused || (menu && menu->active()) || s.panel.screen!=Screen::flight || s.scenario.cinematic)
+                // Preserve impact and secondary priority on simultaneous events.
+                if(!focused || (menu && menu->active()) || screen!=Screen::flight ||
+                   s.panel.screen!=Screen::flight || s.scenario.cinematic || feedback.player!=s.scenario.player_id ||
+                   tools.playing_demo() || tools.rebuilding() || (mission_input && mission_input->active))
                     controls.rumble(0,0);
-                else if(s.scenario.player_id>=0 && s.scenario.actors.at(s.scenario.player_id).hull<prior_hull)controls.rumble(50000,150);
-                else if(s.flight.secondary_shots>prior_secondary)controls.rumble(30000,100);
-                else if(s.flight.primary_shots>prior_primary)controls.rumble(14000,45);
+                else controls.feedback(feedback.after(s.scenario,s.flight));
                 for(const auto& note:tools.take_notes())std::cerr<<"[debug] "<<note<<'\n';
                 if(mission_input && mission_input->next_snap<mission_input->snaps.size() && (mission_input->active || mission_input->next>0)
                    && mission_input->snaps[mission_input->next_snap].first<=mission_input->next)
@@ -1830,13 +1885,19 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
                     s.scenario.editor_state(state);
                     const auto current=state.str();
                     if(current!=previous_editor_state) {
-                        const std::string pending=std::string(editor_state_path)+".tmp";
-                        std::ofstream stream(pending);stream<<current;stream.close();
-                        if(stream && std::rename(pending.c_str(),editor_state_path)==0)
-                            previous_editor_state=current;
+                        auto pending=*editor_state_path;pending+=".tmp";
+                        std::ofstream stream(pending,std::ios::binary);stream<<current;stream.close();
+                        std::error_code ec;
+                        if(stream) {
+                            fs::rename(pending,*editor_state_path,ec);
+                            if(!ec)previous_editor_state=current;
+                        }
                     }
                 }
                 ++fields_run;
+                // A scripted end can arrive during this field. Return before
+                // the standalone movie's replay panel reaches the next swap.
+                if(automatic_return && s.panel.screen==Screen::result)return leave_movie();
                 next+=step;
                 // The window may have moved to a display with another refresh rate.
                 if(!(fields_run%50)) if(const int r=refresh_rate();r!=refresh) {
@@ -1966,6 +2027,7 @@ std::optional<NextRoute> run_world(PlayerDisplay display,LaunchOptions& options,
     s.report(std::cout);return {};
 }
 }
+#if !defined(_WIN32) || defined(GPED_WINDOWS_PLAYER)
 namespace {
 bool player_query(int argc,char** argv,bool custom) {
     if(argc==2 && std::string_view(argv[1])=="--gped-capabilities") {
@@ -1987,8 +2049,10 @@ bool player_query(int argc,char** argv,bool custom) {
 int woj::mission::custom_entry(int argc,char** argv) {
     if(player_query(argc,argv,true))return 0;
     try {
-        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(argv[2]);
+        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(fs::u8path(argv[2]));
+#ifndef _WIN32
         if(argc>1 && std::string_view(argv[1])=="--gped-preview")return live_preview(argc,argv);
+#endif
         // Only the private launch shape and bounded verification options.
         // Check the raw arguments before the general parser can interpret them.
         int i=1;
@@ -1999,12 +2063,15 @@ int woj::mission::custom_entry(int argc,char** argv) {
                flag=="--controls-log" || flag=="--frame-log") {++i;continue;}
             throw std::runtime_error("Unsupported GPed option. Use F5 in GPed.");
         }
-        if(i!=argc-4 || std::string_view(argv[i+1])!="flight" || argv[i][0]!='/')
+        if(i!=argc-4 || std::string_view(argv[i+1])!="flight" || !fs::u8path(argv[i]).is_absolute())
             throw std::runtime_error("Use F5 in GPed to start a custom mission.");
         LaunchOptions options;
         auto args=parse_options(argc,argv,options);
         if(!options.config || args.size()!=4)throw std::runtime_error("Missing private GPed configuration");
-        const auto kind=check_gped_session(args[0],*options.config);
+#ifdef _WIN32
+        s1_init();
+#endif
+        const auto kind=check_gped_session(fs::u8path(args[0]),*options.config);
         frame_parts::configure();
         return run_flight(options,args,kind);
     }
@@ -2012,10 +2079,16 @@ int woj::mission::custom_entry(int argc,char** argv) {
     catch(const std::exception& error) {std::cerr<<"GPed Custom Player: "<<error.what()<<"\n";return 1;}
 }
 
+#endif
+
 int woj::mission::campaign_entry(int argc,char** argv) {
+#if !defined(_WIN32) || defined(GPED_WINDOWS_PLAYER)
     if(player_query(argc,argv,false))return 0;
+#endif
     try {
-        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(argv[2]);
+#ifndef _WIN32
+        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(fs::u8path(argv[2]));
+#endif
         s1_init();
         return run(argc,argv);
     }

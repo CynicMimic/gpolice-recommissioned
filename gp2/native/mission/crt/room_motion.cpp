@@ -30,7 +30,7 @@ bool RoomMotion::open() {
         offsets_[i+1]=offsets_[i]+length;
     }
     if(!valid || offsets_.back()!=size) {
-        std::cerr<<"[crt] Invalid dispatch animation index in "<<path<<", using the static room\n";
+        std::cerr<<"[crt] Invalid dispatch animation index in "<<path.u8string()<<", using the static room\n";
         input_.close();
         return false;
     }

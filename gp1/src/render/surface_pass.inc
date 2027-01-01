@@ -54,7 +54,7 @@ enum { SURFACE_VIEW_LIGHT = 4 };
 /* The scene program's uniform locations, kept for both programs so that the
  * alternation can swap programs without asking the driver again. */
 typedef struct {
-    GLint size,cutout,fog,flat,affine,hud,hud_aa,hud_gain,haze_mode,haze_reveal,emission,ui_emission,emission_mask,surface_class;
+    GLint size,cutout,fog,flat,affine,hud,hud_aa,hud_gain,haze_mode,haze_reveal,emission,ui_emission,emission_mask,surface_class,texel;
 } scene_locations;
 /* One surface program per element set (22 December 2026). A set of elements
  * has its own source, so a level draws through exactly the program the switch
@@ -362,14 +362,15 @@ static char *surface_source(const char *fragment,unsigned key){
     return s;
 }
 static void scene_uniforms(void);
+static GLuint scene_program(const char *vertex,const char *fragment);
 static void scene_save(scene_locations *l){
     *l=(scene_locations){r.size_uniform,r.cutout_uniform,r.fog_uniform,r.flat_uniform,r.affine_uniform,r.hud_uniform,r.hud_aa_uniform,
-        r.hud_gain_uniform,haze_mode_uniform,haze_reveal_uniform,emission_uniform,ui_emission_uniform,emission_mask_uniform,surface.class_uniform};
+        r.hud_gain_uniform,haze_mode_uniform,haze_reveal_uniform,emission_uniform,ui_emission_uniform,emission_mask_uniform,surface.class_uniform,r.texel_uniform};
 }
 static void scene_load(const scene_locations *l){
     r.size_uniform=l->size;r.cutout_uniform=l->cutout;r.fog_uniform=l->fog;r.flat_uniform=l->flat;r.affine_uniform=l->affine;
     r.hud_uniform=l->hud;r.hud_aa_uniform=l->hud_aa;r.hud_gain_uniform=l->hud_gain;haze_mode_uniform=l->haze_mode;haze_reveal_uniform=l->haze_reveal;
-    emission_uniform=l->emission;ui_emission_uniform=l->ui_emission;emission_mask_uniform=l->emission_mask;surface.class_uniform=l->surface_class;
+    emission_uniform=l->emission;ui_emission_uniform=l->ui_emission;emission_mask_uniform=l->emission_mask;surface.class_uniform=l->surface_class;r.texel_uniform=l->texel;
 }
 /* Build the program of an element set beside today's, or log why not. At
  * open, and when an applied level first needs it (never during flight: levels
@@ -402,14 +403,7 @@ static surface_variant *surface_build(unsigned key){
     GLuint program=0;
     if(!source)reason="the scene program's source no longer has the expected insertion points";
     else{
-        GLuint vs=shader(GL_VERTEX_SHADER,vertex?vertex:surface.vertex),fs=shader(GL_FRAGMENT_SHADER,source);
-        if(vs&&fs){
-            program=gl_CreateProgram();gl_AttachShader(program,vs);gl_AttachShader(program,fs);link_program(program);
-            GLint ok=0;gl_GetProgramiv(program,GL_LINK_STATUS,&ok);
-            if(!ok){char log[400];gl_GetProgramInfoLog(program,sizeof log,NULL,log);snprintf(r.error,sizeof r.error,"link: %s",log);gl_DeleteProgram(program);program=0;}
-        }
-        if(vs)gl_DeleteShader(vs);
-        if(fs)gl_DeleteShader(fs);
+        program=scene_program(vertex?vertex:surface.vertex,source); /* with the texel code under MSAA (texel_edges.inc) */
         if(!program)reason=r.error;
     }
     free(vertex);free(source);
@@ -539,6 +533,15 @@ static void surface_frame_begin(gp_render_phase phase){
     if(!surface.alternate)return;
     const int state=((surface.frames-1)/(unsigned)surface.alternate)%2==0;
     if(state!=surface.state){surface.state=state;surface_state_apply();}
+}
+/* Before the world's program is made again for another sample count: the
+ * surface programs go, and today's becomes current. surface_open builds the
+ * selected ones anew. */
+static void surface_forget(void){
+    surface_program(surface.base_program,&surface.base_loc);
+    for(unsigned i=0;i<SURFACE_VARIANTS;i++)if(surface.variants[i].program)gl_DeleteProgram(surface.variants[i].program);
+    memset(surface.variants,0,sizeof surface.variants);
+    surface.variant=surface.soft=NULL;surface.active=surface.soft_live=surface.soft_on=0;surface.base_program=0;
 }
 int gp_render_surface_state(void){return surface.alternate?surface.state:-1;}
 uint64_t gp_render_surface_frame(void){return surface.frames;}

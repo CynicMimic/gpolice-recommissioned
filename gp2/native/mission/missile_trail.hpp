@@ -19,7 +19,7 @@ inline void missile_trail_effects(std::vector<MeshEffect>& effects,int type,Vec3
     int count;
     if(type==11 || type==13 || type==18) {
         e.duration=1750;count=std::min(16,age*2/109);
-        const int distance=std::uint16_t(tables.root(unsigned(delta[0]*delta[0]+delta[1]*delta[1]+delta[2]*delta[2])));
+        const int distance=std::uint16_t(tables.root(squares32(delta[0],delta[1],delta[2])));
         const int size=type==11?117:type==18?(distance<=2000?117:distance*117/4300):373+(speed-35000)/90;
         e.start_scale=e.end_scale=std::uint16_t(size);
         const int first=type==11?3372:type==18?3637:3833;

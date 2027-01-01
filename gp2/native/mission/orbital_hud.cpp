@@ -1,6 +1,7 @@
 #include "render.hpp"
 #include "orbital_hud.hpp"
 #include "hud_instruments.hpp"
+#include "lap_display.hpp"
 #include "target_scan.hpp"
 #include <cmath>
 namespace woj::mission {
@@ -93,11 +94,16 @@ void Renderer::orbital_hud(const Scenario& sc,const Flight& f,const Panel& p) co
         if(remastered_fonts_)auxiliary_text(face,s,x,y,6,8,right,true);
         else instrument_text(s,x,y,right);
     };
-    const auto name=[&](int slot)->std::string_view {return slot>=0&&size_t(slot)<p.weapon_names.size()?p.weapon_names[slot]:"-----";};
+    const auto name=[&](int slot)->std::string_view {return slot>=0&&size_t(slot)<p.weapon_names.size()?std::string_view(p.weapon_names[slot]):std::string_view("-----");};
     text(name(f.inventory.primary),58,185,255);text(std::to_string(f.inventory.slots[f.inventory.primary]),110,185,255);
     for(const auto& row:orbital_weapon_rows(f.inventory,f.armament.previous_secondary,f.armament.clock-f.armament.cycle_last))
         text(name(row.slot),426,row.y,row.red,row.green,row.blue);
     if(f.inventory.secondary>=0&&f.inventory.secondary_amount()>0)text(std::to_string(f.inventory.secondary_amount()),408,185,255);
+    lap_display(true,sc.lap_mode,sc.source_clock(),sc.lap_start,sc.best_lap,sc.last_lap,sc.lap_target,
+        [&](int x,int y,int r,int g,int b,std::string_view title,std::string_view value) {
+            text(title,x,y,r,g,b);
+            if(!value.empty())text(value,x,y+6,r,g,b);
+        });
     face=fonts::Auxiliary::orbital_bold;
     auto target=[&](int id,bool right) {
         if(id<0||size_t(id)>=sc.actors.size()) {

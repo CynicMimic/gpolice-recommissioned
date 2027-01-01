@@ -1,5 +1,72 @@
 # GPed implementation guide
 
+<a id="hd-hud"></a>
+**1 January 2027, later · HD HUD in F5.** `import_mission.prepare` leaves `fonts.bin`, the sequel's HD lettering, to its caller. `mission_loading.py` adds it after each campaign import, but `compile_gp2` in [build.py](../editor/build.py) did not. F5 therefore had it only when the campaign had already imported the same mission into the same cache. Otherwise the player logged "HD fonts missing: run ./play to prepare them" and drew the PlayStation lettering. This was so on Linux and Windows.
+
+| File | For | Source | Now |
+| --- | --- | --- | --- |
+| `fonts.bin` | sequel and custom maps | `prepare_fonts` in [font_assets.py](../native/mission/font_assets.py): the repository's fonts and the disc's layout, kept in `native-fonts` beside the mission cache | `compile_gp2` calls it before it copies the mission |
+| `gp1-police-mark.bin` | sequel and custom maps | `.local/ui`, bundled finished in the repository and every installer since 1 January 2027 | copied into the mission when it exists. The Windows build [places it](WINDOWS.md#sequel-artwork) above the players |
+| the four cockpits, `assets/cockpit/*-completion.json` | sequel and custom maps, and the editor's colours | `assets/cockpit`, bundled the same way. Setup made them until then | [cockpit_assets.py](../native/mission/cockpit_assets.py) converts them for each mission |
+| the sequel's 12 menu and loading pictures, window icon | sequel and custom maps | `.local/ui` and `assets/icons`, one folder above the player | on Windows, [placed there by the build](WINDOWS.md#sequel-artwork) |
+| G-Police's HD files | G-Police maps | the `assets` folder beside the Windows program | [supplied by the build](../../gp1/docs/WINDOWS.md#hd-files) |
+
+- **Compatibility.** Map, project and player protocols are unchanged, and so are the players. Older players accept both files, because missions imported by the campaign already carried them.
+- **Failure.** If the lettering cannot be made, F5 stops with the importer's reason, as the campaign does. A missing police mark is not an error.
+- **Cost.** None that could be measured: 15.8 s against 16.1 s for a first build of relay-shift, and 6.4 s both ways for relay-gp2. Later builds reuse the file.
+- **Sequel menus.** GPed removes `WOJ_LAUNCHER` from the player's environment, so `ui_art::installed_pack` finds the pictures only above the program. Until later on 1 January 2027 a Windows build had none there, and the sequel's menus stayed original during F5. `gp2-native-artwork` checks this.
+- **Graphics compatibility.** F5 Play now matches the campaign's HUD. The 3D view draws no HUD and is unchanged.
+- **Checks.** Both sample maps were built on Linux from an empty cache, without and with the change: `fonts.bin` was absent, then present. In Windows [gped-windows-e3.py](../verification/gped-windows-e3.py) passes. Its logs had the message above before the change and no longer have it, and the G-Police run reports `[hud-phosphor] Loaded`. [Record](DEVELOPMENT.md#source-20270101)
+
+<a id="gped-20270101"></a>
+**1 January 2027 · Programs rebuilt with the SMAA and MSAA work.** `gped-player`, `gped-routes` and `libgped-preview.so` in `gp2/build` and `gp2/build32` come from the same source as the game. Build all four programs together. [Hashes and results](DEVELOPMENT.md#source-20270101)
+
+| Part | Source | What changed |
+| --- | --- | --- |
+| Play (F5) and the Native view, `gped-player` | the `woj-mission` library, [gped_live.cpp](../native/mission/gped_live.cpp) | [SMAA's edge mask and threshold](../../gp1/docs/NATIVE-SMAA.md#edge-mask), [MSAA's smooth texel borders](../../gp1/docs/NATIVE-MSAA.md#texel-edges), and every rule change since the 29 December source |
+| Editor view, `libgped-preview.so` | [gped_preview.cpp](../native/mission/gped_preview.cpp), [graphics.cpp](../native/mission/graphics.cpp) | SMAA only. MSAA and Off give the same bytes, because [perspective.py](../editor/perspective.py) draws with its own shader |
+| City route checker, `gped-routes` | [gped_routes.cpp](../native/mission/gped_routes.cpp) | nothing: the same answers on both widths |
+
+- **Compatibility.** Protocol 1, preview 1, stills 1, the capability reply, the library's six functions, map formats and projects are unchanged. No Python file of the editor changed.
+- **Depth.** The Native view's depth is byte-identical with Off and SMAA. With MSAA, at most 22 of 691,200 values differ, at the outlines of cutouts, where each sample now keeps or drops itself. Surface inspection and placement already refuse MSAA.
+- **Failure.** If a driver refuses the texel code, the player keeps the earlier shader and logs the reason: in `play.log` for Play and `preview.log` for the Native view. Both are in the session's own folder and go when it ends.
+- **A stale check corrected.** [gped-graphics.py](../verification/gped-graphics.py) asked `gped-player` to validate a settings file, which only the sequel's own player does, so it stopped there with the old programs too. It now asks `woj-native-mission`.
+
+**Reproduce.** From the shared root, with private paths:
+
+```sh
+(cd gp2 && ./build.sh --native)
+gp2/GPed --check-install
+python3 -B gp2/verification/gped-custom-maps.py --flight
+xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" python3 -B gp2/verification/gped-graphics.py --gui --play
+```
+
+`xvfb-run` needs a `TMPDIR` without spaces.
+
+<a id="windows-merge"></a>
+## 30 December · Windows editor paths
+
+Mario's Windows support is included. Project and map formats are unchanged, so a project moves between Linux and Windows.
+
+| Area | Files | On Windows |
+| --- | --- | --- |
+| Saving and locking | `editor/project_storage.py`, `project_storage_windows.py`, `project.py`, `portable.py` | Replaces files with `MoveFileExW`, locks the folder and refuses links and reparse points |
+| Players | `editor/players.py`, `road_routes.py` | Checks for a 64-bit Windows program before running it. Expects `preview=0` |
+| Play | `editor/qt_play.py`, `build.py`, `native/mission/gped_owned_worker.cpp` | A separate window, owned by a job object that ends the player with the editor |
+| Preview | `editor/preview_graphics.py`, `native/mission/gped_preview.cpp` | Loads the library named by `GPED_PREVIEW_DLL` |
+| Locations | `editor/media.py` | Reads `GPED_GP1_SNAPSHOT`, and `WOJ_MISSION_CACHE` in `build.py`. Each must be absolute |
+
+**Linux.** The original file calls remain. Two things apply on both systems: `commit()` checks each file once more just before replacing it, and stops if another program changed it. `WOJ_MISSION_CACHE` now also selects the editor's mission cache.
+
+**G-Police's disc files.** `prepare_gp1_data` in [build.py](../editor/build.py) copies them on Windows, because G-Police refuses linked files. Linux still links them.
+
+**Without FFmpeg,** F5 for the sequel and custom maps stops while preparing the mission. Mario's own notes are in the [E0](GPED-WINDOWS-E0.md) and [E3](GPED-WINDOWS-E3.md) guides.
+
+<a id="windows-stability"></a>
+## 31 December · Live mission state and saving on Windows
+
+**Live mission state.** During F5 the player writes its mission state to the file named by `GPED_PLAYTEST_STATE`, and the **Debugger** panel shows it. The Windows player used to leave this out. `native/mission/main.cpp` now writes it on both systems: every ten fields, to a temporary file that then replaces the old one. If the editor is reading at that moment, Windows refuses the replacement and the player tries again ten fields later. `editor/play_debug.py` reads it as UTF-8. This covers sequel and custom maps. For G-Police maps the editor reads the game's memory through Linux's `/proc`, so Windows shows no live state for them.
+
 <a id="timer-order"></a>
 ## 29 December 2026 · GP2 mission runtime
 

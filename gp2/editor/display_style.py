@@ -8,6 +8,7 @@ import tempfile
 from gi.repository import Gdk, Gtk, Pango
 
 from libraries import xdg
+from project_storage import move_into_place
 
 OPTIONS = ("Auto", "100%", "125%", "150%", "175%", "200%")
 factor = 1.0
@@ -38,7 +39,7 @@ def save(value):
         try:
             json.dump({"scale":value}, f)
             f.write("\n");f.flush();os.fsync(f.fileno());f.close()
-            os.replace(temp, dest)
+            move_into_place(temp, dest)
         finally:
             temp.unlink(missing_ok=True)
     apply(value)
@@ -58,7 +59,7 @@ def apply(value):
     setting = value
     import view_units
     view_units.factor = factor
-    source = Path(__file__).with_name("style.css").read_text()
+    source = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
     css = re.sub(r"(\d+(?:\.\d+)?)px",lambda m:f"{max(1,round(float(m[1])*factor))}px",source)
     if provider is None:
         provider = Gtk.CssProvider()

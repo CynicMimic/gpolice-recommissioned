@@ -1542,7 +1542,7 @@ def guard_children(design,key):
 
 def read_file(path):
     if path.stat().st_size>8*1024*1024:raise ValueError("Prefab exceeds 8 MiB")
-    return check_shelf(json.loads(path.read_text()))
+    return check_shelf(json.loads(path.read_text(encoding="utf-8")))
 
 
 def open_browser(host):

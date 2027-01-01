@@ -73,7 +73,11 @@ const char* drive(const SteeringTables& tables, const CollisionData& collision, 
     return trace.size()>1 ? "clear" : "empty";
 }
 }
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) try {
+#else
 int main(int argc, char** argv) try {
+#endif
     if (argc!=2) return 2;
     const std::filesystem::path folder(argv[1]);
     const auto tables=load_steering_tables(folder/"steering.bin");

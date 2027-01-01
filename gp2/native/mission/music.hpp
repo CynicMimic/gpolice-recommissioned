@@ -23,7 +23,9 @@ public:
         double start_ms=0;
         bool ended=false;
     };
-    void mix(double* stereo, unsigned frames, int mood, bool radio_active, CutSpan* cut=nullptr);
+    // Script timing is independent of whether a subtitle observer is present.
+    void mix(double* stereo, unsigned frames, int mood, bool radio_active,
+             CutSpan* cut=nullptr, bool scripted=false);
 
 private:
     struct Track {

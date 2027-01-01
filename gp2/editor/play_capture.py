@@ -3,7 +3,7 @@ from Xlib import X, XK
 from Xlib.ext import xtest
 
 
-PLAY_HINTS = "F8 Release mouse  ·  Shift+F5 Stop Play"
+from play_hints import PLAY_HINTS
 CAPTURED = "Mouse captured · " + PLAY_HINTS
 RELEASED = "Mouse released · Click the picture to capture · Shift+F5 stops"
 BOUNDED = "No pointer lock · Limited mouse travel · F8 releases · Shift+F5 stops"

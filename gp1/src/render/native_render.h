@@ -72,6 +72,11 @@ typedef struct {
 /* Configure before SDL creates its GL window. Screen owns the SDL window;
  * this module owns the context, frame targets, shaders and texture objects. */
 int gp_render_is_legacy(void);
+/* With the renderer open: the texture side the driver must accept for a picture
+ * whose longest side is given (the legacy renderer pads to powers of two), and
+ * the driver's limit. gp_render_texture_limit returns 0 when it cannot say. */
+int gp_render_texture_side(int side);
+int gp_render_texture_limit(void);
 int gp_render_msaa_supported(int samples);
 float gp_render_max_anisotropy(void);
 int gp_render_scene_shaders(void);
@@ -189,6 +194,11 @@ int gp_render_shutter_enabled(void);
 void gp_render_shutter_pose(const gp_shutter_pose *pose);
 void gp_render_bloom_set_enabled(int enabled);
 int gp_render_bloom_world_end(void);
+/* SMAA smooths the world and the cockpit, and the HUD is drawn on the smoothed
+ * picture. drawing=1 before the cockpit keeps the pass waiting; 0 after it runs
+ * the pass. A view without a cockpit calls neither: its first draw after the
+ * world end runs the pass (docs/NATIVE-SMAA.md#hud-last). */
+int gp_render_smaa_cockpit(int drawing);
 /* Remastered effects at the medium level (docs/WEAPON-EFFECTS.md#glare and
  * #cast-light). Neither exists on the legacy renderer, where the level is low.
  *

@@ -10,10 +10,11 @@ from desktop_io import clone_file
 from players import select
 import tempfile
 import textwrap
-from media import ROOT, PC_ROOT, PC_DATA, CUE, pc, pal, resolve
+from media import pc_snapshot, ROOT, PC_ROOT, PC_DATA, CUE, pc, pal, resolve
 from assets import AssetBank
 from mission import script_bytes
 from project import entities,source,validate
+from project_storage import move_into_place
 from terrain import rebuild
 
 from disc_assets import MissionDisc
@@ -45,15 +46,26 @@ def copy_file(src,dst):
 
 
 def compile_gp2(k,p,changes,stage,sector_skies=None):
+    from font_assets import prepare_fonts
     from import_mission import prepare
     from map_light_assets import export_world
     from collision_assets import export_collision
     from steering_assets import export_roads
     from ambient_traffic_assets import export_ambient
-    base=prepare(CUE,ROOT/".local/native-mission",k.category,k.number)
+    cache = Path(os.environ.get("WOJ_MISSION_CACHE", ROOT / ".local/native-mission"))
+    if not cache.is_absolute():
+        raise ValueError("WOJ_MISSION_CACHE must be absolute")
+    base=prepare(CUE,cache,k.category,k.number)
+    # The importer leaves the HD lettering to its caller, as the campaign launcher
+    # does. Without it the HUD falls back to the original (docs/GPED-IMPLEMENTATION.md#hd-hud).
+    prepare_fonts(CUE,base)
     out=stage/"mission"
     # Reflink when available. The native exporters may replace several sidecars.
     shutil.copytree(base,out,copy_function=clone_file)
+    # A Windows build folder has no .local/ui beside it, so carry the HUD's police mark.
+    mark=ROOT/".local/ui/gp1-police-mark.bin"
+    if mark.is_file():
+        clone_file(mark,out/mark.name)
     for rid in (k.script_id,k.objective_id):
         if rid in changes:(out/f"{rid}.bin").write_bytes(changes[rid][0])
     (out/"mission.txt").write_text(f'{p["title"]}\n{k.script_id} {k.objective_id}\n',encoding="utf-8")
@@ -108,7 +120,8 @@ def prepare_gp1_data(stage):
     media={".MPG",".RDT",".RDA",".RDI",".RDR",".RDX",".DA",".BMP",".HLP",".TAG",".CFG"}
     for f in PC_DATA.iterdir():
         if f.is_file() and f.suffix.upper() in media:
-            if f.name.upper() in ("RES.RDA","RES.RDT","GPOLICE.CFG"):
+            # The Windows player refuses linked files, and only some accounts can make them.
+            if os.name=="nt" or f.name.upper() in ("RES.RDA","RES.RDT","GPOLICE.CFG"):
                 copy_file(f,out/f.name.upper())
             else:
                 try:(out/f.name.upper()).symlink_to(f.resolve())
@@ -199,10 +212,10 @@ def compile_project(p,stage,*,progress=None):
         else:
             out = compile_gp1(k,p,bank.changed,work)
         if route.role == "custom":
-            (out/"gped-session.txt").write_text(f'1 {p["version"]} {p["environment"]} primary\n')
+            (out/"gped-session.txt").write_text(f'1 {p["version"]} {p["environment"]} primary\n', encoding="utf-8")
         if getattr(bank,"stills",None):
-            (out/"stills.json").write_text(json.dumps(bank.stills,sort_keys=True))
-        work.rename(stage)
+            (out/"stills.json").write_text(json.dumps(bank.stills,sort_keys=True), encoding="utf-8")
+        move_into_place(work, stage, False)
         return stage/out.name
 
 
@@ -290,7 +303,12 @@ def launch_spec(p,stage,replay=None,captures=None,*,profile=None):
     cfgdir.mkdir(parents=True,exist_ok=True);(stage/"saves").mkdir(exist_ok=True)
     env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(cfgdir),XDG_DATA_HOME=str(home/"data"),
              XDG_STATE_HOME=str(home/"state"),XDG_CACHE_HOME=str(home/"cache"))
+    if os.name == "nt":
+        env.update(USERPROFILE=str(home), LOCALAPPDATA=str(home/"local"),
+                   APPDATA=str(home/"roaming"), TEMP=str(home), TMP=str(home))
     values = graphics.read() if profile is None else graphics.validate(profile)
+    if os.name == "nt":
+        values = {**values, "Editor.Window": "windowed"}
     route=select(p)
     exe=route.build.path
     for key in ("GP1_CAMPAIGN_MAPS","GP2_CAMPAIGN_MAPS","GPED_MAP_LIBRARY","WOJ_LAUNCHER",
@@ -303,15 +321,17 @@ def launch_spec(p,stage,replay=None,captures=None,*,profile=None):
         graphics.write_ini(ini, values, custom=route.role == 'custom')
         if route.role == "custom":
             mission = stage / "mission"
-            (mission / "custom-hud.txt").write_text(values["Editor.Layout"])
+            (mission / "custom-hud.txt").write_text(values["Editor.Layout"], encoding="utf-8")
             effects = graphics.combined_effects(values)
-            (mission / "custom-graphics.txt").write_text("%d %d %d\n" % effects)
+            (mission / "custom-graphics.txt").write_text("%d %d %d\n" % effects, encoding="utf-8")
         env["WOJ_CONFIG"]=str(ini)
         cmd=[exe,"--config",ini,stage/"mission","flight",replay or "",captures or ""]
+        if os.name == "nt":
+            cmd.insert(1,"--windowed")
     else:
         ini=cfgdir/"GPoliceNative.ini"
         graphics.write_ini(ini, values, PC_ROOT)
         env.update(GP_AUTOPLAY="1",GP_NATIVE_CONFIG=str(ini))
-        cmd=[exe,PC_ROOT/"local/original-v2.gpn",stage/"data",stage/"saves",ini]
+        cmd=[exe,pc_snapshot(),stage/"data",stage/"saves",ini]
     if not exe.is_file():raise ValueError(f"Missing native game executable {exe}")
     return list(map(str,cmd)),env

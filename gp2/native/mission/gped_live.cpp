@@ -2,6 +2,7 @@
 // context, one outstanding request. No Session, input, audio or script tick.
 #define GL_GLEXT_PROTOTYPES
 #include "render.hpp"
+#include "offscreen_device.hpp"
 #include "mission_files.hpp"
 #include "gped_profile.hpp"
 #include "gped_session.hpp"
@@ -86,6 +87,7 @@ int live_preview(int argc,char** argv) {
         profile.range={20*16384,48*16384,56*16384,false,false};
     select_opengl_version(settings.opengl_version);
     SDL_setenv("SDL_VIDEODRIVER","offscreen",1);
+    select_offscreen_software_device();
     if(SDL_Init(SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
     struct Quit {~Quit(){SDL_Quit();}} quit;
     request_opengl_context();

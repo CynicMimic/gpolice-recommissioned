@@ -244,7 +244,7 @@ CORSAIR_PITCH = 400 * 2 * math.pi / 65536
 def corsair_parts(disc, group, path=CORSAIR):
     """Corsair parts for this mission, or none when its group lacks SHP 3851 or 953."""
     from presentation_assets import decode_texture
-    bundle = json.loads(Path(path).read_text())
+    bundle = json.loads(Path(path).read_text(encoding="utf-8"))
     if bundle.get("format") != "WOJ Corsair cockpit completion 1":
         raise ValueError("Unrecognised Corsair cockpit completion")
     resources = disc.group(group)
@@ -271,7 +271,7 @@ def authored_parts(disc, group, path, shape, fmt):
     walls, which never overlap the skirts on screen (the skirts end at the walls'
     top). Every other part ("frame", "cowl") is drawn after the PAL SHP."""
     from presentation_assets import decode_texture
-    bundle = json.loads(Path(path).read_text())
+    bundle = json.loads(Path(path).read_text(encoding="utf-8"))
     if bundle.get("format") != fmt:
         raise ValueError(f"Unrecognised cockpit completion {Path(path).name}")
     if shape not in disc.group(group):
@@ -297,7 +297,7 @@ def rhino_parts(disc, group, path=RHINO):
 
 
 def export_cockpit_completion(output_path, bundle_path=BUNDLE, disc=None, group=None):
-    bundle = json.loads(Path(bundle_path).read_text())
+    bundle = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
     if bundle.get("format") != "WOJ cockpit completion 1":
         raise ValueError("Unrecognised cockpit completion bundle")
     textures = bundle["textures"]

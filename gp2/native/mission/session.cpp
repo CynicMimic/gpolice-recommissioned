@@ -3,6 +3,7 @@
 #include "orbital_hud.hpp"
 #include "scripted_asteroid_effects.hpp"
 #include "dome_route.hpp"
+#include "door_occupancy.hpp"
 #include "flight_geometry.hpp"
 #include "impact_effects.hpp"
 #include "explosive_effects.hpp"
@@ -11,6 +12,7 @@
 #include "destruction_effects.hpp"
 #include "civilian_effects.hpp"
 #include "effect_visibility.hpp"
+#include "turret_view.hpp"
 #include "laser_effects.hpp"
 #include "weapon_audio.hpp"
 #include "spatial_audio.hpp"
@@ -27,9 +29,19 @@
 
 namespace woj::mission {
 namespace {
+// GAMEGYRO 80120774..80120854 lowers a new Rhino by 100000, clamps
+// it to the dome and adds the model 782 clearance plus a 512-unit gap.
+void place_rhino(Flight& flight,Scenario& scene,const FlightWorld& world) {
+    if(flight.inventory.vehicle!=PlayerVehicle::rhino || scene.cinematic || scene.custom_required>=0)return;
+    auto& p=flight.position;
+    constexpr int clearance=868*171/256;
+    p.y=std::max(world.ground_height(p.x,p.z),std::min(world.domain.max.y,p.y-100000))+clearance+512;
+    scene.actors.at(scene.player_id).position.y=p.y;
+}
+
 Scenario::Bytes read(const std::filesystem::path& file) {
     std::ifstream in(file,std::ios::binary);
-    if (!in) throw std::runtime_error("Cannot read " + file.string());
+    if (!in) throw std::runtime_error("Cannot read " + file.u8string());
     return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
 }
 
@@ -128,7 +140,9 @@ void Session::enter_region(int id) {
 }
 void Session::reset(bool briefing) {
     entry_goals_={};
+    player_recharge_due_=0;
     scene_collision_.restore_instances();
+    steering_tables_.roads.removed_upper.clear();
     enter_region(static_cast<int>(world_.spawn_region));
     collision_.space=!world_.sky.stars.empty();
     if (collision_.space) {
@@ -188,7 +202,8 @@ void Session::reset(bool briefing) {
     scenario.setFlightWorld(collision_);
     scenario.setModelScales(world_.model_scales);
     flight.set_vehicle(collision_.player_model);
-    panel=Panel{};
+    place_rhino(flight,scenario,collision_);
+    panel=Panel{};pal_fragments_.clear();
     rearm();
     engine_pan_=16;
     orbital_dust_=SpaceDust{};
@@ -287,7 +302,7 @@ std::function<void()> Session::capture_flight() {
     auto state=std::tie(scene_collision_,collision_,asteroids_,orbital_dust_,drawable_residue_,
         next_message_,pending_,pending_training_,skip_training_,was_destroyed_,radio_fields_,last_pad_,engine_pan_,
         gameplay_follows_display_,fov_degrees_,civilian_range_,traffic_density_,play_entry_,
-        entry_goals_,scenario,flight,panel);
+        entry_goals_,player_recharge_due_,scenario,flight,panel,pal_fragments_);
     auto saved=std::apply([](const auto&... values){return std::make_tuple(values...);},state);
     return [state,saved=std::move(saved)]() mutable {state=saved;};
 }
@@ -303,12 +318,12 @@ void Session::select_demo_entry(const std::string& identity) {
 }
 void Session::transfer_player() {
     // Story 7, event 22: Remove (6) the Venom player 4, Create (5) Rhino 74,
-    // then Rearm (29). The player continues in the new vehicle at its authored
-    // spawn; mission statistics carry over.
+    // then Rearm (29). Apply the new vehicle placement and carry over mission statistics.
     const int id=scenario.player_transfer;
     if(id<0)return;
     scenario.player_transfer=-1;
     scenario.adopt_player(id);
+    player_recharge_due_=0;
     const auto& a=scenario.actors.at(std::size_t(id));
     const unsigned shots=flight.statistic_shots,hits=flight.statistic_hits;
     flight.spawn(a.spawn,a.spawn_yaw);
@@ -318,7 +333,7 @@ void Session::transfer_player() {
     // extra player model); missile profiles are shared.
     const auto mounts=assets_dir_/(a.model==initial_player_model_ ? "player-weapons.bin" :
                                    "player-weapons-"+std::to_string(a.model)+".bin");
-    if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.string());
+    if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.u8string());
     collision_.weapon_assets=WeaponAssets::load(mounts);
     flight.set_vehicle(a.model);
     engine_pan_=16;
@@ -333,9 +348,14 @@ void Session::transfer_player() {
         const auto& b=world_.regions[i].play_bounds;
         if(a.spawn.x>=b.min.x && a.spawn.x<=b.max.x && a.spawn.z>=b.min.z && a.spawn.z<=b.max.z) {enter_region(int(i));break;}
     }
+    scenario.script_region_=collision_.region;
+    place_rhino(flight,scenario,collision_);
 }
 void Session::rearm() {
     transfer_player();
+    auto& inv=flight.inventory;
+    inv.custom_gyro=source_.custom_required>=0 &&
+        (inv.vehicle==PlayerVehicle::havoc || inv.vehicle==PlayerVehicle::venom);
     for (const auto& row:scenario.pending_rearms) {
         if(row.dock) {
             flight.dock(*row.dock,row.slots.front());
@@ -350,7 +370,13 @@ void Session::rearm() {
             }
             scenario.actors[scenario.player_id].yaw=flight.yaw;
         }
-        flight.inventory.rearm(row.slots,row.dock.has_value());
+        using Phase=Scenario::Rearm::Phase;
+        flight.armament.rearm(inv,row.slots,row.dock.has_value(),row.phase==Phase::opening);
+        // The resident handoff can display the new load before the next
+        // controller call. GAMEGYRO 80109168 excludes views 4 and 5.
+        // A dock gets its own display at 801091c8 (MAING 80089c10).
+        if(row.phase==Phase::handoff && !row.dock && !scenario.scriptedCamera() &&
+           flight.view_mode!=4 && flight.view_mode!=5)inv.resolve_secondary();
         flight.cannon_charge=flight.inventory.slots[flight.inventory.primary];
         flight.seekers=flight.inventory.secondary_amount();
     }
@@ -361,17 +387,16 @@ void Session::rearm() {
     // (slot 14) one round while 800b5980 is set; otherwise each is emptied and
     // deselected. Action 50 (800a4f44) sets 800b5980 with the ground-team group
     // at 800b55f0; 800a0630 clears it once no member of that group is active.
-    // The other vehicles' weapon updates are not yet verified and are unchanged.
-    auto& inv=flight.inventory;
-    if(inv.vehicle==PlayerVehicle::havoc || inv.vehicle==PlayerVehicle::venom) {
-        if(scenario.ground_team_group>=0 && scenario.live(scenario.ground_team_group)<0)scenario.ground_team_group=-1;
-        const bool available[2]={scenario.wingmen>=0,scenario.ground_team_group>=0};
-        for(int i=0;i<2;++i) {
-            const int slot=13+i;
-            inv.slots[slot]=available[i]?1:0;
-            if(!available[i] && inv.secondary==slot) {inv.secondary=-1;inv.select_secondary();}
-        }
-    }
+    // Rhino 80123570, Raptor 8012183c and Corsair 800ba9e0 read
+    // the same association. The Corsair has no ground-team command.
+    if(inv.vehicle!=PlayerVehicle::corsair && scenario.ground_team_group>=0 &&
+       scenario.live(scenario.ground_team_group)<0)scenario.ground_team_group=-1;
+    inv.update_support(scenario.wingmen>=0,scenario.ground_team_group>=0);
+    // The gyro and Rhino overlays clear a lost command to index zero.
+    // Resolve that temporary index before exposing it as a secondary.
+    if(inv.secondary==0 && !inv.cycle_requested && !flight.armament.queued_cycles)inv.select_secondary();
+    // This display pass comes after controller dispatch and support writes.
+    if(inv.vehicle==PlayerVehicle::corsair || inv.secondary>0)inv.resolve_secondary();
 }
 void Session::messages() {
     if(scenario.discard_radio_before) {
@@ -547,7 +572,7 @@ void Session::advance_entry(bool skip) {
     if(phase==Entry::none)return;
     const int now=int(pal_clock(panel.elapsed_fields+1));
     if(phase==Entry::prepared) {
-        scenario.activate(1);
+        scenario.activateEntry(1);
         if(scenario.view_mode)phase=Entry::tracking;
         else {
             phase=Entry::chase;
@@ -625,7 +650,7 @@ void Session::finish_entry(bool skip,int now) {
     // steering callback. A skipped entry retains its input field.
     const auto previous=scenario.action_clock_;
     if(!skip)scenario.action_clock_=std::uint32_t(std::lround(scenario.clock*1040));
-    scenario.activate(2);
+    scenario.activateEntry(2);
     scenario.action_clock_=previous;
 }
 
@@ -650,6 +675,30 @@ void Session::advance_dust(const SceneView& v) {
         if(display.original_projection())display=orbital_dust_;
         else display.advance(steering_tables_,v.eye,v.yaw,v.pitch,v.roll,presentation,motion);
     }
+}
+
+// GAMEGYRO 801164a4, GAMERAPT 80125300 and GP3DSP 800bccb0.
+// The live player controller owns this deadline, including pulses at full strength.
+void Session::recharge_player(unsigned now) {
+    auto& player=scenario.actors.at(scenario.player_id);
+    if(!player.active || player.destroyed)return;
+    // The controller starts the death sequence below 50 (800b5ab4 bit 0x20).
+    // Native uses the existing zero-hull result path instead of that animation.
+    if(player.hull<50) {
+        player.hull=flight.hull=0;
+        return;
+    }
+    if(now<=player_recharge_due_)return;
+    unsigned delay=5000;
+    int amount=100;
+    switch(flight.inventory.vehicle) {
+    case PlayerVehicle::corsair: delay=250;amount=10;break;
+    case PlayerVehicle::raptor: amount=500;break;
+    case PlayerVehicle::venom: delay=3000;break;
+    case PlayerVehicle::havoc: case PlayerVehicle::rhino: break;
+    }
+    player.hull=std::min(player.max_hull,player.hull+amount);
+    player_recharge_due_=now+delay;
 }
 
 void Session::field(const PlayerInput& in) {
@@ -723,14 +772,21 @@ void Session::field(const PlayerInput& in) {
     input.previous_weapon=in.previous_weapon;
     input.hover_down=in.hover_down;
     input.look_yaw=in.look_yaw;input.look_pitch=in.look_pitch;
-    if(flight.dock_start>=0 || entering)input={};
+    // A new GAMEGYRO vehicle waits for the scripted camera to return.
+    // Once started, later cuts must not restart its transfer.
+    const auto craft=flight.inventory.vehicle;
+    const bool waiting=source_.custom_required<0 && scenario.view_mode!=0 &&
+        (craft==PlayerVehicle::rhino ? !flight.rhino.started :
+         (!entering && (craft==PlayerVehicle::havoc || craft==PlayerVehicle::venom) && !flight.collision_fields));
+    if(flight.dock_start>=0 || entering || waiting)input={};
     if ((input.next_weapon || input.previous_weapon) && !source_.cinematic) audio_.play("select",.5);
     ++panel.elapsed_fields;
     if(!collision_.space && panel.elapsed_fields%2==0)panel.city_lamps.advance(pal_clock(panel.elapsed_fields));
     collision_.external_view=panel.external;
     // Direct PC sessions and their recorded inputs bypass the mission
     // opening. Skipping an opening in play still uses the PAL controller.
-    collision_.gyro_mode=!play_entry_ ? FlightWorld::GyroMode::direct :
+    collision_.gyro_mode=waiting ? FlightWorld::GyroMode::transfer :
+        !play_entry_ ? FlightWorld::GyroMode::direct :
         scenario.entry==Scenario::Entry::tracking ? FlightWorld::GyroMode::tracking :
         FlightWorld::GyroMode::active;
     collision_.view_shake_yaw=panel.camera_shake.yaw;
@@ -812,11 +868,14 @@ void Session::field(const PlayerInput& in) {
     // read their parent's preceding drawable flag. Both families share the
     // same camera sample, even if their owner moves during this field.
     std::vector<bool> parent_visible(scenario.actors.size()),wide_parent(scenario.actors.size());
-    for(const auto& parent:scenario.actors)
+    for(auto& parent:scenario.actors)
         if(parent.model && (parent.active || (parent.destroyed && !was_destroyed_[parent.id]))) {
-            parent_visible[parent.id]=collision_.effect_visible(parent.position,parent.model,parent.drawable_scale);
+            const bool gun=parent.actor_class==5 && scenario.custom_required<0 && collision_.retail;
+            const int model=gun?turret_root_model(world_,parent.shape_tree,parent.model):parent.model;
+            parent_visible[parent.id]=collision_.effect_visible(parent.position,model,parent.drawable_scale);
+            if(gun)parent.steering.visible=parent_visible[parent.id];
             wide_parent[parent.id]=collision_.wide_visible &&
-                collision_.wide_visible(parent.position,parent.model,parent.drawable_scale);
+                collision_.wide_visible(parent.position,model,parent.drawable_scale);
         }
     const bool flown=!scenario.cinematic;
     const unsigned effect_clock=pal_clock(panel.elapsed_fields);
@@ -824,6 +883,11 @@ void Session::field(const PlayerInput& in) {
     GyroPass pass{effect_clock};
     auto* gyro=flown && flight.hull>0 && collision_.gyro_mode==FlightWorld::GyroMode::active &&
         (gyro_vehicle==PlayerVehicle::havoc || gyro_vehicle==PlayerVehicle::venom) ? &pass : nullptr;
+    // A tracking shot delays the first controller. A chase view does not.
+    if(flown && source_.custom_required<0 && !scenario.view_mode && !waiting && !entry_skip &&
+       scenario.entry!=Scenario::Entry::tracking)recharge_player(effect_clock);
+    input.raptor_tracking=gyro_vehicle==PlayerVehicle::raptor && source_.custom_required<0 &&
+        !scenario.view_mode && !waiting && !entry_skip && !entering;
     if (flown) flight.step(.02,input,collision_,gyro);
     panel.camera_shake.advance([&]{return steering::next_random(panel.effect_random);},!scenario.cinematic);
     // Presentation-only shake for Hor+ side-area breakups, with its own sequence.
@@ -923,6 +987,7 @@ void Session::field(const PlayerInput& in) {
         finish_entry(true,int(scenario.source_clock()));
     else if(entry_goals_.resume_at && int(scenario.source_clock())>=entry_goals_.resume_at)
         finish_entry(false,int(scenario.source_clock()));
+    if(!collision_.space)update_door_occupancy(scene_collision_,scenario);
     if(collision_.space)for(auto& a:scenario.actors) {
         if(!a.active || !a.asteroid_tint || !(parent_visible[a.id] || wide_parent[a.id]))continue;
         const int now=int(scenario.source_clock()),delta=now-a.asteroid_angle_clock;
@@ -1058,8 +1123,20 @@ void Session::field(const PlayerInput& in) {
                                std::vector<TransientLight>& lights,unsigned& random_state) {
     std::vector<Fragment> next_fragments;
     int live_polygons=int(std::count_if(fragments.begin(),fragments.end(),[&](const auto& f){return !f.primary && f.deadline>int(effect_clock);}));
-    for(auto fragment:fragments) {
-        const bool visible=shown(fragment);
+    const bool locked=&fragments==&panel.fragments && !gameplay_follows_display_;
+    auto previous=pal_fragments_.begin();
+    decltype(pal_fragments_) retained;
+    for(std::size_t i=0;i<fragments.size();++i) {
+        auto fragment=fragments[i];
+        const bool displayed=shown(fragment);
+        // A primary chunk launches more debris at its deadline. Additional
+        // spin and gravity in the side area must not change those random
+        // draws, since the resulting camera shake also drives gameplay.
+        const bool paired=locked && previous!=pal_fragments_.end() && previous->first==i;
+        if(paired)fragment=(previous++)->second;
+        const bool visible=locked && fragment.primary ?
+            !collision_.effect_visible || collision_.effect_visible(fragment.origin(),fragment.model,256) : displayed;
+        const bool separate=paired || visible!=displayed;
         const int when=std::min(int(effect_clock),fragment.deadline);
         if(int(effect_clock)<fragment.deadline) {
             advance_fragment(fragment,steering_tables_,when,visible);
@@ -1067,7 +1144,14 @@ void Session::field(const PlayerInput& in) {
             // returns to its launch height; this is not a world collider.
             if(fragment.return_breakup && visible && fragment.position[1]<=fragment.return_height) {
                 fragment.velocity[1]=fragment.return_velocity/2;fragment.deadline=when;
-            } else {next_fragments.push_back(fragment);continue;}
+            } else {
+                if(separate) {
+                    retained.emplace_back(next_fragments.size(),fragment);
+                    fragment=fragments[i];
+                    advance_fragment(fragment,steering_tables_,when,displayed);
+                }
+                next_fragments.push_back(fragment);continue;
+            }
         }
         // Scheduler callbacks query position at the deadline, retaining the
         // orientation/velocity produced by the previous effect update.
@@ -1079,6 +1163,19 @@ void Session::field(const PlayerInput& in) {
             launch_fragment_model(next_fragments,world_,steering_tables_,fragment.model,fragment.position,
                 fragment.basis,fragment.position,inherited,when,random_state,fragment.group,budgeted,
                 fragment.whole?FragmentLaunchProfile{2400,2400,49152,false}:aircraft_fragment_profile(14,fragment.space));
+            // Keep the visible split at the rendered chunk. New primary
+            // pieces inherit the same separation until their own split.
+            const auto pal_position=fragment.position;
+            if(separate) {
+                auto visual=fragments[i];
+                steering::advance_position(visual.position,visual.fraction,visual.velocity,when-visual.last_motion);
+                fragment.position=visual.position;
+                for(auto j=before;j<next_fragments.size();++j) {
+                    auto& child=next_fragments[j];
+                    if(child.primary)retained.emplace_back(j,child);
+                    for(int axis=0;axis<3;++axis)child.position[axis]+=visual.position[axis]-pal_position[axis];
+                }
+            }
             live_polygons+=int(next_fragments.size()-before);
             auto random=[&]{return steering::next_random(random_state);};
             radial_smoke_effects(effects,fragment.origin(),{16384,0,0,0,0,-16384,0,16384,0},
@@ -1091,10 +1188,11 @@ void Session::field(const PlayerInput& in) {
             if(fragment.whole && visible) {
                 const auto eye=flight_math::fixed(view_at_end.eye);
                 auto& shake=(&fragments==&panel.wide_fragments)?panel.wide_shake:panel.camera_shake;
-                shake.trigger(100,std::abs(fragment.position[0]-eye[0])+std::abs(fragment.position[1]-eye[1])+std::abs(fragment.position[2]-eye[2]));
+                shake.trigger(100,std::abs(pal_position[0]-eye[0])+std::abs(pal_position[1]-eye[1])+std::abs(pal_position[2]-eye[2]));
             }
         }
     }
+    if(locked)pal_fragments_=std::move(retained);
     fragments=std::move(next_fragments);
     };
     advance_fragments(panel.fragments,panel.effects,panel.lights,panel.effect_random);
@@ -1406,7 +1504,7 @@ void Session::field(const PlayerInput& in) {
         } else {
             const bool scripted=blast.stage==Scenario::PlacedBlast::scripted;
             placed_blast_layers(panel.effects,blast.origin,blast.half,scripted?10:5,
-                                effect_clock,steering_tables_,panel.effect_random);
+                                effect_clock,steering_tables_,panel.effect_random,blast.motion_seed);
             const auto delta=flight_math::fixed(flight_math::sub(blast.origin,view_at_end.eye));
             panel.camera_shake.trigger(scripted?850:950,std::abs(delta[0])+std::abs(delta[1])+std::abs(delta[2]));
         }
@@ -1500,6 +1598,14 @@ void Session::field(const PlayerInput& in) {
     const int damage=scenario.takePlayerDamage()+flight.contact_damage;
     if ((damage || !flight.civilian_contacts.empty()) && !flight.rhino.crash_volume)
         audio_.play("collision",.38);
+    // Restoring player control from a scripted camera during flight
+    // allows the HUD to see a new load before the next controller call.
+    // A timed camera return during the opening still has the entry flags.
+    if(!entering && view && !scenario.scriptedCamera()) {
+        using Phase=Scenario::Rearm::Phase;
+        for(auto& row:scenario.pending_rearms)
+            if(row.phase==Phase::flight)row.phase=Phase::handoff;
+    }
     rearm();
     if(handover)play_engine();
     const auto& current=scenario.actors.at(scenario.player_id); // after a Story 7 handover

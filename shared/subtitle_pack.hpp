@@ -7,9 +7,13 @@
 #include <utility>
 #include <vector>
 #include <cerrno>
+#ifdef _WIN32
+#include "readonly_file.h"
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace gp_sub {
 
@@ -30,10 +34,12 @@ constexpr unsigned max_takes = 2048;
 constexpr unsigned max_cues = 32768;
 constexpr unsigned max_per_take = 2048;
 
+#ifndef _WIN32
 struct File {
     int fd;
     ~File() { if (fd >= 0) ::close(fd); }
 };
+#endif
 
 // A CRC protects the header and payload against accidental corruption.
 inline std::uint32_t crc32_ieee(const unsigned char *p, std::size_t n) {
@@ -138,9 +144,23 @@ inline bool parse(const std::vector<unsigned char>& bytes, unsigned game, Pack& 
 
 // Always leave the caller's pack unchanged if the optional file fails to load.
 inline bool load(const char *absolute_path, const char *game, Pack& out) noexcept {
-    if (!absolute_path || absolute_path[0] != '/' || !game) return false;
+    if (!absolute_path || !game) return false;
     const unsigned which = !std::strcmp(game,"gp1") ? 1 : !std::strcmp(game,"gp2") ? 2 : 0;
     if (!which) return false;
+#ifdef _WIN32
+    try {
+        if (!std::filesystem::u8path(absolute_path).is_absolute()) return false;
+        gp_readonly_file raw{};
+        if (!gp_readonly_open_bounded(&raw,absolute_path,detail::max_bytes)) return false;
+        struct Close { gp_readonly_file& file; ~Close() { gp_readonly_close(&file); } } close{raw};
+        if (raw.size < 20) return false;
+        std::vector<unsigned char> bytes(raw.data,raw.data+raw.size);
+        return detail::parse(bytes,which,out);
+    } catch (const std::exception&) {
+        return false;
+    }
+#else
+    if (absolute_path[0] != '/') return false;
     detail::File file{::open(absolute_path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY)};
     struct stat meta{};
     if (file.fd < 0 || ::fstat(file.fd, &meta) || !S_ISREG(meta.st_mode) ||
@@ -159,5 +179,7 @@ inline bool load(const char *absolute_path, const char *game, Pack& out) noexcep
     } catch (const std::bad_alloc&) {
         return false;
     }
+
+#endif
 }
 } // namespace gp_sub

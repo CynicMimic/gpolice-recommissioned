@@ -37,10 +37,66 @@ void PlayerInventory::configure(int model) {
     if (vehicle==PlayerVehicle::rhino) count=6;
     if (vehicle==PlayerVehicle::corsair) count=7;
     primary=vehicle==PlayerVehicle::venom ? 1 : 0;
-    slots[primary]=vehicle==PlayerVehicle::corsair ? 100 : 99;
+    slots[primary]=99;
+    // GP3DSP 800b9b94..800b9bac starts the plasma counter at 99.
+    // EPP is unavailable until a positive rearm grant. An empty but
+    // equipped EPP recharges, an unavailable one must stay negative.
+    if(vehicle==PlayerVehicle::corsair)slots[5]=-1;
+}
+
+// The player overlays test the escort association and the team flag
+// before accepting a command. GP3DSP has only the escort slot.
+void PlayerInventory::update_support(bool escort,bool ground_team) {
+    const bool space=vehicle==PlayerVehicle::corsair;
+    const bool walker=vehicle==PlayerVehicle::raptor;
+    const int first=space?6:walker?7:vehicle==PlayerVehicle::rhino?4:13;
+    slots[first]=escort?1:0;
+    if(space)return;
+    slots[first+1]=ground_team?1:0;
+    if((secondary==first && !escort) || (secondary==first+1 && !ground_team))
+        secondary=walker?1:0;
+}
+
+// Both overlays write their corrected index back for the next controller
+// callback. Do this in simulation so headless and displayed flights agree.
+void PlayerInventory::resolve_secondary() {
+    if(secondary<0 || custom_gyro)return;
+    const bool space=vehicle==PlayerVehicle::corsair;
+    const bool gyro=vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom;
+    if(space) {
+        // GP3DSP 800c3ef4. An equipped EPP can remain selected at zero.
+        if(secondary && (slots[secondary]>0 || (secondary==5 && slots[5]==0)))return;
+    } else if(gyro) {
+        // GAMEGYRO 800cb044. Neither laser belongs in the secondary list.
+        if(secondary>=2 && secondary!=5 && secondary!=6)return;
+    } else return;
+    for(int i=1;i<int(count);++i) {
+        const int next=(secondary+i)%int(count);
+        if(space ? next && slots[next]>0 : next>=2 && next!=5 && next!=6 && slots[next]!=0) {
+            secondary=next;
+            return;
+        }
+    }
+    secondary=-1;
+}
+
+void PlayerInventory::next_preview() {
+    if(secondary<0)return;
+    select_secondary(true);
+    resolve_secondary();
 }
 
 void PlayerInventory::select_secondary(bool cycle) {
+    if(vehicle==PlayerVehicle::corsair && cycle) {
+        // GP3DSP 800bb824 accepts *any* nonzero counter including plasma
+        // and unavailable EPP. The display resolves these before play resumes.
+        for(int i=1;i<=int(count);++i) {
+            const int next=(secondary+i)%int(count);
+            if(slots[next]) {secondary=next;return;}
+        }
+        secondary=-1;
+        return;
+    }
     const int first=vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom || vehicle==PlayerVehicle::rhino ? 2 : 1;
     if(!cycle && secondary>=first && slots[secondary]!=0 && secondary!=primary)return;
     const int start=cycle && secondary>=first ? secondary-first+1 : 0;
@@ -59,7 +115,7 @@ void PlayerInventory::select_previous_secondary() {
     const int start=secondary>=first ? secondary-first : 0;
     for(int i=1;i<=choices;++i) {
         const int slot=first+((start-i)%choices+choices)%choices;
-        if(slot!=primary && slots[slot]!=0) {secondary=slot;return;}
+        if(slot!=primary && (vehicle==PlayerVehicle::corsair ? slots[slot]>0 : slots[slot]!=0)) {secondary=slot;return;}
     }
     secondary=-1;
 }
@@ -78,8 +134,12 @@ void PlayerInventory::rearm(const std::vector<int>& row, bool docking) {
         if(slots[5])primary=5;
         else if(slots[6])primary=6;
     }
-    secondary=-1;
-    select_secondary(true);
+    // MAING 8008a36c. Issue one request even when a previous one is pending.
+    // Preserve immediate selection in Rhino and authored gyro missions.
+    secondary=0;
+    cycle_requested=!custom_gyro && vehicle!=PlayerVehicle::corsair && vehicle!=PlayerVehicle::rhino;
+    if(vehicle==PlayerVehicle::corsair)resolve_secondary();
+    if(vehicle==PlayerVehicle::rhino || custom_gyro)select_secondary(true);
 }
 
 } // namespace woj::mission

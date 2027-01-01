@@ -6,6 +6,9 @@
 #include "scripted_camera.hpp"
 #include "steering_duel.hpp"
 #include "damage_evasion.hpp"
+#include "ship_descent.hpp"
+#include "aircraft_orders.hpp"
+#include "placement_window.hpp"
 #include "steering_traffic.hpp"
 #include "ambient_traffic.hpp"
 #include "view_depth.hpp"
@@ -61,8 +64,12 @@ struct MissionActor {
         return actor_class==3 && (steering.type==238 || steering.type==263);
     }
     int actor_class = 0, side=-1, target = -1, order = 0;
+    int watched_gate=-1;
+    std::uint64_t watch_order=0;
+    int pilot_region=-1; // Last 80098c5c region at an urban pilot callback.
     int attack_side_selector = 0;
     bool mission_wreck = false; // MOB +0x2b is 1 during the crash callback.
+    AircraftOrders orders; // MOB +42, +43 and the request bit.
     int combat_strength = 0, defender_leader = -1;
     int ground_mode=0,ground_target=-1,opportunistic_target=-1,next_opportunistic_clock=0;
     unsigned ground_generation=0,ground_applied_generation=0;
@@ -81,6 +88,7 @@ struct MissionActor {
     Vec3 position{}, spawn{}, velocity{};
     steering::Vector move_offset{};
     bool arn_collision=true;
+    bool medium_placement=false; // Class 6 MOB +66 selects the GRD partition.
     Vec3 collision_half{};
     bool ship_section() const {return steering.type>=233 && steering.type<=235;}
     bool protected_structure() const {return actor_class==16 && max_hull==7000;}
@@ -100,10 +108,14 @@ struct MissionActor {
     std::uint16_t spawn_yaw = 0;
     int spawn_flags=0;
     int hull = 0, max_hull = 0, shield_reference = 0, epp_resistance=0;
+    int max_epp_resistance=0;
+    void restore_hull() {hull=max_hull;epp_resistance=max_epp_resistance;}
     bool active = false, destroyed = false, hostile = false, identified = false;
     bool requires_scan=false,target_classified=false;
     bool target_known() const {return !requires_scan || target_classified;}
     bool epp_attack = false, disabled=false;
+    ShipDescent sinking{};
+    std::array<int,3> hull_sections{}; // Indexed by section type on the lethal pilot.
     int lethal_stage=0,lethal_clock=0; // Pending choice, crash initialization, then falling wreck.
     bool lethal_in_cast=false;
     int death_until = 0; // Original Orion's visible five-second destruction stage.
@@ -230,11 +242,17 @@ public:
     std::array<int,2> orbital_asteroids{};
     std::array<int,3> relative_motion{};
     int special_mode=0, lap_mode=0;
-    std::uint64_t lap_start=0, last_lap=0, best_lap=0, timed_start=0;
+    std::uint64_t lap_start=0, last_lap=0, best_lap=0;
+    std::uint32_t timed_start=0, lap_target=0;
     bool timed_mission=false, special_five=false;
     struct Berth { Vec3 point; bool visited=false; };
     std::vector<Berth> berths;
-    struct Rearm { std::vector<int> slots; std::optional<Vec3> dock; };
+    struct Rearm {
+        enum class Phase { flight, opening, handoff };
+        std::vector<int> slots;
+        std::optional<Vec3> dock;
+        Phase phase=Phase::flight;
+    };
     std::vector<Rearm> pending_rearms;
     // Story 7 (docs/EARNED-CAMPAIGN.md#story-7--the-rhino): Create (action 5) of a
     // second class-0 player record with a player vehicle model hands the player
@@ -259,25 +277,39 @@ private:
         int model,replacement,region,yaw,flags;
         Vec3 origin,half;
         enum Stage { scripted, damage, removal } stage;
+        std::optional<unsigned> motion_seed{};
     };
     struct PendingRemoval { int actor; PlacedBlast blast; std::uint64_t due; };
     std::vector<PlacedBlast> placed_blasts_; // Drained by Session after simulation.
 
     std::vector<PendingRemoval> pending_removals_;
     std::vector<int> pending_destructions_; // Scripted Kill orders awaiting an actor update.
-    struct SteeringLoss { int actor; std::optional<std::uint32_t> when; };
-    std::optional<std::vector<SteeringLoss>> steering_losses_;
+    // Full and intermediate gate walks update script subscriptions. Physics and rendering
+    // track the current region independently on every field.
+    int script_region_=0;
+    bool has_urban_tests_=false;
+    bool urbanTests() const {return has_urban_tests_ && world_ && !world_->space;}
+    int pilotRegion(const steering::Vector&) const;
+    void regionChanged(std::uint32_t);
+    std::uint64_t watch_sequence_=0;
+    void scriptGates(std::uint32_t);
+    struct SteeringNotice { int actor; std::optional<std::uint32_t> when; bool region=false; };
+    std::optional<std::vector<SteeringNotice>> steering_notices_;
     std::uint64_t fields_=0;
     std::vector<int> target_registry_;
     void registerTarget(const MissionActor&);
     void unregisterTarget(int);
     void synchronizeTargets();
+    void unregisterActor(const MissionActor&);
     void removePlaced(const MissionActor&,bool scripted=false);
+    bool timedPlacement(const MissionActor&) const;
+    void applyPlacement(MissionActor&,PlacementAction,int amount=0);
+    void queuePlacement(const MissionActor&,bool scripted,std::uint64_t due,std::optional<unsigned> motion_seed);
     void updatePlaced();
     void updateTeam(int team,int member,bool add);
     struct Object {
         int kind,flags=0,team=-1,leader=-1;
-        bool camera_clearance=false;
+        std::uint8_t placement_flags=0; // Original MOB +10, independent of movement profile.
         std::vector<int> members;
         Vec3 point{};
     };
@@ -307,8 +339,10 @@ private:
     double clock=0, remainder=0;
     int damage_player=0;
     int viewpoint=-1,view_target=-1,view_mode=0;
-    // Timed movie retarget on the same camera, for sub-field presentation.
-    int previous_movie_target_=-1,movie_target_clock_=-1;
+    // Prior endpoints and deadline for a timed movie cut. Drawing before
+    // the cut can still aim at a subject retired in the upper field.
+    int previous_movie_eye_=-1,previous_movie_target_=-1,movie_target_clock_=-1;
+    std::optional<steering::Vector> movie_draw_aim_;
     steering::Vector view_offset{};
     ScriptLighting lighting_;
     using Aggressor=steering::TeamThreat;
@@ -323,6 +357,7 @@ private:
     std::map<int,DefenseOrder> defense_orders_;
     void orderTeamDefend(int team,int target,int code=49);
     void updateDefenseOrders();
+    void activateEntry(int id);
     void activate(int id);
     void fireTimer(int id);
     void fire(int id);
@@ -371,6 +406,12 @@ private:
     std::map<int,int> ground_turret_periods_;
     void initialize_ground_turrets(MissionActor&,int now);
     void steer_crash(MissionActor&,const FlightWorld&);
+    void sink_section(MissionActor&,int when);
+    bool pilot_body(const MissionActor&) const;
+    bool movie_ground_combat() const;
+    bool movie_transport(const MissionActor&) const;
+    bool pilot_orders(const MissionActor&) const;
+    void issue_order(MissionActor&);
     bool queued_aircraft(const MissionActor&,const FlightWorld&) const;
     void prepare_aircraft(MissionActor&,const FlightWorld&);
     void steer_aircraft(MissionActor&,const FlightWorld&,int until=-1,bool prepared=false);
@@ -381,9 +422,9 @@ private:
     void removeRoadVehicle(MissionActor&);
     bool roadDestination(const FlightWorld&,const steering::Vector& position,
                          steering::Vector& destination,bool route) const;
-    void steer_raptor(MissionActor&,const FlightWorld&);
+    void steer_raptor(MissionActor&,const FlightWorld&,int now);
     void start_ground(MissionActor&,int);
-    bool steer_ground_motion(MissionActor&,const MissionActor*,const FlightWorld&,bool idle=false);
+    bool steer_ground_motion(MissionActor&,const MissionActor*,const FlightWorld&,bool idle=false,int until=-1);
     bool steer_ground_return(MissionActor&,const MissionActor&,const FlightWorld&);
     void steer_paired_turret(MissionActor&,int now);
     std::uint64_t turret_schedule_order_=0;

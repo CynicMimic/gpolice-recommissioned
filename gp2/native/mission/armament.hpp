@@ -44,6 +44,7 @@ struct Armament {
     std::array<int,8> locked{{-1,-1,-1,-1,-1,-1,-1,-1}},locked_at{};
     bool held_secondary=false,held_cycle=false,scatter_alternate=false;
     std::vector<WeaponRequest> requests;
+    void rearm(PlayerInventory&,const std::vector<int>& row,bool docking,bool opening);
     void update(PlayerInventory&,int elapsed,bool primary,bool secondary,bool cycle,int target,int classification=1,
                 bool previous=false);
 private:

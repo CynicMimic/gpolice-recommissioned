@@ -19,6 +19,7 @@
 // raised to the previous blend time. Times are seconds on one monotonic clock.
 #include "frame_parts.hpp"
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -75,7 +76,7 @@ private:
 // docs/FRAME-RATE.md and written as the file's first line.
 class FrameLog {
 public:
-    explicit FrameLog(const std::string& path);
+    explicit FrameLog(const std::filesystem::path& path);
     struct Row {
         std::uint64_t frame=0,field=0;
         const char* screen="flight";

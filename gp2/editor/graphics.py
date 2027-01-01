@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 
 from libraries import xdg
+from project_storage import move_into_place
 
 # Each row owns one editor preference. Common native keys use their INI names.
 BOOL = ("false", "true")
@@ -133,7 +134,7 @@ def save(values):
     layout = profile.pop("Editor.Layout")
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False) as stream:
+    with tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False, encoding="utf-8") as stream:
         temp = Path(stream.name)
         try:
             json.dump(profile, stream, indent=2)
@@ -146,7 +147,7 @@ def save(values):
                 old = hud_path().read_bytes() if hud_path().exists() else None
                 save_layout(layout)
             try:
-                temp.replace(target)
+                move_into_place(temp, target)
             except OSError:
                 if changed:
                     if old is None:
@@ -154,7 +155,7 @@ def save(values):
                     else:
                         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as undo:
                             undo.write(old)
-                        os.replace(undo.name, hud_path())
+                        move_into_place(undo.name, hud_path())
                 raise
         finally:
             temp.unlink(missing_ok=True)

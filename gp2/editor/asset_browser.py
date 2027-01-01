@@ -12,6 +12,7 @@ from catalogue import entries
 from libraries import xdg
 from media import asset_ref, media_key, u16
 from world_assets import COMPACT_GROUND, COMPACT_LOD
+from project_storage import move_into_place
 
 PAGE = 300
 TITLES = {"SHP": "Scenery", "Replace": "Replace model", "actor": "Actors",
@@ -97,7 +98,7 @@ def save_lists(data):
         try:
             json.dump(data, stream, indent=2)
             stream.close()
-            os.replace(stream.name, path)
+            move_into_place(stream.name, path)
         finally:
             if os.path.exists(stream.name):
                 os.unlink(stream.name)

@@ -369,7 +369,7 @@ class PlayHints(QLabel):
         self.fit()
 
     def fit(self):
-        from play_capture import PLAY_HINTS
+        from play_hints import PLAY_HINTS
 
         self.setToolTip(PLAY_HINTS)
         self.setAccessibleName(PLAY_HINTS)

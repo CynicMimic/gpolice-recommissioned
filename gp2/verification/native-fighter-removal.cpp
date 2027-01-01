@@ -38,6 +38,8 @@ struct ScenarioProbe {
         if(replace)s.triggers.at(trigger).actions.push_back({5,{id}});
         s.triggers.push_back({38,{10000},{}});
         s.activate(trigger);
+        if(!s.pilot_orders(a))throw std::runtime_error("Expected original action controller");
+        a.arn_collision=false;
         s.prepare_aircraft(a,world);
         a.steering.next_callback=due;a.steering.last_clock=due-250;
         s.fields_=std::uint64_t(due-1)*50/1040;
@@ -49,7 +51,12 @@ struct ScenarioProbe {
         s.steer_aircraft(a,world,due,true);
         if(s.fired!=std::vector<int>{trigger} || !s.triggers[timer].armed ||
            s.triggers[timer].due!=due+10000 || a.active!=replace || count()!=int(replace))return false;
-        return !replace || (a.hull==hp && !a.destroyed && a.steering.activation_clock==due);
+        // A pilot that reuses the script ID must keep its Appear deadline.
+        // Never add the old body's 250-clock callback period to the new one.
+        const auto& c=a.steering;
+        return !replace || (a.hull==hp && !a.destroyed && c.activation_clock==due &&
+                            a.position.x==a.spawn.x && a.position.y==a.spawn.y && a.position.z==a.spawn.z && c.next_callback>due && c.next_callback<=due+200 &&
+                            (c.next_callback-due)%50==0);
     }
 };
 }
@@ -60,6 +67,10 @@ int main(int argc,char** argv) try {
     const auto tables=load_steering_tables(std::filesystem::path(argv[2])/"steering.bin");
     FlightWorld world;
     world.math_tables=&tables;
+    // Use original mission order handling. The world remains empty so
+    // no terrain or neighbours interfere with these contact cases.
+    CollisionData collision;
+    world.retail=&collision;
     int id,health,due,excess,calls,replaced,failed=0;
     std::string key;
     std::set<std::tuple<std::string,int,int>> seen;

@@ -55,7 +55,8 @@ def main():
         members = len(names)
         expected_ui = {f".local/ui/menu-scenes-v1/{n}.bin" for n in (18, 272, 273, 274, 1273)}
         expected_ui.update(f".local/ui/loading-v1-e725877a0cfd46a7/{n}.bin" for n in range(12, 17))
-        expected_ui.update((".local/ui/loading-emblem-v1/7.bin", ".local/ui/dispatch-room-v1/motion.bin"))
+        expected_ui.update((".local/ui/loading-emblem-v1/7.bin", ".local/ui/dispatch-room-v1/motion.bin",
+                            ".local/ui/gp1-police-mark.bin"))
         assert members == len(set(names)), "Duplicate archive member"
         assert {name for name in names if name.startswith(".local/")} == expected_ui, "Unexpected private file list"
         manifest = z.read("tools/release-ui.sha256").decode().splitlines()

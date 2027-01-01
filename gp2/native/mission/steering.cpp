@@ -13,7 +13,7 @@ SteeringTables load_steering_tables(const std::filesystem::path& path) {
     std::ifstream in(path,std::ios::binary);
     char magic[8];
     if (!in.read(magic,sizeof magic) || std::string(magic,8)!=std::string("WOJSTR1\0",8))
-        throw std::runtime_error("Invalid steering tables in " + path.string());
+        throw std::runtime_error("Invalid steering tables in " + path.u8string());
     SteeringTables t;
     t.roads=RoadMap::load(path.parent_path()/"road-map.bin");
     for (auto* table : {&t.quarter_sine,&t.octant_atan}) for (auto& x : *table) {
@@ -722,13 +722,15 @@ bool landing_order(const SteeringTables& t,Motion& m,Vector delta,Target& target
     return true;
 }
 // MAING 800815d4, takeoff cases 2 through 5.
-bool departure_order(Motion& m,int& state,Target& target,unsigned& seed) {
+bool departure_order(Motion& m,int& state,Target& target,unsigned& seed,bool orbital) {
     if(state<2 || state>5)return false;
     target={};
     m.avoidance_force={};
     if(m.requested==0){m.pitch=0;m.bank=0;}
     target.mode=state==5?7:1;
-    const int period=m.period;
+    // MAING 8008164c..8008167c converts the orbital takeoff timer to
+    // ticks before dispatch. Keep the shared motion cadence unchanged.
+    const int period=orbital?100*m.period:m.period;
     bool finished=false;
     if(state==2) {
         m.requested-=period;
@@ -826,6 +828,10 @@ void run_clock(Actor& actor,int now,const std::function<void(int)>& callback,con
             m.interval=m.period*50;
         }
         callback(when);
+        // A loss handler can immediately create a new body in this slot.
+        // Leave its first callback scheduled by Appear and never integrate
+        // the previous body to the new controller's time.
+        if(!actor.active && actor.next_callback!=when)return;
         int delay=m.interval;
         if (orbit) {
             // Before the first draw the source word may have any bit pattern.
@@ -952,7 +958,7 @@ void fly_toward(Actor& actor,const SteeringTables& t,Vector destination,bool lan
     Target command;
     if (actor.state==8) {
         if (landing_order(t,m,delta,command)) {actor.settled=true;actor.parked=true;actor.state=0;}
-    } else if(!departure_order(m,actor.state,command,seed)) {
+    } else if(!departure_order(m,actor.state,command,seed,orbital_drift!=nullptr)) {
         if (city && !orbital_drift) m.obstacles=actor.probe_solids?
             avoidance(t,m,actor.orientation,actor.position,*city,region,nullptr,gate):0;
         // 80080ce0 bypasses the entire urban course probe in GP3DSP.

@@ -34,7 +34,7 @@ static struct {
  GPConfig accepted,opened,candidate,preview;
  GPGraphicsApply apply;
  int opening_fullscreen;
- SDL_Point old_picture;int old_w,old_h;Uint32 old_flags;
+ SDL_Point old_picture;SDL_Rect old_window;int old_window_known;Uint32 old_flags;
 } s;
 static struct {uint32_t texture,title;int attempted,title_attempted;} font;
 enum { VISIBLE_ROWS=GP_LIST_VISIBLE, CANCEL_ROW=GP_GRAPHICS_COUNT, OK_ROW=GP_GRAPHICS_COUNT+1,
@@ -359,31 +359,57 @@ int gp_graphics_menu_tick(void){
 }
 static int display_changed(void){return gp_config_int(&s.candidate,"Display","Fullscreen")!=s.opening_fullscreen||gp_config_int(&s.candidate,"Display","Width")!=gp_config_int(&s.accepted,"Display","Width")||gp_config_int(&s.candidate,"Display","Height")!=gp_config_int(&s.accepted,"Display","Height")||strcmp(gp_config_string(&s.candidate,"Display","ResolutionMode"),gp_config_string(&s.accepted,"Display","ResolutionMode"));}
 /* Never restore a physical display mode, even on a rejected preview. */
+/* An X11 window manager gives a window its frame back some time after it leaves
+ * fullscreen, and a position set before that is wrong by the size of the frame.
+ * Wait up to a quarter of a second. Windows answers at once. */
+static void await_frame(SDL_Window *w){
+#ifndef _WIN32
+ for(int i=0;i<25;i++){
+  int top=0;SDL_Delay(10);SDL_PumpEvents();
+  if(SDL_GetWindowBordersSize(w,&top,NULL,NULL,NULL)||(i>=5&&top>0))return;
+ }
+#else
+ (void)w;
+#endif
+}
 static int sync_host_fullscreen(SDL_Window *w,int fullscreen){
  int current=0;
  hle_screen_settings(NULL,&current);
- if(current!=fullscreen)hle_screen_fullscreen(fullscreen);
+ if(current!=fullscreen){hle_screen_fullscreen(fullscreen);if(!fullscreen)await_frame(w);}
  return ((SDL_GetWindowFlags(w)&SDL_WINDOW_FULLSCREEN)!=0)==fullscreen;
 }
+static void remember_window(SDL_Window *w){
+ SDL_GetWindowPosition(w,&s.old_window.x,&s.old_window.y);SDL_GetWindowSize(w,&s.old_window.w,&s.old_window.h);
+ s.old_window_known=1;
+}
+/* Put the window back where it was. A maximised or fullscreen one gets its own
+ * place back underneath first (docs/GRAPHICS-MENU.md#reject-display). */
 static void restore_display(void){
  SDL_Window *w=gp_render_window();if(!w)return;
  fixed_picture=s.old_picture;
  const int fullscreen=(s.old_flags&SDL_WINDOW_FULLSCREEN)!=0;
- sync_host_fullscreen(w,fullscreen);
- if(!fullscreen)SDL_SetWindowSize(w,s.old_w,s.old_h);
+ if(!fullscreen)sync_host_fullscreen(w,0);
+ if(SDL_GetWindowFlags(w)&SDL_WINDOW_MAXIMIZED)SDL_RestoreWindow(w);
+ if(s.old_window_known){
+  SDL_SetWindowSize(w,s.old_window.w,s.old_window.h);SDL_SetWindowPosition(w,s.old_window.x,s.old_window.y);
+ }
+ if(fullscreen)sync_host_fullscreen(w,1);
+ else if(s.old_flags&SDL_WINDOW_MAXIMIZED)SDL_MaximizeWindow(w);
 }
 static int preview_display(void){
  SDL_Window *w=gp_render_window();if(!w)return 0;
- SDL_GetWindowSize(w,&s.old_w,&s.old_h);s.old_flags=SDL_GetWindowFlags(w);
- s.old_picture=fixed_picture;
+ s.old_flags=SDL_GetWindowFlags(w);s.old_picture=fixed_picture;s.old_window_known=0;
+ if(!(s.old_flags&(SDL_WINDOW_FULLSCREEN|SDL_WINDOW_MAXIMIZED)))remember_window(w);
  int width=gp_config_int(&s.candidate,"Display","Width"),height=gp_config_int(&s.candidate,"Display","Height");
  int fullscreen=gp_config_int(&s.candidate,"Display","Fullscreen");
- fixed_picture=picture_for(&s.candidate);
- if(fullscreen&&fixed_picture.x&&resolution_index()<0)return 0;
+ if(fullscreen){fixed_picture=picture_for(&s.candidate);if(fixed_picture.x&&resolution_index()<0)return 0;}
+ /* Leaving fullscreen with the old picture size still set gives the window F11 would. */
  if(!sync_host_fullscreen(w,fullscreen))return 0;
  if(!fullscreen){
   int monitor=SDL_GetWindowDisplayIndex(w);
-  SDL_RestoreWindow(w);SDL_SetWindowSize(w,width,height);
+  fixed_picture=picture_for(&s.candidate);
+  SDL_RestoreWindow(w);if(!s.old_window_known)remember_window(w);
+  SDL_SetWindowSize(w,width,height);
   if(monitor>=0)SDL_SetWindowPosition(w,SDL_WINDOWPOS_CENTERED_DISPLAY(monitor),SDL_WINDOWPOS_CENTERED_DISPLAY(monitor));
  }else if(fixed_picture.x){
   int pw,ph;gp_picture_size(w,&pw,&ph);

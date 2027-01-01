@@ -1,5 +1,14 @@
 # G-Police: Recommissioned
 
+<a id="source-20270101"></a>
+**1 January 2027 · Update and build again** ([Linux](BUILDING.md), [Windows](../docs/WINDOWS-BUILD.md)). There is nothing to set.
+
+- **[MSAA](docs/NATIVE-MSAA.md)** smooths the borders inside close textures and the outlines of cutouts. **[SMAA](docs/NATIVE-SMAA.md)**, the default, costs about a third less, smooths dark edges and no longer softens the HUD.
+- **A damaged `GPOLICE.CFG`** no longer stops the game at every start. The game keeps the damaged file as `GPOLICE.CFG.damaged` in your saves folder and makes a new one. Set your sound volumes again.
+- **Older graphics cards** that cannot hold the HD HUD's pictures [show the original HUD](docs/GRAPHICS-MENU.md#hud-texture-limit) instead of stopping.
+- **A refused display change** [puts the window back](docs/GRAPHICS-MENU.md#display-reject).
+- **Windows.** [What works and what was tested](docs/WINDOWS.md)
+
 **29 December 2026 · Linux controls and display.** After [building](BUILDING.md), run `python3 scripts/play_native.py --check` to validate the selected settings and remove `--check` to play. The [launcher](docs/NATIVE-CONFIG.md#launcher-validation) checks existing profiles before use. A fixed fullscreen resolution now scales the picture within the [current desktop](docs/GRAPHICS-MENU.md#desktop-safe).
 
 In **Options → Controls → Gamepad**, select a supported stick and enable [Force feedback](docs/FORCE-FEEDBACK.md) for weapon and impact forces. It starts off with strength set to 50%. Vibration remains a separate option. These settings normally live in `build/GPoliceNative.ini`.

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import os
 import sys
 import tempfile
 import time
@@ -352,7 +353,7 @@ class Player:
             self.session = tempfile.TemporaryDirectory(prefix="gped-play-")
             self.run_dir = folder = Path(self.session.name).resolve()
             save(folder / "snapshot.gped", playing, private=True)
-            (folder/"player.json").write_text(json.dumps(record))
+            (folder/"player.json").write_text(json.dumps(record), encoding="utf-8")
             (folder / "graphics.json").write_text(json.dumps(self.graphics), encoding="utf-8")
             env = QProcessEnvironment.systemEnvironment()
             # Let the graphics driver reuse its compiled programs between F5
@@ -365,7 +366,7 @@ class Player:
             env.insert("GPED_PLAYTEST_STATE", str(folder / "mission-state.json"))
             self.before_play = self.layout_spec()
             self.perspective.unfocus()
-            self.external = self.graphics["Editor.Window"] != "embedded"
+            self.external = os.name == "nt" or self.graphics["Editor.Window"] != "embedded"
             if not self.external:
                 try:
                     self.surface.prepare(env)
@@ -385,7 +386,16 @@ class Player:
             self.run_started = time.monotonic()
             self.set_playing(True)
             self.notice(self.test.prefix+"Building a private playtest…")
-            proc.start(sys.executable, [str(ROOT / "GPed"), "--session", str(folder / "snapshot.gped")])
+            if os.name == "nt":
+                from media import CUSTOM_BINARY
+                worker = CUSTOM_BINARY.with_name("gped-owned-worker.exe")
+                with worker.open("rb") as image:
+                    players.check_machine(image, players.architecture())
+                proc.setWorkingDirectory(str(folder))
+                proc.start(str(worker), [sys.executable, str(ROOT / "GPed"),
+                                         str(folder / "snapshot.gped")])
+            else:
+                proc.start(sys.executable, [str(ROOT / "GPed"), "--session", str(folder / "snapshot.gped")])
             self.poller.start(50 if self.surface.bridge else 150)
         except Exception as exc:
             self.test.end("failed")
@@ -432,7 +442,14 @@ class Player:
             if self.surface.mouse:
                 self.surface.mouse.release()
             self.stopping = True
-            proc.terminate()
+            if os.name == "nt":
+                # Ask the owner to terminate its job before hard-kill fallback.
+                try:
+                    (self.run_dir / "stop").touch()
+                except OSError:
+                    proc.kill()
+            else:
+                proc.terminate()
             if not proc.waitForFinished(1800) and self.process is proc:
                 proc.kill()
                 if not proc.waitForFinished(2000) and self.process is proc:
@@ -490,8 +507,18 @@ class Player:
             self.process = None
         self.stopping = False
         if self.session:
-            self.session.cleanup()
-            self.session = None
+            session, self.session = self.session, None
+            deadline=time.monotonic()+2
+            while True:
+                try:
+                    session.cleanup()
+                    break
+                except OSError as exc:
+                    if os.name!="nt" or getattr(exc,"winerror",None) not in (5,32) or time.monotonic()>=deadline:
+                        self.notice(f"Private playtest files retained at {session.name}: {exc}")
+                        break
+                    # Job termination can finish before the last Windows file handle closes.
+                    time.sleep(.025)
         self.set_playing(False)
         if hasattr(self, "before_play"):
             self.apply_spec(self.before_play)

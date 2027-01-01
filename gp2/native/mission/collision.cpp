@@ -1,4 +1,5 @@
 #include "collision.hpp"
+#include "gate_crossing.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -97,22 +98,7 @@ CollisionVector CollisionGate::trigger_half() const {
     return quadrant&1 ? V{8192,21480,32768}:V{32768,21480,8192};
 }
 int CollisionData::cross_gate(int region,V position) const {
-    // 80098328 prepends gates to a linked list. 80098e54 walks that list,
-    // carrying the newly assigned region if another portal follows it.
-    for(auto it=gates.rbegin();it!=gates.rend();++it) {
-        const auto& gate=*it;
-        if(gate.source!=region || !gate.open || gate.destination==region) continue;
-        const int quadrant=((gate.yaw+8192)>>14)&3;
-        const int axis=(quadrant&1)?0:2, across=2-axis;
-        auto center=gate.position;
-        center[axis]+=quadrant>=2?-229376:229376;
-        center[1]+=10240;
-        if (std::abs(Wide(center[axis])-position[axis])<=65536 &&
-            std::abs(Wide(center[1])-position[1])<=30480 &&
-            std::abs(Wide(center[across])-position[across])<=Wide(gate.width)*32768)
-            region=gate.destination;
-    }
-    return region;
+    return walk_city_gates(gates,region,position,[](int){},[](int,const CollisionGate&){});
 }
 void CollisionData::set_gates(int source,int destination,bool open) const {
     for (auto& gate:gates)
@@ -406,7 +392,7 @@ CollisionData load_collision(const std::filesystem::path& path) {
     char magic[8];
     if (!in.read(magic,8) || std::string(magic,6)!="WOJCOL" ||
         magic[6]<'1' || magic[6]>'5' || magic[7]!=0)
-        throw std::runtime_error("Invalid collision data at "+path.string());
+        throw std::runtime_error("Invalid collision data at "+path.u8string());
     CollisionData data;
     const int nr=count(in,256), np=count(in,1000000);
     data.planes.reserve(np);

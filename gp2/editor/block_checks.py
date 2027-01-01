@@ -245,7 +245,7 @@ def native_probes(p, keys, *, side=None, selected=None, cancel=None):
         raw="".join(" ".join(map(str,row))+"\n" for row in requests)
         if cancel is None:
             result=subprocess.run([player,"--gped-probe-seams",out],input=raw,text=True,
-                                  capture_output=True,timeout=90)
+                                  capture_output=True,timeout=90, encoding="utf-8")
         else:
             result = checked_player(player, out, raw, cancel)
         lines=result.stdout.splitlines()
@@ -268,7 +268,7 @@ def checked_player(binary, folder, raw, cancel):
     deadline = monotonic() + 6
     with subprocess.Popen([binary, "--gped-probe-seams", folder], text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as proc:
+                          stderr=subprocess.PIPE, encoding="utf-8") as proc:
         try:
             while not cancel.is_set() and monotonic() < deadline:
                 try:

@@ -300,7 +300,8 @@ static void APIENTRY rec_legacy_DrawRangeElements(GLenum mode,GLuint start,GLuin
 /* Pointer switching. The legacy state filter wraps a few gl_ pointers; it
  * is unwrapped around the switch and keeps what it knows of the context. */
 static void *q_lookup(const char *name){
-    if(queue_active()&&!strcmp(name,"glGetError"))return (void *)q_smaa_get_error;
+    if(!strcmp(name,"glGetErrorNow"))name="glGetError"; /* the recording stub waits for the answer */
+    else if(queue_active()&&!strcmp(name,"glGetError"))return (void *)q_smaa_get_error;
     for(size_t i=0;i<sizeof q_gl_names/sizeof *q_gl_names;i++)if(!strcmp(q_gl_names[i].name,name))return *q_gl_names[i].pointer;
     return NULL;
 }

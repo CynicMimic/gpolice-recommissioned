@@ -6,6 +6,9 @@
 #include <stdexcept>
 #include <string>
 #include <cstdlib>
+#ifdef _WIN32
+#include "platform/windows_host_file.hpp"
+#endif
 
 namespace woj::mission {
 inline int player_capabilities(bool custom) {
@@ -18,11 +21,16 @@ inline int player_capabilities(bool custom) {
 #else
     constexpr auto arch="unknown";
 #endif
+#ifdef _WIN32
+    constexpr int live=0;
+#else
+    const int live=custom?1:0;
+#endif
     // Flight protocol stays compatible with the Stage 2 editor.
     std::cout << "{\"protocol\":1,\"player\":\"" << (custom?"custom":"gp2")
               << "\",\"arch\":\"" << arch
               << "\",\"rules\":2,\"graphics\":1,\"terrain\":3,\"seams\":1,"
-                 "\"stills\":" << (custom?1:0) << ",\"preview\":" << (custom?1:0) << ",\"worlds\":[\"City\",\"Orbital\"],\"environments\":1}\n";
+                 "\"stills\":" << (custom?1:0) << ",\"preview\":" << live << ",\"worlds\":[\"City\",\"Orbital\"],\"environments\":1}\n";
     return 0;
 }
 
@@ -31,10 +39,16 @@ inline std::string check_gped_session(const std::filesystem::path& assets,
     namespace fs=std::filesystem;
     const auto root=assets.parent_path();
     auto matches=[](const char* key,const fs::path& expected) {
+#ifdef _WIN32
+        const std::string name(key);
+        const auto value=gp::host::environment_path(std::wstring(name.begin(),name.end()).c_str());
+        return value && *value==expected;
+#else
         auto value=std::getenv(key);
         return value && fs::path(value)==expected;
+#endif
     };
-    if(!assets.is_absolute() || assets!=root/"mission" || fs::canonical(assets)!=assets ||
+    if(!assets.is_absolute() || assets!=root/"mission" || !fs::is_directory(assets) || fs::canonical(assets)!=assets ||
        ini!=root/"home/config/GPoliceWOJ.ini" || !fs::is_regular_file(ini) || fs::canonical(ini)!=ini ||
        !matches("HOME",root/"home") || !matches("XDG_CONFIG_HOME",ini.parent_path()) ||
        !matches("XDG_DATA_HOME",root/"home/data") || !matches("WOJ_CONFIG",ini))

@@ -2,6 +2,9 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "graphics_settings.h"
+#ifdef _WIN32
+#include "windows_startup.h"
+#endif
 #include "../../shared/opengl_version.h"
 #include <stdio.h>
 #include <errno.h>
@@ -101,6 +104,9 @@ int gp_graphics_hint(const GPConfig *c,int row,char *out,size_t size){
  }
  if(row!=GP_GRAPHICS_HUD && row!=GP_GRAPHICS_MENUS)return 0;
  const int menus=row==GP_GRAPHICS_MENUS;
+ /* A card that cannot hold the HUD pack greys the row with no line; the log says why
+  * (docs/GRAPHICS-MENU.md#hud-texture-limit). */
+ if(!menus && gp_config_pack(GP_PACK_HUD)==GP_PACK_TOO_LARGE)return 0;
  for(int choice=1;choice<=(menus?2:1);choice++)if(gp_config_presentation_unavailable(c,menus,choice,out,size))return 1;
  return 0;
 }
@@ -184,7 +190,12 @@ int gp_graphics_first_run(const char *path,GPConfig *c,char *error,size_t size){
  /* Present but off, so a player can switch it on without adding the section. */
  fputs("[Diagnostics]\n; true writes a step-by-step log of each menu-idle attract demo beside the\n"
        "; launcher run.log (or in attract-logs beside this INI). Off by default.\nAttractLog = false\n",f);
- int bad=fflush(f)||fsync(fileno(f));if(fclose(f))bad=1;
+#ifdef _WIN32
+ int bad=fflush(f)||gp_windows_flush_file(f);
+#else
+ int bad=fflush(f)||fsync(fileno(f));
+#endif
+ if(fclose(f))bad=1;
  if(bad){unlink(path);if(size)snprintf(error,size,"Cannot write first-run INI");return 0;}
  next.loaded=1;*c=next;return 1;
 }

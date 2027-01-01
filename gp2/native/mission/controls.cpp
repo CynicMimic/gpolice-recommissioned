@@ -1,4 +1,10 @@
 #include "controls.hpp"
+#include "flight_feedback.hpp"
+
+#ifdef __linux__
+// SDL 2.24 added this symbol. Older libraries still support rumble.
+extern "C" const char *SDLCALL SDL_JoystickPath(SDL_Joystick *) __attribute__((weak));
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -51,6 +57,8 @@ void Controls::refresh_devices() {
 }
 void Controls::menu_settings(const Settings& next) {
     const bool reopen=settings_.controller!=next.controller || settings_.device!=next.device;
+    if(reopen || settings_.force_feedback!=next.force_feedback || settings_.force_strength!=next.force_strength)
+        close_force();
     settings_=next;
     if(reopen)refresh_devices();
     rearm();
@@ -115,6 +123,7 @@ Controls::~Controls() {
 }
 
 void Controls::close_pad(Pad& p) {
+    if(p.id==force_pad_)close_force();
     if(p.handle)SDL_GameControllerClose(p.handle);
     else if(p.stick)SDL_JoystickClose(p.stick);
 }
@@ -138,6 +147,10 @@ void Controls::open(int index) {
     p.stick=p.handle?SDL_GameControllerGetJoystick(p.handle):SDL_JoystickOpen(index);
     if(!p.stick) {notes_.push_back(std::string("cannot open controller: ")+SDL_GetError());return;}
     p.id=id;p.name=name?name:"joystick";p.device=device;
+    // Opening a mapping can initialise trigger axes to their rest values.
+    // Poll once before sampling held inputs so a depressed trigger cannot
+    // appear to be a fresh press on the next field.
+    if(p.handle)SDL_GameControllerUpdate();
     block_held(p);
     notes_.push_back("controller connected: "+p.name+" ("+device+") ["+(p.handle?"mapped":"raw")+
         ", "+std::to_string(SDL_JoystickNumButtons(p.stick))+" buttons, "+std::to_string(SDL_JoystickNumAxes(p.stick))+
@@ -381,6 +394,10 @@ int Controls::raw(Action a,Context context) const {
 
 FieldInput Controls::field(Context context,bool focused) {
     focused_=focused;
+    if(force_pad_>=0) {
+        if(last_device_!=Device::controller || force_pad_!=last_pad_)close_force();
+        else if(!focused || context!=Context::flight || camera_mode_)stop_force();
+    }
     for(auto& p:pads_) {
         if(!focused)block_held(p);
         else for(int code=1;code<=pad_max;++code)
@@ -554,6 +571,11 @@ Controls::Navigation Controls::navigation() {
     n.step=(fire[1]?1:0)-(fire[0]?1:0)+(fire[5]?10:0)-(fire[4]?10:0);
     n.adjust=(fire[3]?1:0)-(fire[2]?1:0);
     n.home=fire[6];n.end=fire[7];
+    // Square in the PAL gallery is the west face button, independent of
+    // the current flight layout. Track it across panels without repeating.
+    const bool west=pad(SDL_CONTROLLER_BUTTON_X);
+    n.west=west && !west_held_;
+    west_held_=west;
     n.shift=k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT];
     n.wheel=trace_.wheel;
     return n;
@@ -596,7 +618,49 @@ std::string Controls::connected() const {
     return out;
 }
 
+void Controls::close_force() {
+#ifdef __linux__
+    if(force_pad_>=0)stick_close();
+#endif
+    force_pad_=-1;
+}
+void Controls::stop_force() {
+#ifdef __linux__
+    if(force_pad_>=0)stick_stop(0);
+#endif
+}
+
+void Controls::feedback(const FlightPulse& pulse) {
+    if(!pulse.motors || !focused_ || context_!=Context::flight || camera_mode_ ||
+       last_device_!=Device::controller || !settings_.controller)return;
+#ifdef __linux__
+    if(settings_.force_feedback && settings_.force_strength>0) {
+        if(force_pad_!=last_pad_) {
+            close_force();
+            for(auto& p:pads_)if(p.id==last_pad_ && SDL_JoystickGetAttached(p.stick)) {
+                // Cache failed probes as well. A hotplug or settings change
+                // clears the attempt. Auto never opens unidentified devices.
+                force_pad_=p.id;
+                const auto type=SDL_JoystickGetType(p.stick);
+                if(type==SDL_JOYSTICK_TYPE_FLIGHT_STICK ||
+                   (!p.handle && type==SDL_JOYSTICK_TYPE_UNKNOWN && settings_.device!="auto"))
+                    stick_open(SDL_JoystickPath?SDL_JoystickPath(p.stick):nullptr,
+                               SDL_JoystickGetVendor(p.stick),SDL_JoystickGetProduct(p.stick),settings_.force_strength);
+                break;
+            }
+        }
+        // Every pulse expires on the device. No held effects or renewal.
+        if(force_pad_>=0 && stick_connected()) {
+            if(stick_play(0,&pulse.force,SDL_GetTicks(),0))return;
+            stick_stop(0);
+        }
+    }
+#endif
+    rumble(pulse.motors,pulse.force.duration/1000);
+}
+
 void Controls::rumble(unsigned strength,unsigned milliseconds) {
+    if(!strength)stop_force();
     // A stop must reach every open device even after input switches to mouse,
     // or after the player disables the setting.
     if(strength && (!settings_.vibration || last_device_!=Device::controller))return;

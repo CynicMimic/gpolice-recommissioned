@@ -209,6 +209,9 @@ static void clear(uint32_t index){
     int outside=!gp_native_engine_active();if(outside)begin();
     uint8_t rgb[3]={0};if(outside){if(!s.memory.read(s.memory.context,0x5419cc+(index&255)*3,rgb,3))reject(0x494e00,"missing clear palette");for(unsigned i=0;i<3;i++){if(rgb[i]>63)reject(0x494e00,"invalid clear palette");rgb[i]<<=2;}}
     else if(read32(0x579618)){uint32_t packed=read32(0x579624);rgb[0]=(uint8_t)(packed>>16)&252;rgb[1]=(uint8_t)(packed>>8)&252;rgb[2]=(uint8_t)packed&252;}
+    /* A game frame starts black, so painting it black again adds nothing. */
+    gp_render_phase phase;
+    if(outside&&!(rgb[0]|rgb[1]|rgb[2])&&gp_native_engine_phase(&phase)&&phase==GP_RENDER_GAME){end();return;}
     gp_engine_view view;gp_native_engine_view(&view);float w=(float)view.width,h=(float)view.height;
     gp_render_vertex v[4]={{0,0,0,1,0,0,{0}},{w,0,0,1,0,0,{0}},{w,h,0,1,0,0,{0}},{0,h,0,1,0,0,{0}}};
     for(unsigned i=0;i<4;i++){memcpy(v[i].rgba,rgb,3);v[i].rgba[3]=255;}const uint32_t indices[]={0,1,2,0,2,3};

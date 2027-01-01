@@ -77,7 +77,7 @@ FrameTimes::Summary FrameTimes::summary() const {
     return out;
 }
 
-FrameLog::FrameLog(const std::string& path):out_(path) {
+FrameLog::FrameLog(const std::filesystem::path& path):out_(path) {
     if(out_)out_<<"frame,field,screen,start_ms,present_ms,interval_ms,draw_ms,swap_ms,blend_time_ms,alpha,blended,"
                   "field_late_ms,pacing,refresh_hz,counter_fps,queue_wait_ms,unfinished,finished_frame,finished_latency_ms,city_triangles,city_colour_bytes,city_draws,"
                   "shadow_casters,shadow_groups,shadow_receivers,shadow_draws,shadow_culled";

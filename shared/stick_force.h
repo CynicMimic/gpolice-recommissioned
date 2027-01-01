@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Magnitudes and gain use the DirectInput nominal range (0..10000), angles
  * are clockwise hundredths of a degree, and timing is in microseconds. */
 enum StickWave { STICK_CONSTANT, STICK_SINE, STICK_SQUARE, STICK_SAW_DOWN, STICK_SPRING };
@@ -22,4 +26,7 @@ int stick_playing(unsigned slot, uint32_t now);
 void stick_stop(unsigned slot);
 void stick_refresh(uint32_t now);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

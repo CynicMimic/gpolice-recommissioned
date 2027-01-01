@@ -80,7 +80,7 @@ def main():
             archive.writestr("START-HERE.txt",
                 "G-Police: Weapons of Justice — Linux native player\n\n"
                 "Extract the entire archive, including the hidden .local/ui folder, in a writable directory. "
-                "That folder supplies the remastered menu scenes, loading portraits, emblem and dispatch animation. "
+                "That folder supplies the remastered menu scenes, loading portraits, emblem, police mark and dispatch animation. "
                 "Run sha256sum -c tools/release-ui.sha256 from the extracted directory to verify them. "
                 "Install Python 3 with Pillow, FFmpeg, "
                 "SDL2 and OpenGL for the architecture you use. Set WOJ_CUE to the absolute path of your "

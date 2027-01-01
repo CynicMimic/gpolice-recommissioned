@@ -72,6 +72,8 @@ struct Settings {
     // [Controller]
     bool controller=true;
     bool vibration=true;
+    bool force_feedback=false;
+    int force_strength=50;
     PadProfile profile=PadProfile::modern;
     std::string device="auto";            // every mapped pad/unmapped joystick, or a Device id
     bool invert_pitch=true;

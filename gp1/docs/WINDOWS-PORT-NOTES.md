@@ -1,5 +1,7 @@
 # Deferred Windows port: findings only
 
+**1 January 2027.** G-Police now runs on Windows: [guide](WINDOWS.md), [build](../../docs/WINDOWS-BUILD.md). The notes below are from before the port.
+
 The new [Control Setup](CONTROL-SETUP.md) reads SDL mouse button IDs, precise wheel events, semantic game-controller positions, and raw joystick axes, hats and buttons. The saved device selector uses SDL GUID and connection order among identical devices. A Windows build needs target-driver checks for mouse side buttons, differently reported controller GUIDs, hotplug, focus recovery and pointer scaling across both menu styles.
 
 Controller layouts use the SDL2 GameController API and platform-tagged [controller mappings](NATIVE-CONTROLLER.md). The release and physical-device tests ran on Mint X11. Windows device enumeration, mappings and hotplug need target-host validation.

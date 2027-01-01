@@ -13,6 +13,7 @@ struct TargetAcquisition {
     int current=-1,pending=-1,x=160,y=128;
     int lock_age=280;
     bool initialized=false;
+    bool following=false; // GAMERAPP 8011f984
     // MAING 800acf6c. Input order is the original target-list traversal order.
     void select(const std::vector<TargetProjection>& targets,bool space,bool starburst,
                 int aim_x,int aim_y) {
@@ -47,6 +48,18 @@ struct TargetAcquisition {
                 current=candidate;pending=-1;x=best->x;y=best->y;lock_age=0;
             }
         }
+    }
+    // GAMERAPP 801218f0..801219c4. A held primary follows an acquired
+    // target. A pending reticle alone does not engage the controller.
+    void raptor_lock(const std::vector<TargetProjection>& targets,int aim_x,int aim_y,
+                     bool primary,int now,int& last) {
+        if(!following && now-last>300) {
+            select(targets,false,false,aim_x,aim_y);
+            if(current>=0)last=now;
+        }
+        if(current>=0 && std::none_of(targets.begin(),targets.end(),
+            [&](const auto& t){return t.id==current;}))current=-1;
+        following=primary && current>=0;
     }
     // GAMEGYRO 8010bbb4..8010bf1c / GP3DSP 800c196c..800c1ce4.
     void animate(const std::vector<TargetProjection>& targets,bool space,int elapsed) {

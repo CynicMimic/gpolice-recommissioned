@@ -1,6 +1,8 @@
 """The viewport owns the context. The native player library owns its GL render targets."""
 import ctypes as C
 import math
+import os
+from pathlib import Path
 import sys
 
 from graphics import ROWS, combined_effects, further_black
@@ -9,14 +11,18 @@ from media import GP2_BINARY, ROOT
 
 def library_path():
     from desktop_io import PREVIEW_LIBRARY as name
+    if os.name == "nt" and (value := os.environ.get("GPED_PREVIEW_DLL")):
+        path = Path(value)
+        if not path.is_absolute():
+            raise ValueError("GPED_PREVIEW_DLL must be an absolute path")
+        return path
     path = ROOT / "build" / name
     return path if path.is_file() else GP2_BINARY.with_name(name)
 
 
 def check_install():
-    import os
-    routes = ROOT / "build/gped-routes"
-    if not routes.is_file() or not os.access(routes,os.X_OK):
+    from road_routes import CHECKER
+    if not CHECKER.is_file() or not os.access(CHECKER,os.X_OK):
         raise ValueError("Missing City route checker. Install gped-routes.")
     lib = C.CDLL(str(library_path()))
     for name in ("open","close","begin","finish","material","samples"):

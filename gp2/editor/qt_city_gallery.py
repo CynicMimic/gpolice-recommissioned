@@ -13,6 +13,8 @@ from PySide6.QtCore import QProcess, QTimer, Qt, QSize, QEvent, QObject, QRect
 from PySide6.QtGui import QPixmap, QColor, QPen
 from PySide6.QtWidgets import QListWidget, QListView, QStyledItemDelegate, QStyle
 
+from project_storage import move_into_place
+
 
 def render():
     from types import SimpleNamespace
@@ -256,7 +258,7 @@ class Gallery(QListWidget):
                     self.folder.mkdir(parents=True,exist_ok=True)
                     with tempfile.NamedTemporaryFile(dir=self.folder,delete=False) as tmp:
                         tmp.write(raw)
-                    os.replace(tmp.name,self.path(key))
+                    move_into_place(tmp.name,self.path(key))
                     # Limit to 512 preview files, each at most 224 x 176 on a 1x display.
                     if self.disk is None:
                         entries=sorted(self.folder.glob("*.png"),key=lambda p:p.stat().st_mtime)

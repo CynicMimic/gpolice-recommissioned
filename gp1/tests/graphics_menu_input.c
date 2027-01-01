@@ -11,24 +11,55 @@ static int preview_active,subtitle_updates;
 static GPConfig last_subtitles;
 void gp_gameplay_toggle(void){assert(0 && "Unexpected civilian collision change");}
 int gp_gameplay_enabled(void){return 1;}
+int s2_available(void){return 1;}
 void s2_preview(int active){preview_active=active;}
 void gp_subtitle_pc_configure(const GPConfig *config){last_subtitles=*config;++subtitle_updates;}
-Uint32 SDL_GetWindowFlags(SDL_Window *w){(void)w;return 0;}
-int SDL_GetWindowDisplayIndex(SDL_Window *w){(void)w;return -1;}
-const char *hle_screen_settings(int *bars,int *fullscreen){(void)bars;*fullscreen=0;return "sharp";}
+/* The window. Built with GP_REAL_WINDOW it is SDL's own, and only the window checks run. */
+static int host_fullscreen;
+const char *hle_screen_settings(int *bars,int *fullscreen){(void)bars;*fullscreen=host_fullscreen;return "sharp";}
 void (*hle_screen_settings_hook)(const char *,int,int);
-void hle_screen_fullscreen(int on){(void)on;}
+void hle_screen_fullscreen(int on){
+ host_fullscreen=on;SDL_SetWindowFullscreen(gp_render_window(),on?SDL_WINDOW_FULLSCREEN_DESKTOP:0);
+ if(hle_screen_settings_hook)hle_screen_settings_hook("sharp",0,on);
+}
+#ifdef GP_REAL_WINDOW
+static SDL_Window *real_window;
+void *gp_render_window(void){return real_window;}
+#else
+/* SDL's rules: a maximised or fullscreen window keeps its own place underneath,
+ * resizing a maximised one leaves it marked maximised, and maximising it again does nothing. */
+static struct {SDL_Rect normal,shown;Uint32 flags;} fake={{40,30,640,480},{40,30,640,480},0};
+static const SDL_Rect fake_desktop={0,0,1920,1080};
+Uint32 SDL_GetWindowFlags(SDL_Window *w){(void)w;return fake.flags;}
+int SDL_GetWindowDisplayIndex(SDL_Window *w){(void)w;return 0;}
+void *SDL_GetWindowData(SDL_Window *w,const char *name){(void)w;(void)name;return &fixed_picture;}
+void SDL_GetWindowPosition(SDL_Window *w,int *x,int *y){(void)w;*x=fake.shown.x;*y=fake.shown.y;}
+void SDL_GetWindowSize(SDL_Window *w,int *x,int *y){(void)w;*x=fake.shown.w;*y=fake.shown.h;}
+static void fake_show(void){fake.shown=fake.flags&(SDL_WINDOW_FULLSCREEN|SDL_WINDOW_MAXIMIZED)?fake_desktop:fake.normal;}
+void SDL_SetWindowSize(SDL_Window *w,int x,int y){(void)w;
+ if(fake.flags&SDL_WINDOW_MAXIMIZED&&!(fake.flags&SDL_WINDOW_FULLSCREEN)){fake.shown.w=x;fake.shown.h=y;return;}
+ fake.normal.w=x;fake.normal.h=y;fake_show();}
+void SDL_SetWindowPosition(SDL_Window *w,int x,int y){(void)w;
+ if(SDL_WINDOWPOS_ISCENTERED(x))x=(fake_desktop.w-fake.normal.w)/2;
+ if(SDL_WINDOWPOS_ISCENTERED(y))y=(fake_desktop.h-fake.normal.h)/2;
+ fake.normal.x=x;fake.normal.y=y;fake_show();}
+int SDL_GetWindowBordersSize(SDL_Window *w,int *t,int *l,int *b,int *r){(void)w;(void)t;(void)l;(void)b;(void)r;return -1;}
+void SDL_RestoreWindow(SDL_Window *w){(void)w;if(!(fake.flags&SDL_WINDOW_MAXIMIZED))return;fake.flags&=~SDL_WINDOW_MAXIMIZED;fake_show();}
+void SDL_MaximizeWindow(SDL_Window *w){(void)w;if(fake.flags&SDL_WINDOW_MAXIMIZED)return;fake.flags|=SDL_WINDOW_MAXIMIZED;fake_show();}
+int SDL_SetWindowFullscreen(SDL_Window *w,Uint32 flags){(void)w;fake.flags=(fake.flags&~SDL_WINDOW_FULLSCREEN_DESKTOP)|flags;fake_show();return 0;}
+void *gp_render_window(void){return (SDL_Window *)1;}
+#endif
 int gp_render_is_legacy(void){return 0;}
 int gp_render_msaa_supported(int samples){return samples==2||samples==4;}
 float gp_render_max_anisotropy(void){return 4;}
 int gp_render_scene_shaders(void){return 1;}
 int gp_render_atmosphere_shaders(void){return 1;}
-void *gp_render_window(void){return (SDL_Window *)1;}
 SDL_Window *SDL_GetKeyboardFocus(void){return focused?(SDL_Window *)1:NULL;}
 SDL_Window *SDL_GetMouseFocus(void){return focused?(SDL_Window *)1:NULL;}
 Uint32 SDL_GetMouseState(int *x,int *y){if(x)*x=mx;if(y)*y=my;return held_mouse;}
-void SDL_GetWindowSize(SDL_Window *w,int *x,int *y){(void)w;*x=640;*y=480;}
+#ifndef GP_REAL_WINDOW
 void SDL_GL_GetDrawableSize(SDL_Window *w,int *x,int *y){SDL_GetWindowSize(w,x,y);}
+#endif
 int gp_render_crt_map_pointer(int x,int y,int *gx,int *gy){*gx=x;*gy=y;return 1;}
 int gp_render_get_info(gp_render_info *info){(void)info;return 0;}
 void gp_render_menu_controls(int active){(void)active;}
@@ -61,7 +92,10 @@ static void press(unsigned key) {
 static void test_subtitles(void) {
     /* Open an old INI, drive the actual Game Setup tick with fresh presses,
      * then check a concurrent edit and the immediate-save Back behaviour. */
-    char path[]="/tmp/gp-subtitle-menu-XXXXXX",error[256];
+    char path[4096],error[256];
+    const char *temp=getenv("TMPDIR");
+    int n=snprintf(path,sizeof path,"%s/gp-subtitle-menu-XXXXXX",temp?temp:".");
+    assert(n>0 && (size_t)n<sizeof path);
     int fd=mkstemp(path);assert(fd>=0);
     FILE *ini=fdopen(fd,"w");assert(ini);
     fputs("[Native]\nConfigVersion=2\n[Gameplay]\nCivilianShipCollisions=true\n",ini);
@@ -99,7 +133,77 @@ static void test_subtitles(void) {
     assert(!strcmp(gp_config_string(&saved,"Subtitles","Size"),"small"));
     assert(!unlink(path));
 }
+/* Rejecting a display change puts the window back: its place, its size, and
+ * whether it was maximised or fullscreen (docs/GRAPHICS-MENU.md#reject-display). */
+static void settle(void){
+#ifdef GP_REAL_WINDOW
+ for(int i=0;i<30;i++){SDL_PumpEvents();SDL_Delay(10);}
+#endif
+}
+typedef struct {SDL_Rect at;Uint32 state;} place;
+static place where(void){
+ place p;SDL_Window *w=gp_render_window();settle();
+ SDL_GetWindowPosition(w,&p.at.x,&p.at.y);SDL_GetWindowSize(w,&p.at.w,&p.at.h);
+ p.state=SDL_GetWindowFlags(w)&(SDL_WINDOW_FULLSCREEN_DESKTOP|SDL_WINDOW_MAXIMIZED);return p;
+}
+static int same(const char *what,place a,place b){
+ if(!memcmp(&a,&b,sizeof a))return 1;
+ fprintf(stderr,"%s: was %d,%d %dx%d state %x, now %d,%d %dx%d state %x\n",what,
+  a.at.x,a.at.y,a.at.w,a.at.h,a.state,b.at.x,b.at.y,b.at.w,b.at.h,b.state);return 0;
+}
+static int test_reject_display(void){
+ static const char *const starts[]={"window","maximised","fullscreen"};
+ SDL_Window *w=gp_render_window();int bad=0,cases=0;
+ hle_screen_settings_hook=host_display_changed;
+ for(int start=0;start<3;start++)for(int fixed=0;fixed<2;fixed++)for(int to_full=0;to_full<2;to_full++){
+  char what[96];snprintf(what,sizeof what,"%s%s, rejected %s",starts[start],fixed?" with a fixed picture":"",to_full?"fullscreen":"window");
+  init_page();
+  /* An ordinary window first, moved and resized by hand. */
+  fixed_picture=(SDL_Point){0,0};was_fullscreen=0;
+  if(host_fullscreen)hle_screen_fullscreen(0);
+  settle();SDL_RestoreWindow(w);settle();SDL_SetWindowSize(w,700,520);SDL_SetWindowPosition(w,137,91);
+  place under=where();
+  if(fixed)fixed_picture=(SDL_Point){640,480};
+  /* Some window managers shift a window by its frame each time it leaves fullscreen,
+   * by F11 too. Measure that shift, and allow for it once for each exit. */
+  if(start==2){
+   hle_screen_fullscreen(1);settle();hle_screen_fullscreen(0);place left=where();
+   SDL_SetWindowSize(w,under.at.w,under.at.h);SDL_SetWindowPosition(w,under.at.x,under.at.y);settle();
+   if(!to_full){left.at.x+=left.at.x-under.at.x;left.at.y+=left.at.y-under.at.y;}
+   under=left;
+  }
+  if(start==1){SDL_MaximizeWindow(w);settle();}
+  if(start==2)hle_screen_fullscreen(1);
+  const place before=where();
+  if(start==1&&!(before.state&SDL_WINDOW_MAXIMIZED)){fprintf(stderr,"%s: the window manager did not maximise\n",what);return -1;}
+  set(&s.candidate,"Display","ResolutionMode","fixed");set(&s.candidate,"Display","Width","800");set(&s.candidate,"Display","Height","600");
+  set(&s.candidate,"Display","Fullscreen",to_full?"true":"false");
+  const int shown=preview_display();settle();
+#ifndef GP_REAL_WINDOW
+  assert(shown);
+#endif
+  (void)shown;restore_display();cases++;
+  if(!same(what,before,where())){bad++;continue;}
+  /* What lies under a maximised or fullscreen window must be unchanged too. */
+  if(start==1)SDL_RestoreWindow(w);
+  if(start==2)hle_screen_fullscreen(0);
+  strcat(what,", underneath");bad+=!same(what,under,where());
+ }
+ hle_screen_settings_hook=NULL;
+ printf("rejected display changes: %d of %d put the window back\n",cases-bad,cases);return bad;
+}
+#ifdef GP_REAL_WINDOW
 int main(void){
+ if(SDL_Init(SDL_INIT_VIDEO)){printf("SKIP no display: %s\n",SDL_GetError());return 77;}
+ real_window=SDL_CreateWindow("Private window fixture",40,30,640,480,SDL_WINDOW_RESIZABLE);assert(real_window);
+ const int bad=test_reject_display();SDL_DestroyWindow(real_window);SDL_Quit();
+ if(bad<0){puts("SKIP no window manager");return 77;}
+ return bad!=0;
+}
+#else
+int main(void){
+ assert(!test_reject_display());
+ fake.flags=0;fake.normal=(SDL_Rect){40,30,640,480};fake_show();
  gp_test_arena_begin(0x600000);
  test_subtitles();
  for(int row=0;row<GP_GRAPHICS_COUNT;row++){
@@ -134,7 +238,7 @@ int main(void){
  init_page();assert(mouse(466,208,0)==1);click(466,208);assert(s.first==LAST_FIRST);mouse(466,208,0);assert(s.first==LAST_FIRST);
  init_page();assert(mouse(411,228,0)==1&&highlighted(OK_ROW));assert(mouse(77,228,0)==1&&highlighted(CANCEL_ROW));
  assert(mouse(77,228,1)==2&&!s.active);assert(!applied);
- init_page();char path[]="/tmp/gp-graphics-menu-input-XXXXXX",error[512];int fd=mkstemp(path);assert(fd>=0);close(fd);unlink(path);
+ init_page();char path[4096];const char *private_temp=getenv("TMPDIR");int temporary_n=snprintf(path,sizeof path,"%s/gp-graphics-menu-input-XXXXXX",private_temp?private_temp:".");assert(temporary_n>0&&(size_t)temporary_n<sizeof path);char error[512];int fd=mkstemp(path);assert(fd>=0);close(fd);unlink(path);
  assert(gp_graphics_first_run(path,&s.opened,error,sizeof error));s.accepted=s.candidate=s.opened;snprintf(s.path,sizeof s.path,"%s",path);
  click(442,y_of(GP_GRAPHICS_BLUR));
  click(442,y_of(GP_GRAPHICS_VSYNC));assert(gp_config_int(&s.candidate,"Graphics","VSync"));
@@ -148,3 +252,14 @@ int main(void){
  init_page();s.confirmation=1;s.deadline=SDL_GetTicks()+15000;focused=0;gp_graphics_menu_tick();assert(s.request==3);
  gp_test_arena_end(0x600000);puts("graphics menu: hover, arrow-only changes, Furthest and the Unlocked override, bounds, scroll, one-click save/cancel, release gate and display confirmation passed");return 0;
 }
+#endif
+
+#ifdef _WIN32
+/* COFF retains these public draw paths; this CPU input test must never render. */
+int gp_render_draw(gp_render_class c,uint32_t tex,const gp_render_vertex *v,size_t n,const uint32_t *ix,size_t ni){abort();}
+uint32_t gp_render_texture_rgba(int w,int h,const uint8_t *p,size_t n,int sample){abort();}
+int gp_render_texture_release(uint32_t t){abort();}
+int gp_native_engine_sprite_draw(uint32_t handle,const gp_engine_sprite *sprite){abort();}
+uint32_t gp_frontend_settings_backdrop(void){abort();}
+int gp_gameplay_failed(void){return 0;}
+#endif

@@ -7,4 +7,8 @@
  * GP_PACK_MISSING, GP_PACK_DAMAGED or, for the HUD pack when
  * GP_HUD_PHOSPHOR=0, GP_PACK_OFF. */
 int gp_presentation_probe(int pack,const char *path);
+/* The longest side of any picture in the HUD pack that the last probe found
+ * present; 0 without one. The driver's limit is known only once the renderer
+ * opens, so main.c compares the two there. */
+int gp_presentation_hud_side(void);
 #endif

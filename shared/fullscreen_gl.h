@@ -10,6 +10,10 @@ typedef struct {
     int width, height;
     PFNGLUSEPROGRAMPROC use_program;
     int npot;
+#ifdef _WIN32
+    /* opengl32.dll exports OpenGL 1.1 only. */
+    PFNGLACTIVETEXTUREPROC active_texture;
+#endif
 } GPBackbufferScale;
 
 static inline int gp_texture_extent(int size, int npot) {
@@ -28,13 +32,20 @@ static inline int gp_scale_backbuffer(GPBackbufferScale *cache, int w, int h, in
         sscanf((const char *)glGetString(GL_VERSION), "%d", &major);
         cache->npot = major >= 2 || SDL_GL_ExtensionSupported("GL_ARB_texture_non_power_of_two");
         if (major >= 2) cache->use_program = (PFNGLUSEPROGRAMPROC)SDL_GL_GetProcAddress("glUseProgram");
+#ifdef _WIN32
+        cache->active_texture = (PFNGLACTIVETEXTUREPROC)SDL_GL_GetProcAddress("glActiveTexture");
+#endif
         glGenTextures(1, &cache->texture);
         if (!cache->texture) return 0;
     }
     const int tw = gp_texture_extent(w, cache->npot), th = gp_texture_extent(h, cache->npot);
     glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_CURRENT_BIT | GL_TRANSFORM_BIT |
                  GL_VIEWPORT_BIT | GL_COLOR_BUFFER_BIT | GL_PIXEL_MODE_BIT);
+#ifdef _WIN32
+    if (cache->active_texture) cache->active_texture(GL_TEXTURE0);
+#else
     glActiveTexture(GL_TEXTURE0);
+#endif
     glBindTexture(GL_TEXTURE_2D, cache->texture);
     if (tw != cache->width || th != cache->height) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, tw, th, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);

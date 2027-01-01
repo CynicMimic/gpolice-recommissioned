@@ -16,9 +16,19 @@ parser.add_argument("checkout", type=Path)
 parser.add_argument("wheels", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--zip", dest="zip_path", type=Path, help="Write the player ZIP and SHA256SUMS in a release directory")
-parser.add_argument("--remastered-assets", type=Path, help="Directory of separately supplied, approved presentation packs")
+parser.add_argument("--remastered-assets", type=Path, help="Take the HD HUD, menus and fonts from this folder instead of the checkout's assets")
 args = parser.parse_args()
 root = args.checkout.resolve()
+# This is Beta 1's recipe: runtime-CMakeLists.txt lists that source. Since then
+# the game also needs shared/, so a package of it would stop while it compiles.
+if any("../shared/" in path.read_text(encoding="utf-8", errors="replace") for path in (root / "src").rglob("*.[ch]")):
+    raise SystemExit("This packager is for Beta 1 source only. For today's G-Police, alone or with the sequel, "
+                     "use gp2/tools/beta2/build.py (gp2/tools/beta2/README.md).")
+# Every installer carries the HD files (the user, 1 January 2027). The public
+# edition keeps the two largest compressed, so unpack those first.
+presentation = args.remastered_assets or root / "assets"
+if not args.remastered_assets and (root / "scripts/prepare_hd_packs.py").is_file():
+    subprocess.run(["python3", "-B", root / "scripts/prepare_hd_packs.py"], check=True)
 output = args.output.resolve()
 output.mkdir(parents=True, exist_ok=True)
 tables = ["src/render/shadows/models.h", "src/render/shadows/vehicle_sources.c",
@@ -28,6 +38,10 @@ assets = ["controllers/LICENSE", "controllers/gamecontrollerdb.txt", "menus/GPol
           "hud/GPoliceHUD.bin", "fonts/GPoliceMenuFonts.bin", "monitor/GPoliceMonitor.bin",
           "fonts/ui/GraphicsInterface.bin", "fonts/ui/GPoliceMenuReconstruction-Regular.ttf",
           "fonts/ui/GPInterfaceCondensed-Regular.ttf"]
+
+absent = [name for name in assets[2:] if not (presentation / name).is_file()]
+if absent:
+    raise SystemExit("The installer needs these HD files:\n" + "\n".join(str(presentation / name) for name in absent))
 
 with tempfile.TemporaryDirectory(prefix="gpolice-package-") as temp:
     stage = Path(temp) / "source"
@@ -56,18 +70,13 @@ with tempfile.TemporaryDirectory(prefix="gpolice-package-") as temp:
         copy(root / "scripts" / script, "scripts/" + script)
     for name in assets[:2]:
         copy(root / "assets" / name, "assets/" + name)
-    if args.remastered_assets:
-        for name in assets[2:]:
-            copy(args.remastered_assets / name, "assets/" + name)
-        ini = stage / "config/GPoliceNative.ini"
-        text = ini.read_text()
-        settings = ConfigParser(interpolation=None)
-        settings.optionxform = str
-        settings.read_string(text)
-        settings.set("Frontend", "Style", "recommissioned")
-        settings.set("HUD", "Style", "hd")
-        with ini.open("w") as output_ini:
-            settings.write(output_ini)
+    for name in assets[2:]:
+        copy(presentation / name, "assets/" + name)
+    # The shipped settings must show them.
+    settings = ConfigParser(interpolation=None)
+    settings.read(stage / "config/GPoliceNative.ini", encoding="utf-8")
+    if (settings.get("HUD", "Style"), settings.get("Frontend", "Style")) != ("hd", "recommissioned"):
+        raise SystemExit("config/GPoliceNative.ini does not select the HD HUD and Recommissioned menus")
     for script in ("build_game.sh", "linux_install.py", "disc_source.py"):
         copy(HERE / script, "scripts/" + script)
     upstream = root / "third_party/pcrecomp"

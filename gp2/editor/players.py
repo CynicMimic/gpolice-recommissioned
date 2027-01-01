@@ -31,7 +31,12 @@ def target(p):
 
 
 def binary(role):
-    return {"gp1": executable(media.PC_ROOT, "gpolice-native"),
+    gp1 = executable(media.PC_ROOT, "gpolice-native")
+    if os.name == "nt":
+        gp1 = Path(os.environ.get("GPED_GP1_BINARY") or executable(media.PC_ROOT, "gpolice-native-windows"))
+        if not gp1.is_absolute():
+            raise ValueError("GPED_GP1_BINARY must be an absolute path")
+    return {"gp1": gp1,
             "gp2": media.GP2_BINARY, "custom": media.CUSTOM_BINARY}[role]
 
 
@@ -49,12 +54,26 @@ def stat_identity(s):
 
 def architecture():
     machine = platform.machine().lower()
+    if os.name == "nt" and machine in ("amd64", "x86_64"):
+        machine = "x86_64"
     default = "i686" if machine in ("i386", "i486", "i586", "i686") or (
         machine == "x86_64" and sys.maxsize < 2**32) else machine
     return os.environ.get("GPED_TARGET_ARCH", default)
 
 
-def check_machine(header, arch):
+def check_machine(image, arch):
+    header = image.read(64)
+    if os.name == "nt":
+        offset = int.from_bytes(header[60:64], "little")
+        if len(header) != 64 or header[:2] != b"MZ" or not 64 <= offset <= 1 << 20:
+            raise ValueError("Expected a native Windows x64 PE executable")
+        image.seek(offset)
+        pe = image.read(26)
+        if (arch != "x86_64" or len(pe) != 26 or pe[:6] != b"PE\0\0\x64\x86"
+                or pe[22] & 0x02 == 0 or pe[23] & 0x20 or pe[24:] != b"\x0b\x02"):
+            raise ValueError("Expected a native Windows x64 PE executable")
+        image.seek(0)
+        return
     if sys.platform.startswith("linux"):
         elf = {("x86_64", 2, 62), ("i686", 1, 3), ("aarch64", 2, 183)}
         if (header[:4] != b"\x7fELF" or len(header) < 20 or header[5] != 1 or
@@ -113,7 +132,7 @@ def _digest(path, identity):
 @lru_cache(maxsize=16)
 def _probe(role, path, identity, arch):
     with path.open("rb") as f:
-        check_machine(f.read(20), arch)
+        check_machine(f, arch)
         data = f.read() if role == "gp2" else None
     protocol = preview = 0
     if role == "gp1":
@@ -137,6 +156,9 @@ def _probe(role, path, identity, arch):
         except json.JSONDecodeError:
             raise ValueError("Malformed player capability reply") from None
         check_reply(reply, role, arch)
+        if os.name == "nt" and (reply["preview"] != 0 or
+                type(reply.get("stills")) is not int or reply["stills"] != int(role=="custom")):
+            raise ValueError("Incompatible Windows preview or stills capability")
         protocol, preview = reply["protocol"], reply["preview"]
     if stamp(path) != identity:
         raise ValueError("Player changed while checking it")
@@ -193,7 +215,7 @@ def verified(p, opened):
         path = lib.maps_path(game) / (entry[2]+".gped")
         if origin(path) != opened:
             return False
-        edits = json.loads((path.resolve().parent / ".edited").read_text())
+        edits = json.loads((path.resolve().parent / ".edited").read_text(encoding="utf-8"))
         if not isinstance(edits, list) or not all(isinstance(x, str) for x in edits) or path.name in edits:
             return False
         # The complete validated document, including ordered export inputs.
@@ -245,6 +267,13 @@ def session(p, opened, temporary, pin):
 
 
 def exec_player(record, cmd, env):
+    if os.name == "nt":
+        player = Path(cmd[0])
+        if list(stamp(player)) != record["identity"]:
+            raise ValueError("Player was replaced. Reopen GPed and retry.")
+        # The Windows session worker and its player inherit the same owned job.
+        raise SystemExit(subprocess.run(cmd, env=env, cwd=env['HOME'], stdin=subprocess.DEVNULL,
+                                        creationflags=subprocess.CREATE_NO_WINDOW).returncode)
     # On Linux execute the same inode we checked even if the installation
     # selector or a development symlink switches just before exec.
     if os.execve in os.supports_fd:
@@ -259,7 +288,7 @@ def exec_player(record, cmd, env):
 
 def verify_session(p, folder):
     # Reconstruct from trusted library roots. A worker never accepts an executable path.
-    record = json.loads((folder / "player.json").read_text())
+    record = json.loads((folder / "player.json").read_text(encoding="utf-8"))
     if (not isinstance(record, dict) or type(record.get("version")) is not int
             or type(record.get("original")) is not bool or type(record.get("temporary")) is not bool or
             record != session(p, record.get("opened"), record.get("temporary"), record.get("pin"))):

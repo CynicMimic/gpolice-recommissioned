@@ -126,6 +126,9 @@ public:
     struct Features {
         bool crisp=false, radial=false, haze=false, bloom=false, motion=false, furthest=false, surface=false;
         unsigned surface_elements=0;   // with surface: the SURFACE_* bits its program holds; 0: the general program
+        // MSAA (docs/GRAPHICS.md#msaa-texels): the sample count whose positions read magnified texels, or 0,
+        // and how the world textures are filtered (TEXEL_MAGNIFIED, TEXEL_NEAREST or TEXEL_LINEAR).
+        int texels=0, texel_filter=0, texel_anisotropy=1;
     };
     // One frame's atmosphere; colour 0..1, distances in world units, `up` the
     // world's +Y in eye space and `camera_y` the camera's world height.
@@ -164,6 +167,7 @@ public:
     void clear_emission();
     void emission_override(float gain);  // < 0: none
     void smooth_sampling(bool);          // scene_gl::smooth_sampling
+    void own_alpha(bool);                // scene_gl::own_alpha
     static constexpr float additive_gain=.65f;
     // Interface bloom gains, the first game's: HUD markings and text 0.20,
     // panel and menu text 0.28. Backgrounds, frames and logos use 0.
@@ -224,6 +228,9 @@ void emission_override(float);
 // Our own textures (the fire cards): the driver's smooth filter for the following draws, whatever Texture
 // Filtering says. Without it the exact magnification of that setting would turn them into blocks.
 void smooth_sampling(bool);
+// The following draws test alpha against a value of their own (surface marks), so
+// MSAA's texel reads must not decide which texels stay.
+void own_alpha(bool);
 // Standard HUD markings participate in both interface bloom and local phosphor.
 // Callers can select the phosphor mask independently of the bloom gain.
 void interface_emission(float);

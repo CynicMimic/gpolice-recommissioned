@@ -1,0 +1,9 @@
+LICENSE.md
+CREDITS.md
+gp1/third_party/pcrecomp/LICENSE
+gp1/third_party/pcrecomp/NOTICE
+gp1/third_party/pcrecomp/LICENSES/blast-zlib.txt
+shared/smaa/LICENSE.txt
+gp1/assets/controllers/LICENSE
+shared/SubtitleFace-LICENSE.txt
+gp2/examples/projects/Night Shift/Credits/licences.txt

@@ -1,3 +1,4 @@
+#include "platform/windows_host_file.hpp"
 #include "debug_tools.hpp"
 #include "player_view.hpp"
 #include <algorithm>
@@ -63,9 +64,15 @@ const std::vector<MissionChoice>& mission_choices() {
 }
 
 fs::path demo_directory() {
+#ifdef _WIN32
+    if(auto path=gp::host::environment_path(L"XDG_DATA_HOME");path && path->is_absolute())return *path/L"gpolice-woj/demos";
+    if(auto path=gp::host::environment_path(L"LOCALAPPDATA");path && path->is_absolute())return *path/L"GPoliceWeaponsOfJustice/demos";
+    throw std::runtime_error("No private GP2 data directory; set LOCALAPPDATA or XDG_DATA_HOME");
+#else
     if(const char* d=std::getenv("XDG_DATA_HOME"); d && *d && fs::path(d).is_absolute())return fs::path(d)/"gpolice-woj/demos";
     if(const char* h=std::getenv("HOME"); h && *h)return fs::path(h)/".local/share/gpolice-woj/demos";
     return fs::current_path()/"demos";
+#endif
 }
 
 std::string demo_text(const Demo& d) {
@@ -323,15 +330,16 @@ void DebugTools::stop_recording(bool announce) {
     fs::create_directories(dir,ec);
     auto path=dir/(mission_key_+"-"+name+".wojdemo");
     for(int n=2;fs::exists(path,ec);++n)path=dir/(mission_key_+"-"+name+"-"+std::to_string(n)+".wojdemo");
-    const auto temporary=path.string()+".part";
+    auto temporary=path;
+    temporary+=".part";
     {
         std::ofstream out(temporary,std::ios::binary);
         out<<demo_text(d);
-        if(!out) {toast("Cannot save the recording in "+dir.string());return;}
+        if(!out) {toast("Cannot save the recording in "+dir.u8string());return;}
     }
     fs::rename(temporary,path,ec);
     if(ec) {toast("Cannot save the recording: "+ec.message());return;}
-    notes_.push_back("demo saved: "+path.string());
+    notes_.push_back("demo saved: "+path.u8string());
     if(announce)toast("Saved "+clock_text(d.seconds())+" demo");
 }
 void DebugTools::finish() {stop_recording(false);}
@@ -344,7 +352,7 @@ void DebugTools::refresh_demos() {
         if(f.path().extension()!=".wojdemo")continue;
         std::string error;
         if(auto d=parse_demo(read_file(f.path()),error)) {d->path=f.path();demos_.push_back(std::move(*d));}
-        else notes_.push_back("demo skipped: "+f.path().string()+": "+error);
+        else notes_.push_back("demo skipped: "+f.path().u8string()+": "+error);
     }
     std::sort(demos_.begin(),demos_.end(),[](const Demo& a,const Demo& b){return a.created>b.created;});
 }
@@ -384,7 +392,7 @@ void DebugTools::save_game(int slot) {
         write_save(save_slot(slot),save);
         overwrite_slot_=slot;
         campaign_notice(true,"Saved in slot "+std::to_string(slot)+". Continue from the mission results.");
-        notes_.push_back("saved game: "+save_slot(slot).string());
+        notes_.push_back("saved game: "+save_slot(slot).u8string());
     } catch(const std::exception& e) {
         notes_.push_back(std::string("Save failed: ")+e.what());
         campaign_notice(false,"Could not write this slot. The previous save has been kept. Check the save folder and available space.");
@@ -517,7 +525,7 @@ void DebugTools::start_playback(Demo d) {
     camera_.reset();time_stopped_=false;
     catch_source_=&playback_->demo.entries;
     begin_catch_up(playback_->position,true);
-    notes_.push_back("demo playback: "+playback_->demo.path.string());
+    notes_.push_back("demo playback: "+playback_->demo.path.u8string());
 }
 void DebugTools::stop_playback() {
     if(!playback_)return;

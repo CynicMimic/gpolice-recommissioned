@@ -54,6 +54,8 @@ class Session {
     void finish_entry(bool skip,int now);
     std::filesystem::path assets_dir_; // for a handover vehicle's player-weapons-MODEL.bin
     int initial_player_model_=0;
+    unsigned player_recharge_due_=0;
+    void recharge_player(unsigned now);
     double presentation_fov() const {return scenario.scriptedCamera()?1:fov_scale(fov_degrees_,collision_.space);}
     double gameplay_fov() const {return use_display_view()?presentation_fov():1;}
     void reset(bool briefing);
@@ -124,5 +126,9 @@ public:
     void report(std::ostream&) const;
     // Asteroid-field objects, for controlled verification harnesses only.
     std::vector<Asteroid>& asteroid_actors_for_checks() {return asteroids_.actors;}
+private:
+    // Locked 4:3 gameplay keeps PAL motion for primary debris which the
+    // extended view still animates. Indices refer to panel.fragments.
+    std::vector<std::pair<std::size_t,Fragment>> pal_fragments_;
 };
 } // namespace woj::mission

@@ -1,5 +1,6 @@
 #include "render.hpp"
 #include "hud_instruments.hpp"
+#include "lap_display.hpp"
 
 #include <algorithm>
 #include <string>
@@ -124,17 +125,19 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
         well(secondary_x,secondary_y);
         const int ammo=f.inventory.secondary_amount();
         auto preview=f.inventory;
+        if(!preview.secondary)preview.select_secondary();
         const int x=gyro?264:242;
         const int elapsed=f.armament.clock-f.armament.cycle_last;
         const bool sliding=f.armament.previous_secondary>=0 && elapsed>=0 && elapsed<=200;
         const int shift=sliding?elapsed*8/200:0;
         if(sliding)preview.secondary=f.armament.previous_secondary;
+        preview.resolve_secondary();
         for(int row=0;row<(sliding?4:3);++row) {
             const int red=row==0?255:row==1?90:45;
             const int green=row==0?255-shift*255/8:row==1?90+shift*165/8:row==2?45+shift*45/8:shift*45/8;
             hud_instruments::ink(sliding?0:red,sliding?green:0,0);
             instrument_text(name(preview.secondary),x,y+8*row-shift);
-            preview.select_secondary(true);
+            preview.next_preview();
         }
         if(ammo<0) {
             glColor3ub(200,200,200);
@@ -201,7 +204,18 @@ void Renderer::urban_instruments(const Scenario& scenario,const Flight& f,const 
             }
         }
     };
-    readout(panel.tracked,false);readout(scenario.waypointActor(),true);
+    // MAING 80109218 selects the lap panel in place of both identification panels.
+    if(scenario.lap_mode) {
+        lap_display(false,scenario.lap_mode,scenario.source_clock(),scenario.lap_start,
+                    scenario.best_lap,scenario.last_lap,scenario.lap_target,
+            [&](int x,int y,int r,int g,int b,std::string_view title,std::string_view value) {
+                hud_instruments::ink(r,g,b);
+                instrument_text(title,x,y);
+                if(!value.empty())instrument_text(value,x,y+6);
+            });
+    } else {
+        readout(panel.tracked,false);readout(scenario.waypointActor(),true);
+    }
     if(panel.target_scan.actor>=0 && panel.target_scan.remaining>0) {
         const int done=(5000-panel.target_scan.remaining)*136/5000,width=135-done;
         hud_instruments::ink(phase<151?25:255);instrument_text("SCANNING",136,202);

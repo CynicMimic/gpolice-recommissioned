@@ -1,3 +1,4 @@
+#include "../../../shared/gl_proc.h"
 #include "haze_shader.h"
 #include "hud_shader.h"
 /* Direct OpenGL engine renderer. No DirectDraw/D3D calls, execute-buffer
@@ -62,7 +63,7 @@ typedef struct { GLuint emission_mask,lit_mask; float emission_gain,ui_emission_
 enum { GP_RENDER_TEXTURE_CAPACITY = 2304 };
 static struct {
     SDL_Window *window; SDL_GLContext context; SDL_threadID thread;
-    GLuint program,vao,packet_buffer,white; GLint size_uniform,cutout_uniform,fog_uniform,flat_uniform,affine_uniform,hud_uniform,hud_aa_uniform,hud_gain_uniform;
+    GLuint program,vao,packet_buffer,white; GLint size_uniform,cutout_uniform,fog_uniform,flat_uniform,affine_uniform,hud_uniform,hud_aa_uniform,hud_gain_uniform,texel_uniform;
     uint8_t *packet_bytes;size_t packet_capacity;
     target resolved, multisample;
     GLuint present_framebuffer;
@@ -71,6 +72,7 @@ static struct {
     gp_render_phase frame_phase;
     image textures[GP_RENDER_TEXTURE_CAPACITY];
     int configured, frame_open, ready, has_anisotropy, smaa_opened;
+    int unfinished, finish_failed; /* frame_finish has not run for the last frame, or could not */
     float max_anisotropy;
     gp_frontend_cache *frontend;
     float clear_rgb[3];
@@ -135,6 +137,11 @@ static GLint emission_uniform,emission_mask_uniform,ui_emission_uniform;
 /* Surface shading, stage 0 (surface_pass.inc, docs/SURFACE-SHADING.md). */
 static void surface_options(void);
 static void surface_open(const char *vertex,const char *fragment);
+/* Smooth texel borders with MSAA (texel_edges.inc). samples, filter, probes: what the scene programs were built for. */
+static struct {int samples,filter,probes,refused;float sent[3];const char *vertex,*fragment;} texels;
+static int texels_open(const char *vertex,const char *fragment,const gp_render_options *);
+static int texels_update(const gp_render_options *);
+static void texel_draw_state(const gp_render_material *,uint32_t texture,int first);
 static void surface_draw_state(const gp_render_material *,uint32_t);
 static int surface_smoke_program(const gp_render_material *,uint32_t);
 static void surface_clear_colour(gp_render_phase);
@@ -423,6 +430,31 @@ static int valid_options(const gp_render_options *options){
 static GPBackbufferScale legacy_scale;
 static SDL_atomic_t scale_failed;
 #include "legacy_render.inc"
+/* SMAA's place in the frame (docs/NATIVE-SMAA.md#hud-last): after the world and
+ * the cockpit, before the HUD. waiting: the world has ended and the pass has not
+ * run. cockpit: the cockpit is being drawn, so draws do not start the pass. */
+static struct {int waiting,cockpit,done;} smaa;
+static int smaa_run(void){
+    const GLenum colour=GL_COLOR_ATTACHMENT0;
+    smaa.waiting=smaa.cockpit=0;smaa.done=1;
+    gl_BindFramebuffer(GL_FRAMEBUFFER,r.resolved.framebuffer);gl_DrawBuffers(1,&colour);
+    if(!gp_smaa_apply(r.resolved.framebuffer,&r.resolved.colour,r.info.drawable_width,r.info.drawable_height,
+        r.error,sizeof r.error))return 0;
+    gl_Viewport(r.info.x,r.info.drawable_height-r.info.y-r.info.height,r.info.width,r.info.height);
+    gl_UseProgram(r.program);gl_BindVertexArray(r.vao);gl_BindBuffer(GL_ARRAY_BUFFER,r.packet_buffer);
+    gl_ActiveTexture(GL_TEXTURE0);gl_DepthMask(GL_TRUE);
+    return 1;
+}
+static int smaa_world_end(void){
+    if(legacy_mode||!r.options.smaa||r.frame_phase!=GP_RENDER_GAME||smaa.done)return 1;
+    if(!flush_draws())return 0;
+    smaa.waiting=1;return 1;
+}
+int gp_render_smaa_cockpit(int drawing){
+    if(!smaa.waiting)return 1;
+    if(drawing){smaa.cockpit=1;return 1;}
+    return owner()&&flush_draws()&&smaa_run();
+}
 static void (*output_draw)(int,int);
 static int (*output_refresh)(void);
 void gp_render_output_hook(void (*draw)(int,int),int (*refresh)(void)){
@@ -483,6 +515,7 @@ static void scene_uniforms(void){
     r.hud_aa_uniform=gl_GetUniformLocation(r.program,"hud_aa");
     r.hud_gain_uniform=gl_GetUniformLocation(r.program,"hud_gain");
     r.flat_uniform=gl_GetUniformLocation(r.program,"flat_shading");r.affine_uniform=gl_GetUniformLocation(r.program,"affine_texture");
+    r.texel_uniform=gl_GetUniformLocation(r.program,"texel_state");
 }
 static GLuint shader(GLenum type,const char *source){
     GLuint result=gl_CreateShader(type);gl_ShaderSource(result,1,&source,NULL);gl_CompileShader(result);
@@ -495,7 +528,7 @@ int gp_render_open(void *sdl_window){
     r.window=sdl_window;r.context=SDL_GL_CreateContext(r.window);r.thread=SDL_ThreadID();
     if(!r.context)return fail("Requested OpenGL context could not be created: %s; select OpenGLVersion=auto or a supported version",SDL_GetError());
     const GLubyte *(APIENTRY *version_string)(GLenum)=NULL;
-    *(void **)(&version_string)=SDL_GL_GetProcAddress("glGetString");
+    *(void **)(&version_string)=gp_gl_get_proc("glGetString");
     const char *actual=version_string?(const char*)version_string(GL_VERSION):"unknown";
     version_report(actual?actual:"unknown",version_string?(const char *)version_string(GL_VENDOR):NULL,
                    version_string?(const char *)version_string(GL_RENDERER):NULL);
@@ -520,7 +553,7 @@ int gp_render_open(void *sdl_window){
         else{parts_calibrate();fprintf(stderr,"[render] Frame parts: %s; one clock read costs %.0f ns\n",parts.mode==2?"finish (waits for the GPU before each present)":"cpu",
             parts.read_ticks*1e9/(double)SDL_GetPerformanceFrequency());}
     }
-#define LOAD(result,name,args) do { *(void **)(&gl_##name)=SDL_GL_GetProcAddress("gl" #name); if(!gl_##name&&!legacy_mode){fail("Required GL function missing: gl" #name);goto error;} } while(0);
+#define LOAD(result,name,args) do { *(void **)(&gl_##name)=gp_gl_get_proc("gl" #name); if(!gl_##name&&!legacy_mode){fail("Required GL function missing: gl" #name);goto error;} } while(0);
     GL_FUNCTIONS(LOAD)
     if(!legacy_mode && full_gl32){GL32_FUNCTIONS(LOAD)}
 #undef LOAD
@@ -539,15 +572,8 @@ int gp_render_open(void *sdl_window){
     if(SDL_GL_SetSwapInterval(r.options.vsync?1:0)!=0 && r.options.vsync){fail("Requested VSync could not be selected: %s",SDL_GetError());goto error;}
     const char *vertex="#version 130\ninvariant gl_Position;in vec4 position;in vec2 uv;in vec4 colour;uniform vec2 logical_size;out vec2 texcoord;noperspective out vec2 affinecoord;out vec4 tint;flat out vec4 flat_tint;void main(){float w=1.0/position.w;vec2 ndc=vec2(position.x/logical_size.x*2.0-1.0,1.0-position.y/logical_size.y*2.0);gl_Position=vec4(ndc*w,(position.z*2.0-1.0)*w,w);texcoord=uv;affinecoord=uv;tint=colour;flat_tint=colour;}";
     const char *fragment="#version 130\n" GP_HAZE_GLSL "uniform int haze_mode;\nin vec2 texcoord;noperspective in vec2 affinecoord;in vec4 tint;flat in vec4 flat_tint;\nuniform int flat_shading;uniform int affine_texture;uniform sampler2D image;uniform int cutout;uniform vec4 fog;\n" GP_HUD_GLSL "out vec4 output_colour;out vec4 output_emission;uniform float emission_gain;uniform int ui_emission;uniform sampler2D emission_mask;\nvoid main(){\n output_emission=vec4(0); if(hud_extent.x>0.0){\n  vec2 p=affinecoord,edge=hud_edge(p);output_colour=hud_colour(p,tint,edge);\n  output_emission=vec4(tint.rgb*edge.x*edge.y*emission_gain*smoothstep(.25,.8,max(tint.r,max(tint.g,tint.b))),edge.x*edge.y*tint.a);return;\n }\n vec4 texel=texture(image,affine_texture!=0?affinecoord:texcoord);\n if(cutout!=0&&texel.a<0.5)discard;\n vec4 c=texel*(flat_shading!=0?flat_tint:tint);vec2 hf=haze_mode!=0?haze_factors(gl_FragCoord.xy,gl_FragCoord.w):vec2(1,0);float ht=hf.x;vec3 base=mix(fog.rgb,c.rgb,fog.a);output_colour=vec4(haze_mode==1?base*ht+haze_added(gl_FragCoord.xy,hf.y):base*ht,c.a);output_emission=vec4(0,0,0,c.a);if(emission_gain>0.0){float peak=max(texel.r,max(texel.g,texel.b));float gate=ui_emission!=0?smoothstep(.25,.8,max(c.r,max(c.g,c.b)))*smoothstep(.55,.95,texel.a):smoothstep(.016,.12,peak);output_emission.rgb=c.rgb*gate*fog.a*ht*emission_gain*texture(emission_mask,affine_texture!=0?affinecoord:texcoord).r;}\n}";
-    GLuint vs=shader(GL_VERTEX_SHADER,vertex),fs=shader(GL_FRAGMENT_SHADER,fragment);
-    if(!vs || !fs){if(vs)gl_DeleteShader(vs);if(fs)gl_DeleteShader(fs);goto error;}
-    r.program=gl_CreateProgram();gl_AttachShader(r.program,vs);gl_AttachShader(r.program,fs);link_program(r.program);
-    gl_DeleteShader(vs);gl_DeleteShader(fs);GLint ok;gl_GetProgramiv(r.program,GL_LINK_STATUS,&ok);
-    if(!ok){char log[1024];gl_GetProgramInfoLog(r.program,sizeof log,NULL,log);fail("Shader link: %s",log);goto error;}
-    scene_uniforms();
     if(full_gl32)gl_ProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
-    gl_UseProgram(r.program);gl_Uniform1i(gl_GetUniformLocation(r.program,"image"),0);
-    surface_open(vertex,fragment);
+    if(!texels_open(vertex,fragment,&r.options))goto error;
     timer_open(actual_major*10+actual_minor);
     gl_GenVertexArrays(1,&r.vao);gl_BindVertexArray(r.vao);gl_GenBuffers(1,&r.packet_buffer);
     gl_BindBuffer(GL_ARRAY_BUFFER,r.packet_buffer);gl_BindBuffer(GL_ELEMENT_ARRAY_BUFFER,r.packet_buffer);
@@ -606,7 +632,7 @@ void gp_render_close(void){
     free(r.packet_bytes);r.packet_bytes=NULL;r.packet_capacity=0;
     gp_frontend_cache_destroy(r.frontend);r.frontend=NULL;
     free(legacy_array);legacy_array=NULL;
-    SDL_GL_DeleteContext(r.context);r.context=NULL;r.window=NULL;r.program=r.vao=r.packet_buffer=r.white=0;r.frame_open=r.ready=0;
+    SDL_GL_DeleteContext(r.context);r.context=NULL;r.window=NULL;r.program=r.vao=r.packet_buffer=r.white=0;r.frame_open=r.ready=r.unfinished=r.finish_failed=0;
     batch.vertex_count=batch.index_count=0;batch.error=0;
     stream.vertex_count=stream.index_count=stream.command_count=0;
 }
@@ -681,7 +707,7 @@ static int render_begin(gp_render_phase phase,int logical_width,int logical_heig
     gl_Viewport(r.info.x,height-r.info.y-r.info.height,r.info.width,r.info.height);
     gl_ActiveTexture(GL_TEXTURE0);gl_Disable(GL_SCISSOR_TEST);gl_Disable(GL_CULL_FACE);
     gl_UseProgram(r.program);gl_Uniform2f(r.size_uniform,(float)logical_width,(float)logical_height);
-    r.frame_phase=phase;r.frame_open=1;r.ready=0;r.frontend_reused=0;
+    r.frame_phase=phase;r.frame_open=1;r.ready=r.unfinished=0;r.frontend_reused=0;memset(&smaa,0,sizeof smaa);
     crt_begin(phase);
     if(phase==GP_RENDER_FRONTEND){
         struct {int width,height,logical_width,logical_height;unsigned bloom;float clear[3];} key={0};
@@ -702,6 +728,20 @@ static int render_begin(gp_render_phase phase,int logical_width,int logical_heig
     }
     return ok;
 }
+/* The last steps of a frame, taken when it is shown or read back: the MSAA
+ * resolve, SMAA if it has not run, and the screen's label. A game frame that
+ * another begins over is never seen, so it skips them (docs/NATIVE-MSAA.md#unseen). */
+static int frame_finish(void){
+    if(!r.unfinished)return 1;
+    r.unfinished=0;r.finish_failed=1;
+    if(r.info.samples){gl_BindFramebuffer(GL_READ_FRAMEBUFFER,r.multisample.framebuffer);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,r.resolved.framebuffer);
+        gl_BlitFramebuffer(0,0,r.info.drawable_width,r.info.drawable_height,0,0,r.info.drawable_width,r.info.drawable_height,GL_COLOR_BUFFER_BIT,GL_NEAREST);}
+    r.present_framebuffer=r.resolved.framebuffer;
+    /* Nothing was drawn after the world, or the frame had no world end. */
+    if(r.frame_phase==GP_RENDER_GAME&&r.options.smaa&&!smaa.done&&!smaa_run())return 0;
+    if(!crt_compose(!r.frontend_reused)||!check_gl("finish frame"))return 0;
+    r.finish_failed=0;return 1;
+}
 int gp_render_end(void){
     if(!owner())return 0;
     if(!r.frame_open)return fail("End without a native frame");
@@ -718,16 +758,10 @@ int gp_render_end(void){
         if(reused)r.info.frontend_reused_frames++;
     }
     if(!bloom_frame_end(r.frontend_reused))return 0;
-    if(r.info.samples){gl_BindFramebuffer(GL_READ_FRAMEBUFFER,r.multisample.framebuffer);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,r.resolved.framebuffer);
-        gl_BlitFramebuffer(0,0,r.info.drawable_width,r.info.drawable_height,0,0,r.info.drawable_width,r.info.drawable_height,GL_COLOR_BUFFER_BIT,GL_NEAREST);}
-    r.present_framebuffer=r.resolved.framebuffer;
-    if(r.frame_phase==GP_RENDER_GAME&&r.options.smaa){
-        if(!gp_smaa_apply(r.resolved.colour,r.info.drawable_width,r.info.drawable_height,
-            &r.present_framebuffer,r.error,sizeof r.error))return 0;
-        gl_ActiveTexture(GL_TEXTURE0);
-    }
-    r.frame_open=0;r.ready=1;r.info.submitted_frames++;
-    if(!crt_compose(!r.frontend_reused))return 0;
+    r.frame_open=0;r.ready=1;r.info.submitted_frames++;r.unfinished=1;
+    /* The engine's own clear-screen call is a frame that the next one wipes.
+     * Menus are finished at once: their cache and the CRT depend on it. */
+    if((r.frame_phase!=GP_RENDER_GAME||r.finish_failed)&&!frame_finish())return 0;
     int ok=check_gl("end frame");
     if(ok && perf.enabled && r.frame_phase==GP_RENDER_GAME)
         perf.frame_end_ticks=SDL_GetPerformanceCounter()-perf_start;
@@ -774,6 +808,7 @@ void gp_render_present(void){
     int animated=crt_animation_pending();
     if(!r.ready&&!animated)return;
     if(!owner())return;
+    if(!frame_finish()){fprintf(stderr,"[native-render] %s\n",r.error);return;}
     if(!r.ready){if(!crt_compose(0))return;r.ready=1;}
     uint64_t perf_present=perf.enabled?SDL_GetPerformanceCounter():0;
     uint64_t now=SDL_GetTicks64(),previous=r.info.last_present_ns/1000000u;
@@ -855,6 +890,7 @@ static int apply_draw_state(const gp_render_material *material,uint32_t texture,
     }
     if(!last){float gain[4];gp_hud_gain(hud_intensity,gain);gl_Uniform4f(r.hud_gain_uniform,gain[0],gain[1],gain[2],gain[3]);}
     if(!last || material->cutout!=last->cutout)gl_Uniform1i(r.cutout_uniform,material->cutout);
+    if(texels.samples)texel_draw_state(material,texture,!last);
     if(!last || material->flat_shading!=last->flat_shading)gl_Uniform1i(r.flat_uniform,material->flat_shading);
     if(!last || material->affine_texture!=last->affine_texture)gl_Uniform1i(r.affine_uniform,material->affine_texture);
     if(!previous || previous->visibility!=visibility || memcmp(previous->fog,fog_rgb,3))
@@ -907,6 +943,7 @@ static int upload_geometry(const gp_render_vertex *vertices,size_t vertex_count,
 #include "legacy_haze.inc"
 #include "smoke_pass.inc"
 #include "surface_pass.inc"
+#include "texel_edges.inc"
 static int flush_stream_now(void);
 static int flush_stream(void){uint64_t t=draw_enter();int ok=flush_stream_now();draw_leave(t);return ok;}
 static int flush_stream_now(void){
@@ -954,6 +991,7 @@ static int submit_gpu_now(GLenum primitive,const gp_render_material *material,ui
                           const uint32_t *indices,size_t index_count,float visibility,
                           const uint8_t fog_rgb[3]){
     if(legacy_mode)return legacy_draw(primitive,material,texture,vertices,indices,index_count,visibility,fog_rgb);
+    if(smaa.waiting&&!smaa.cockpit&&!smaa_run())return 0; /* the HUD begins; the world is already flushed */
     bloom_note(material,texture,vertices,vertex_count,visibility);
     if(stream.enabled&&r.frame_phase==GP_RENDER_GAME&&
        vertex_count<=GP_STREAM_VERTICES&&index_count<=GP_STREAM_INDICES){
@@ -1107,7 +1145,12 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
         const gp_hud_glyph *g=gp_hud_find_glyph(vertices,im->hud_w,im->hud_h,im->hud_glyphs,im->hud_glyph_count);
         /* Audited atlas draws must select a known isolated cell. Unknown draws
          * cannot sample the repacked atlas as if it still had OEM UVs. */
-        if(im->hud_glyph_count&&!g)return fail("Unknown HUD font cell");
+        if(im->hud_glyph_count&&!g)return fail("Unknown HUD font cell: texture=%u source=%ux%u cells=%u uvpx=[%.6g,%.6g;%.6g,%.6g;%.6g,%.6g;%.6g,%.6g]",
+            texture,im->hud_w,im->hud_h,im->hud_glyph_count,
+            vertices[0].u*im->hud_w,vertices[0].v*im->hud_h,
+            vertices[1].u*im->hud_w,vertices[1].v*im->hud_h,
+            vertices[2].u*im->hud_w,vertices[2].v*im->hud_h,
+            vertices[3].u*im->hud_w,vertices[3].v*im->hud_h);
         if(g?gp_hud_glyph_quad(hud_vertices,vertices,im->hud_w,im->hud_h,im->width,im->height,g,0):
              gp_hud_texture_quad(hud_vertices,vertices,im->hud_w,im->hud_h,im->hud_pad,im->hud_atlas)){
             hud_material=*material;hud_material.blend=gp_hud_blend(material->blend);hud_material.cutout=0;
@@ -1329,6 +1372,11 @@ int gp_render_lines(gp_render_class kind,const gp_render_vertex *vertices,size_t
 int gp_render_draw(gp_render_class draw_class,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count){
     const uint8_t fog[3]={0};return gp_render_draw_fog(draw_class,texture,vertices,vertex_count,indices,index_count,1,fog);
 }
+int gp_render_texture_side(int side){return legacy_mode&&side>0?legacy_side(side):side;}
+int gp_render_texture_limit(void){
+    GLint limit=0;if(!owner())return 0;
+    gl_GetIntegerv(GL_MAX_TEXTURE_SIZE,&limit);return limit>0?limit:0;
+}
 uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *pixels,size_t bytes,int sampling){
     if(!owner())return 0;
     if(!flush_draws())return 0;
@@ -1482,10 +1530,16 @@ int gp_render_texture_release(uint32_t handle){
     gl_DeleteTextures(1,&object);free(r.textures[handle&65535].hud_glyphs);r.textures[handle&65535].hud_glyphs=NULL;r.textures[handle&65535].hud_glyph_count=0;r.textures[handle&65535].object=0;return check_gl("texture release");
 }
 static int read_rgb_now(uint8_t *pixels,size_t bytes){
+    if(getenv("GP_BENCH_COMPLETION_LOG")&&gl_Finish){
+        gl_Finish();
+        static int logged;
+        if(!logged){fprintf(stderr,"[bench-surface] drawable=%dx%d swap_interval=%d\n",r.info.drawable_width,r.info.drawable_height,SDL_GL_GetSwapInterval());logged=1;}
+    }
     if(!owner())return 0;
     if(!flush_draws())return 0;
     size_t row=(size_t)r.info.drawable_width*3,total=row*(size_t)r.info.drawable_height;
     if(r.frame_open||(!legacy_mode&&!r.resolved.framebuffer)||!pixels||bytes!=total)return fail("Invalid completed native frame readback");
+    if(!frame_finish())return 0;
     if(legacy_mode)gl_ReadBuffer(r.ready?GL_BACK:GL_FRONT);else gl_BindFramebuffer(GL_READ_FRAMEBUFFER,r.present_framebuffer);gl_PixelStorei(GL_PACK_ALIGNMENT,1);
     gl_ReadPixels(0,0,r.info.drawable_width,r.info.drawable_height,GL_RGB,GL_UNSIGNED_BYTE,pixels);
     uint8_t *scratch=malloc(row);if(!scratch)return fail("Readback row allocation failed");
@@ -1605,15 +1659,21 @@ static int msaa_supported_now(int samples){
     int ok=gl_GetError()==GL_NO_ERROR && colour==samples && depth==samples;
     gl_BindRenderbuffer(GL_RENDERBUFFER,previous);gl_DeleteRenderbuffers(1,&probe);return ok;
 }
+/* A driver without V-Sync control refuses "off" too, and that is harmless. It is
+ * a failure only when V-Sync was on and stays on (docs/GRAPHICS-MENU.md#vsync-refused). */
+static int set_vsync(int on){
+    if(!SDL_GL_SetSwapInterval(on?1:0))return 1;
+    if(on)return fail("V-Sync is unavailable: %s",SDL_GetError());
+    return !r.options.vsync||fail("V-Sync could not be turned off: %s",SDL_GetError());
+}
 static int update_now(const gp_render_options *options){
     if(!owner()||r.frame_open)return fail("Graphics changes require a completed frame");
-    if(!valid_options(options))return 0;
+    if(!valid_options(options)||!frame_finish())return 0;
     if(options->anisotropy>r.max_anisotropy)return fail("Requested anisotropy is unsupported");
     if(legacy_mode){
         /* The active backbuffer owns its sample count until the window is
          * recreated. The engine reuploads world textures for sampler edits. */
-        if(options->vsync!=r.options.vsync && SDL_GL_SetSwapInterval(options->vsync?1:0) && options->vsync)
-            return fail("V-Sync is unavailable: %s",SDL_GetError());
+        if(options->vsync!=r.options.vsync && !set_vsync(options->vsync))return 0;
         int active_samples=r.options.msaa;
         r.options=*options;r.options.msaa=active_samples;r.error[0]=0;
         return 1;
@@ -1623,8 +1683,8 @@ static int update_now(const gp_render_options *options){
     if(options->msaa&&!make_target(&probe,64,64,options->msaa,1,0)){drop_target(&probe);return 0;}
     drop_target(&probe);
     if(options->smaa&&!r.smaa_opened){if(!gp_smaa_open(r.error,sizeof r.error))return 0;r.smaa_opened=1;}
-    if(SDL_GL_SetSwapInterval(options->vsync?1:0)&&options->vsync)return fail("V-Sync is unavailable: %s",SDL_GetError());
-    if(!frontend_invalidate())return 0;
+    if(!set_vsync(options->vsync))return 0;
+    if(!texels_update(options)||!frontend_invalidate())return 0;
     for(unsigned i=1;i<GP_RENDER_TEXTURE_CAPACITY;i++){
         image *im=&r.textures[i];if(!im->object||im->fixed_sampling)continue;
         gl_BindTexture(GL_TEXTURE_2D,im->object);

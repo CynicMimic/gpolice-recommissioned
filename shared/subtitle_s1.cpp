@@ -5,6 +5,9 @@
 #define GL_GLEXT_PROTOTYPES
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
+#include "gl_proc.h"
+#include "windows_environment_path.hpp"
+#include <string>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,10 +57,25 @@ bool read_track(FILE* in, Pack& result) {
     return !result.empty() && !std::ferror(in);
 }
 
+std::string subtitle_path(const char* name) {
+#ifdef _WIN32
+    try {
+        const auto wide=std::filesystem::u8path(name).wstring();
+        const auto path=gp::host::environment_path(wide.c_str());
+        return path ? path->u8string() : std::string{};
+    } catch(const std::exception&) {
+        return {};
+    }
+#else
+    const char* path=std::getenv(name);
+    return path ? path : "";
+#endif
+}
 void open_pack(const char* game) {
     attempted=true;
     trace=std::getenv("GP_SUBTITLE_TRACE")!=nullptr;
-    const char* path=std::getenv("GP_SUBTITLE_PACK");
+    const auto override_path=subtitle_path("GP_SUBTITLE_PACK");
+    const char* path=override_path.c_str();
     char local[4096];
     if (!path || !*path) {
         char* folder=SDL_GetBasePath();
@@ -97,6 +115,75 @@ struct Overlay {
     GLuint texture=0,program=0,array=0,buffer=0;
     int version=0;
     bool ready=false;
+#ifdef _WIN32
+    PFNGLACTIVETEXTUREPROC glActiveTexture=nullptr;
+    PFNGLBLENDFUNCSEPARATEPROC glBlendFuncSeparate=nullptr;
+    PFNGLCREATEPROGRAMPROC glCreateProgram=nullptr;
+    PFNGLCREATESHADERPROC glCreateShader=nullptr;
+    PFNGLSHADERSOURCEPROC glShaderSource=nullptr;
+    PFNGLCOMPILESHADERPROC glCompileShader=nullptr;
+    PFNGLATTACHSHADERPROC glAttachShader=nullptr;
+    PFNGLDELETESHADERPROC glDeleteShader=nullptr;
+    PFNGLBINDATTRIBLOCATIONPROC glBindAttribLocation=nullptr;
+    PFNGLLINKPROGRAMPROC glLinkProgram=nullptr;
+    PFNGLGETPROGRAMIVPROC glGetProgramiv=nullptr;
+    PFNGLGENVERTEXARRAYSPROC glGenVertexArrays=nullptr;
+    PFNGLGENBUFFERSPROC glGenBuffers=nullptr;
+    PFNGLBLENDEQUATIONPROC glBlendEquation=nullptr;
+    PFNGLUSEPROGRAMPROC glUseProgram=nullptr;
+    PFNGLBINDVERTEXARRAYPROC glBindVertexArray=nullptr;
+    PFNGLBINDBUFFERPROC glBindBuffer=nullptr;
+    PFNGLBUFFERDATAPROC glBufferData=nullptr;
+    PFNGLVERTEXATTRIBPOINTERPROC glVertexAttribPointer=nullptr;
+    PFNGLENABLEVERTEXATTRIBARRAYPROC glEnableVertexAttribArray=nullptr;
+    PFNGLBLENDEQUATIONSEPARATEPROC glBlendEquationSeparate=nullptr;
+    bool resolve() {
+        glActiveTexture=reinterpret_cast<PFNGLACTIVETEXTUREPROC>(gp_gl_get_proc("glActiveTexture"));
+        if(!glActiveTexture) return false;
+        glBlendFuncSeparate=reinterpret_cast<PFNGLBLENDFUNCSEPARATEPROC>(gp_gl_get_proc("glBlendFuncSeparate"));
+        if(!glBlendFuncSeparate) return false;
+        if(version<20) return true;
+        glCreateProgram=reinterpret_cast<PFNGLCREATEPROGRAMPROC>(gp_gl_get_proc("glCreateProgram"));
+        if(!glCreateProgram) return false;
+        glCreateShader=reinterpret_cast<PFNGLCREATESHADERPROC>(gp_gl_get_proc("glCreateShader"));
+        if(!glCreateShader) return false;
+        glShaderSource=reinterpret_cast<PFNGLSHADERSOURCEPROC>(gp_gl_get_proc("glShaderSource"));
+        if(!glShaderSource) return false;
+        glCompileShader=reinterpret_cast<PFNGLCOMPILESHADERPROC>(gp_gl_get_proc("glCompileShader"));
+        if(!glCompileShader) return false;
+        glAttachShader=reinterpret_cast<PFNGLATTACHSHADERPROC>(gp_gl_get_proc("glAttachShader"));
+        if(!glAttachShader) return false;
+        glDeleteShader=reinterpret_cast<PFNGLDELETESHADERPROC>(gp_gl_get_proc("glDeleteShader"));
+        if(!glDeleteShader) return false;
+        glBindAttribLocation=reinterpret_cast<PFNGLBINDATTRIBLOCATIONPROC>(gp_gl_get_proc("glBindAttribLocation"));
+        if(!glBindAttribLocation) return false;
+        glLinkProgram=reinterpret_cast<PFNGLLINKPROGRAMPROC>(gp_gl_get_proc("glLinkProgram"));
+        if(!glLinkProgram) return false;
+        glGetProgramiv=reinterpret_cast<PFNGLGETPROGRAMIVPROC>(gp_gl_get_proc("glGetProgramiv"));
+        if(!glGetProgramiv) return false;
+        glGenVertexArrays=reinterpret_cast<PFNGLGENVERTEXARRAYSPROC>(gp_gl_get_proc("glGenVertexArrays"));
+        if(!glGenVertexArrays) return false;
+        glGenBuffers=reinterpret_cast<PFNGLGENBUFFERSPROC>(gp_gl_get_proc("glGenBuffers"));
+        if(!glGenBuffers) return false;
+        glBlendEquation=reinterpret_cast<PFNGLBLENDEQUATIONPROC>(gp_gl_get_proc("glBlendEquation"));
+        if(!glBlendEquation) return false;
+        glUseProgram=reinterpret_cast<PFNGLUSEPROGRAMPROC>(gp_gl_get_proc("glUseProgram"));
+        if(!glUseProgram) return false;
+        glBindVertexArray=reinterpret_cast<PFNGLBINDVERTEXARRAYPROC>(gp_gl_get_proc("glBindVertexArray"));
+        if(!glBindVertexArray) return false;
+        glBindBuffer=reinterpret_cast<PFNGLBINDBUFFERPROC>(gp_gl_get_proc("glBindBuffer"));
+        if(!glBindBuffer) return false;
+        glBufferData=reinterpret_cast<PFNGLBUFFERDATAPROC>(gp_gl_get_proc("glBufferData"));
+        if(!glBufferData) return false;
+        glVertexAttribPointer=reinterpret_cast<PFNGLVERTEXATTRIBPOINTERPROC>(gp_gl_get_proc("glVertexAttribPointer"));
+        if(!glVertexAttribPointer) return false;
+        glEnableVertexAttribArray=reinterpret_cast<PFNGLENABLEVERTEXATTRIBARRAYPROC>(gp_gl_get_proc("glEnableVertexAttribArray"));
+        if(!glEnableVertexAttribArray) return false;
+        glBlendEquationSeparate=reinterpret_cast<PFNGLBLENDEQUATIONSEPARATEPROC>(gp_gl_get_proc("glBlendEquationSeparate"));
+        if(!glBlendEquationSeparate) return false;
+        return true;
+    }
+#endif
     bool prepare() {
         GLint max_size=0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE,&max_size);
@@ -161,6 +248,9 @@ struct Overlay {
             version=major*10+minor;
         }
         if(!ready && texture) return false;
+#ifdef _WIN32
+        if(!resolve()) return false;
+#endif
         GLint vp[4],unit,tex,prog=0,vao=0,vbo=0,src,dst,sa,da,eq=GL_FUNC_ADD,ea=GL_FUNC_ADD;
         glGetIntegerv(GL_VIEWPORT,vp);
         glGetIntegerv(GL_ACTIVE_TEXTURE,&unit);
@@ -329,10 +419,17 @@ bool paint(const Cue& cue,int w,int h,const char* key,bool sample) {
 
 extern "C" void s1_init() {
     if(attempted) return;
-    const char* path=std::getenv("GP_SUBTITLE_S1");
-    if(!path || !*path) return;
+    const auto path=subtitle_path("GP_SUBTITLE_S1");
+    if(path.empty()) return;
     attempted=true;
-    FILE* file=*path=='/'?std::fopen(path,"rb"):nullptr;
+#ifdef _WIN32
+    FILE* file=nullptr;
+    try {
+        if(std::filesystem::u8path(path).is_absolute()) file=gp_readonly_stream(path.c_str());
+    } catch(const std::exception&) {}
+#else
+    FILE* file=path.front()=='/'?std::fopen(path.c_str(),"rb"):nullptr;
+#endif
     Pack parsed;
     try { legacy=file && read_track(file,parsed); } catch(const std::bad_alloc&) { legacy=false; }
     if(file) std::fclose(file);

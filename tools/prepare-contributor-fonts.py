@@ -14,6 +14,7 @@ titles_dir = root / "gp1/src"
 fonts = root / "gp2/assets/fonts"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("font", type=Path, help="TrueType font to use for missing faces")
+parser.add_argument("--gp1-only", action="store_true", help="Prepare shared settings and GP1 titles without writing GP2 fonts")
 args = parser.parse_args()
 face = ImageFont.truetype(str(args.font), 48)
 body = shared / "SettingsFont.bin"
@@ -44,8 +45,9 @@ if not titles.exists():
         widths.append(width)
     titles.write_bytes(b"GPTITLE1" + widths + atlas.tobytes())
 
-for name in ("GPMapKim", "GPHudMaz", "GPHUDSegmentDigits", "GPBriefingWide",
-             "GPInterfaceCondensed", "GPAngularTest", "GPMissionHeading"):
-    target = fonts / (name + ".ttf")
-    if not target.exists():
-        shutil.copyfile(args.font, target)
+if not args.gp1_only:
+    for name in ("GPMapKim", "GPHudMaz", "GPHUDSegmentDigits", "GPBriefingWide",
+                 "GPInterfaceCondensed", "GPAngularTest", "GPMissionHeading"):
+        target = fonts / (name + ".ttf")
+        if not target.exists():
+            shutil.copyfile(args.font, target)

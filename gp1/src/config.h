@@ -17,6 +17,9 @@ int gp_config_legacy_renderer(const GPConfig *config);
 void gp_config_set_legacy_fallback(int enabled);
 /* Transactional read: errors preserve the caller's entire configuration. */
 int gp_config_read(GPConfig *config,const char *path,char *error,size_t error_size);
+/* Parse an already-open stream without taking ownership; the checked store
+ * uses this to consume the same locked file identity it has already read. */
+int gp_config_read_stream(GPConfig *config,FILE *stream,const char *path,char *error,size_t error_size);
 /* Cross-field capabilities of the direct OpenGL backend, also used by the
  * diagnostic override when the saved renderer remains reference. */
 int gp_config_validate_opengl(const GPConfig *config,char *error,size_t error_size);
@@ -34,8 +37,12 @@ int gp_config_set(GPConfig *config,const char *section,const char *key,
  * saved [HUD] Style and [Frontend] Style are never changed; what can be shown
  * here is derived from them, these pack states and the renderer. */
 enum { GP_PACK_HUD, GP_PACK_MENUS, GP_PACK_FONTS, GP_PACK_MONITOR, GP_PACK_COUNT };
-enum { GP_PACK_PRESENT, GP_PACK_MISSING, GP_PACK_DAMAGED, GP_PACK_OFF /* GP_HUD_PHOSPHOR=0 */ };
+enum { GP_PACK_PRESENT, GP_PACK_MISSING, GP_PACK_DAMAGED, GP_PACK_OFF /* GP_HUD_PHOSPHOR=0 */,
+       GP_PACK_TOO_LARGE /* its pictures exceed the driver's texture limit */ };
 void gp_config_set_pack(int pack,int state);
+/* Once the renderer is open: mark a present pack too large when the texture side
+ * it needs exceeds the driver's limit. Returns 1 when it marks the pack. */
+int gp_config_limit_pack(int pack,int side,int limit);
 int gp_config_pack(int pack);
 /* The pack's path in the game folder, for example assets/hud/GPoliceHUD.bin. */
 const char *gp_config_pack_path(int pack);

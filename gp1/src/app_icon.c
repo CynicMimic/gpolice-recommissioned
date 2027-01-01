@@ -14,6 +14,7 @@ void gp_app_icon_apply(SDL_Window *window) {
         fprintf(stderr, "[app-icon] executable directory: %s\n", SDL_GetError());
         return;
     }
+    /* Beside the program in a Windows build (docs/WINDOWS.md#hd-files). */
     const char suffix[] = "../assets/icons/gpolice-recomp.bmp";
     size_t size = SDL_strlen(base) + sizeof suffix;
     char *path = SDL_malloc(size);
@@ -22,8 +23,15 @@ void gp_app_icon_apply(SDL_Window *window) {
         fprintf(stderr, "[app-icon] cannot allocate asset path\n");
         return;
     }
-    SDL_snprintf(path, size, "%s%s", base, suffix);
-    SDL_Surface *icon = SDL_LoadBMP(path);
+    SDL_Surface *icon = NULL;
+#ifdef _WIN32
+    SDL_snprintf(path, size, "%s%s", base, suffix + 3);
+    icon = SDL_LoadBMP(path);
+#endif
+    if (!icon) {
+        SDL_snprintf(path, size, "%s%s", base, suffix);
+        icon = SDL_LoadBMP(path);
+    }
     if (icon) {
         SDL_SetWindowIcon(window, icon);
         fprintf(stderr, "[app-icon] installed %dx%d RGBA window icon\n", icon->w, icon->h);

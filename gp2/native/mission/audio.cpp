@@ -8,13 +8,13 @@
 
 namespace woj::mission {
 void MissionAudio::Clip::load_sound(const std::filesystem::path& path) {
-    if (!file.open(path.c_str()) || file.size()<12)
-        throw std::runtime_error("Cannot map sound " + path.string());
+    if (!file.open(path) || file.size()<12)
+        throw std::runtime_error("Cannot map sound " + path.u8string());
     const auto* header=file.data();
     rate=gp_readonly_le32(header);
     channels=gp_readonly_le16(header+4);
     frames=gp_readonly_le32(header+8);
-    const auto invalid=[&] { return std::runtime_error("Invalid sound " + path.string()); };
+    const auto invalid=[&] { return std::runtime_error("Invalid sound " + path.u8string()); };
     if (rate<8000 || rate>96000 || (channels!=1 && channels!=2) ||
         gp_readonly_le16(header+6)!=16 || !frames || frames>32000000) throw invalid();
     const uint64_t first_pass=12ULL+uint64_t(frames)*channels*2;
@@ -67,7 +67,7 @@ MissionAudio::MissionAudio(const std::filesystem::path& directory,bool remastere
     : music_(directory),remastered_(remastered),device_owner_(owner) {
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (entry.path().extension() != ".pcm") continue;
-        load_clip(entry.path().stem().string(),entry.path());
+        load_clip(entry.path().stem().u8string(),entry.path());
     }
     if (!clips_.count("engine")) throw std::runtime_error("Missing player engine sample");
     if(device_owner_) {
@@ -208,7 +208,8 @@ void MissionAudio::field(int mood,bool scripted) {
     // voice. Observe sample advance even when the music slider is at zero.
     const bool movie=scripted && mood>=19 && mood<=26 && !menu_mode_ && !radio_.clip && s1_enabled();
     MissionMusic::CutSpan cut;
-    if (!menu_mode_ && mood>=0) music_.mix(mix.data(),field_frames,mood,radio_.clip!=nullptr,movie?&cut:nullptr);
+    if (!menu_mode_ && mood>=0)
+        music_.mix(mix.data(),field_frames,mood,radio_.clip!=nullptr,movie?&cut:nullptr,scripted);
     for(auto& value:mix)value*=music_gain_;
     auto mix_voice=[&](Voice& v,double gain) {
         if (!v.clip) return;
@@ -269,7 +270,7 @@ void MissionAudio::levels(int music,int sfx,int speech,int mode) {
 }
 void MissionAudio::menu_track(const std::filesystem::path& path,bool loop) {
     silence();menu_voice_={};menu_clip_=Clip{};
-    if(!menu_clip_.file.open(path.c_str()) || menu_clip_.file.size()<12)throw std::runtime_error("Missing original menu music: "+path.string());
+    if(!menu_clip_.file.open(path) || menu_clip_.file.size()<12)throw std::runtime_error("Missing original menu music: "+path.u8string());
     const auto* h=menu_clip_.file.data();menu_clip_.rate=gp_readonly_le32(h);menu_clip_.channels=gp_readonly_le16(h+4);menu_clip_.frames=gp_readonly_le32(h+8);
     if(menu_clip_.rate<8000 || menu_clip_.rate>96000 || (menu_clip_.channels!=1 && menu_clip_.channels!=2) || gp_readonly_le16(h+6)!=16 || !menu_clip_.frames || menu_clip_.file.size()!=12ULL+uint64_t(menu_clip_.frames)*menu_clip_.channels*2)throw std::runtime_error("Invalid menu music");
     menu_voice_={&menu_clip_,0,5./9,5./9,1};menu_voice_.loop_start=loop?0:-1;menu_mode_=true;pause(false);

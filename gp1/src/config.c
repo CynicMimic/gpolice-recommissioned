@@ -8,6 +8,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <wchar.h>
+static FILE *open_config_text(const char *path) {
+    int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,NULL,0);if(!n){errno=EINVAL;return NULL;}
+    wchar_t *wide=malloc((size_t)n*sizeof *wide);if(!wide){errno=ENOMEM;return NULL;}
+    if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,wide,n)){free(wide);errno=EINVAL;return NULL;}
+    FILE *file=_wfopen(wide,L"r");free(wide);return file;
+}
+#else
+static FILE *open_config_text(const char *path){return fopen(path,"r");}
+#endif
 struct option {const char *section,*key,*value;char type;long low,high;const char *choices;int active;};
 static const struct option schema[]={
 #include "config_schema.inc"
@@ -116,8 +128,8 @@ static void store_valid_value(GPConfig *config, int index, const char *value) {
     }
 }
 
-int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
-    FILE *file=fopen(path,"r");if(!file)return fail(error,size,0,"cannot read %s: %s",path,strerror(errno));
+int gp_config_read_stream(GPConfig *config,FILE *file,const char *path,char *error,size_t size) {
+    if(!file)return fail(error,size,0,"cannot read %s: invalid stream",path?path:"configuration");
     GPConfig next;gp_config_defaults(&next);
     unsigned char seen[COUNT]={0};
     char line[MAX_LINE_BYTES + 1],section[80]="";unsigned number=0;int result=0;
@@ -159,7 +171,6 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
         seen[i] = 1;
         store_valid_value(&next, i, value);
     }
-    fclose(file);
     if(!result&&!seen[find("Native","ConfigVersion")])result=fail(error,size,number,"[Native] ConfigVersion is required");
     /* Legacy Phosphor controlled the entire replacement. The explicit new
      * master wins; zero intensity must not disable remastered geometry/art. */
@@ -216,6 +227,10 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
         result=gp_config_validate_opengl(&next,error,size);
     if(!result){next.loaded=1;*config=next;if(size)*error=0;}
     return result;
+}
+int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
+    FILE *file=open_config_text(path);if(!file)return fail(error,size,0,"cannot read %s: %s",path,strerror(errno));
+    int result=gp_config_read_stream(config,file,path,error,size);fclose(file);return result;
 }
 const char *gp_config_string(const GPConfig *config,const char *section,const char *key) {
     int i=find(section,key);return i<0?NULL:config->values[i];
@@ -275,18 +290,24 @@ void gp_config_resolve(GPConfig *c) {
 }
 
 static unsigned char packs[GP_PACK_COUNT];
+static int pack_side[GP_PACK_COUNT],pack_limit[GP_PACK_COUNT];
 static const char *const pack_paths[GP_PACK_COUNT]={"assets/hud/GPoliceHUD.bin","assets/menus/GPoliceMenus.bin",
     "assets/fonts/GPoliceMenuFonts.bin","assets/monitor/GPoliceMonitor.bin"};
 static const char *const pack_names[GP_PACK_COUNT]={"HUD pack","Menu pack","Menu font pack","Monitor pack"};
 void gp_config_set_pack(int pack,int state) {
     if(pack>=0&&pack<GP_PACK_COUNT&&state>=GP_PACK_PRESENT&&state<=GP_PACK_OFF)packs[pack]=(unsigned char)state;
 }
+int gp_config_limit_pack(int pack,int side,int limit) {
+    if(gp_config_pack(pack)!=GP_PACK_PRESENT||limit<1||side<=limit)return 0;
+    pack_side[pack]=side;pack_limit[pack]=limit;packs[pack]=GP_PACK_TOO_LARGE;return 1;
+}
 int gp_config_pack(int pack) {return pack>=0&&pack<GP_PACK_COUNT?packs[pack]:GP_PACK_MISSING;}
 const char *gp_config_pack_path(int pack) {return pack>=0&&pack<GP_PACK_COUNT?pack_paths[pack]:"";}
 static int pack_why(int pack,char *why,size_t size) {
     if(packs[pack]==GP_PACK_PRESENT)return 0;
     if(!why||!size)return 1;
-    if(packs[pack]==GP_PACK_OFF)snprintf(why,size,"%s switched off by GP_HUD_PHOSPHOR=0",pack_names[pack]);
+    if(packs[pack]==GP_PACK_TOO_LARGE)snprintf(why,size,"%s needs %d-pixel textures; this card allows %d",pack_names[pack],pack_side[pack],pack_limit[pack]);
+    else if(packs[pack]==GP_PACK_OFF)snprintf(why,size,"%s switched off by GP_HUD_PHOSPHOR=0",pack_names[pack]);
     else snprintf(why,size,"%s %s: %s",pack_names[pack],packs[pack]==GP_PACK_DAMAGED?"damaged":"missing",pack_paths[pack]);
     return 1;
 }

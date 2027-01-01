@@ -26,10 +26,10 @@
 #define GP_HAZE_REVEAL_ROOF 0.75
 /* Shader coefficients: reveal = clamp(d*out[0]+out[1], 0, 1), then smoothed,
  * with out[2] = s the vertical stretch. All zero (off) for invalid input. */
-static inline int gp_haze_reveal_coefficients(double footprint,double roof,double near,double far,double reach,float out[3]){
+static inline int gp_haze_reveal_coefficients(double footprint,double roof,double near_depth,double far_depth,double reach,float out[3]){
     out[0]=out[1]=out[2]=0;
-    if(!(footprint>0)||!(roof>0)||!(near>=0)||!(far>near)||!(reach>0)||!isfinite(footprint*roof*far*reach))return 0;
-    const double n=near*footprint,f=far*footprint;
+    if(!(footprint>0)||!(roof>0)||!(near_depth>=0)||!(far_depth>near_depth)||!(reach>0)||!isfinite(footprint*roof*far_depth*reach))return 0;
+    const double n=near_depth*footprint,f=far_depth*footprint;
     out[0]=(float)(1/(f-n));out[1]=(float)(-n/(f-n));out[2]=(float)(f/(reach*roof));return 1;
 }
 /* The stretched distance of a player-relative offset; units. */
@@ -38,9 +38,9 @@ static inline double gp_haze_reveal_distance(const double rel[3],double stretch)
 }
 /* CPU reference: the smoothed reveal (1 hides the lattice fully) at a
  * player-relative offset; the shader multiplies by 1 - this value. */
-static inline double gp_haze_reveal_hidden(const double rel[3],double footprint,double roof,double near,double far,double reach){
+static inline double gp_haze_reveal_hidden(const double rel[3],double footprint,double roof,double near_depth,double far_depth,double reach){
     float c[3];
-    if(!gp_haze_reveal_coefficients(footprint,roof,near,far,reach,c))return 0;
+    if(!gp_haze_reveal_coefficients(footprint,roof,near_depth,far_depth,reach,c))return 0;
     double t=gp_haze_reveal_distance(rel,c[2])*c[0]+c[1];t=t<0?0:t>1?1:t;
     return t*t*(3-2*t);
 }

@@ -1,5 +1,7 @@
 # G-Police: Recommissioned documentation index
 
+**1 January 2027.** [Windows](WINDOWS.md) · [MSAA](NATIVE-MSAA.md) · [SMAA](NATIVE-SMAA.md) · [HD HUD on older cards](GRAPHICS-MENU.md#hud-texture-limit) · [Refused display changes](GRAPHICS-MENU.md#display-reject) · [Source checks](DEVELOPMENT.md#source-20270101)
+
 **29 December 2026.** [Flight stick forces](FORCE-FEEDBACK.md) · [Checking profiles before launch](NATIVE-CONFIG.md#launcher-validation) · [Fullscreen resolution](GRAPHICS-MENU.md#desktop-safe) · [Source checks](DEVELOPMENT.md#source-20261229)
 
 **17 December 2026 · Shared folder.** Code both games use lives once in the top-level [`shared/`](../../shared/README.md) folder, and G-Police builds from `gp1/` and `shared/` alone; nothing changes for players. [Test without `gp2/`](TESTING.md#standalone-tree) · [Record](DEVELOPMENT.md#shared-folder-20261217) · [Handoff (reference)](HISTORICAL-REFERENCES.md#ref-f26b3d401963).

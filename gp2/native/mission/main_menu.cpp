@@ -2,6 +2,7 @@
 #include "../../../shared/subtitle_s1.h"
 #include "../../../shared/window_msaa.h"
 #include "debug_tools.hpp"
+#include "game_clock.hpp"
 #include <algorithm>
 #include <fstream>
 #include <ctime>
@@ -159,13 +160,16 @@ void MainMenu::adjust(int delta) {
         }
     } else if(page_=="password")selected_=(selected_+delta+27)%27;
     else if(page_=="artwork") {
-        int candidate=art_;
-        for(int i=0;i<18;++i) {candidate=(candidate+delta+18)%18;if(profile_.unlocked(category_,candidate)){art_=candidate;db_selected_=candidate;break;}}
+        // Cross and Square search in one direction only, skipping locked pictures.
+        for(int candidate=art_+delta;candidate>=0 && candidate<18;candidate+=delta) {
+            if(profile_.unlocked(category_,candidate)) {art_=db_selected_=candidate;break;}
+        }
     }
 }
 void MainMenu::activate(int row) {
     if(host_.sound)host_.sound("select");
     selected_=std::clamp(row,0,count()-1);
+    if(page_=="artwork") {adjust(1);return;}
     if(page_=="credits") {back();return;}
     if(page_=="briefing") {open("loadout");for(std::size_t i=0;i<equipped_.size();++i)if(equipped_[i].fresh){selected_=int(i);break;}return;}
     if(page_=="loadout") {deploy();return;}
@@ -191,12 +195,15 @@ void MainMenu::activate(int row) {
         std::optional<woj::debug::SavedGame> save;
         try {save=woj::debug::read_save(woj::debug::save_slot(selected_+1));}
         catch(const std::exception&) {show_error("No valid saved game in this slot.");return;}
-        profile_=save->effective_profile();
+        // Preparing a briefing can fail even when the file is valid. The
+        // current campaign must survive a failed launch and Back to briefing.
+        const auto incoming=save->effective_profile();
         if(load_from_briefing_) {
             const int next=save->next_mission();
             if(next==31)open("credits");else host_.launch("story",next,"root");
             load_from_briefing_=false;
         } else open("root");
+        profile_=incoming;
     } else if(page_=="options") {
         const char* pages[]={"sound","controls","game","screen","graphics","password"};
         open(pages[selected_]);
@@ -245,23 +252,37 @@ void MainMenu::lines(std::string text) {
         briefing_lines_.insert(briefing_lines_.end(),wrapped.begin(),wrapped.end());
     }
 }
-void MainMenu::begin_debrief(Session& mission,const std::string& kind,int number) {
+void MainMenu::begin_debrief(Session& mission,const std::string& kind,int number,bool secret_mission) {
     mission_=&mission;mission_kind_=kind;mission_number_=number;
     std::ostringstream text;
     text<<"Enemy Kills: "<<mission.scenario.enemy_kills<<"^Civilian Kills: "<<mission.scenario.civilian_kills
-        <<"^Hit Ratio: "<<(mission.flight.statistic_shots?mission.flight.statistic_hits*100u/mission.flight.statistic_shots:0)<<"%^^Primary Objectives^";
+        <<"^Hit Ratio: "<<(mission.flight.statistic_shots?mission.flight.statistic_hits*100u/mission.flight.statistic_shots:0)<<"%^^";
+    if(secret_mission && kind=="story" && mission.scenario.result==MissionResult::success) {
+        if(const auto label=labels_.find(155);label!=labels_.end())text<<label->second<<"^^";
+    }
+    text<<"Primary Objectives^";
     for(int half=0;half<2;++half) {
         if(half)text<<"^Secondary Objectives^";
+        bool shown=false;
         for(int i=half*16;i<(half+1)*16;++i) {
             const auto state=mission.scenario.objective[i];if(state==ObjectiveState::hidden)continue;
-            text<<mission.scenario.objective_text[i]<<" - "<<((state==ObjectiveState::complete || (half==0 && mission.scenario.result==MissionResult::success))?"Complete":state==ObjectiveState::failed?"Failed":"Incomplete")<<'^';
+            // Only the story record writer completes displayed primary objectives on success.
+            const bool completed=state==ObjectiveState::complete ||
+                (kind=="story" && half==0 && mission.scenario.result==MissionResult::success);
+            const char* status=completed?"Complete":state==ObjectiveState::failed?"Failed":kind=="bonus"?"Not Done":"Incomplete";
+            text<<mission.scenario.objective_text[i]<<" - "<<status<<'^';
+            shown=true;
         }
+        if(!shown && kind=="bonus")text<<"none^";
     }
     lines(text.str());briefing_line_=0;music_=-1;open("debrief0");
 }
 void MainMenu::next_debrief() {
     if(page_=="debrief0" && mission_->scenario.result==MissionResult::success) {
         lines(mission_->debrief());briefing_line_=0;open("debrief1");
+    } else if(mission_kind_=="bonus") {
+        // Keep the PC caller's return page, including the selected Database mission.
+        host_.launch("menu",0,"");
     } else host_.launch(mission_->scenario.result==MissionResult::success && mission_number_==30?"movie":"menu",mission_number_==30?9:0,"root");
 }
 void MainMenu::deploy() {host_.launch("deploy",0,"");deployed_=true;active_=false;}
@@ -334,7 +355,10 @@ bool MainMenu::field(const controls::FieldInput& in,const controls::Controls::Na
         const int hit=renderer.frontend_hit(view(controls),in.pointer_x,in.pointer_y);
         if(hit>=0) {
             if(page_=="database" && hit>=100) {db_items_=true;selected_=hit-100;db_selected_=selected_;}
-            else if(page_=="database") {db_items_=false;selected_=hit;category_=selected_;}
+            else if(page_=="database") {
+                if(category_!=hit)db_selected_=0;
+                db_items_=false;selected_=hit;category_=hit;
+            }
             else if(hit<count())selected_=hit;
         }
         last_x_=in.pointer_x;last_y_=in.pointer_y;idle_=0;
@@ -360,8 +384,16 @@ bool MainMenu::field(const controls::FieldInput& in,const controls::Controls::Na
             if(step) {if(host_.sound)host_.sound("move");selected_=(selected_+step%count()+count())%count();idle_=0;}
             if(nav.home)selected_=0;
             if(nav.end)selected_=count()-1;
-            if(page_=="database") {if(db_items_)db_selected_=selected_;else category_=selected_;}
+            if(page_=="database") {
+                if(db_items_)db_selected_=selected_;
+                else if(category_!=selected_) {category_=selected_;db_selected_=0;}
+            }
             if(nav.adjust) {if(host_.sound)host_.sound("move");adjust(nav.adjust);idle_=0;}
+            else if(page_=="artwork" && nav.west && !step && !in.click &&
+                    !in.player.confirm && !in.player.back && !in.player.pause) {
+                if(host_.sound)host_.sound("move");
+                adjust(-1);idle_=0;
+            }
         }
         if(page_=="debrief0" || page_=="debrief1") {
             if(in.click) {const int hit=renderer.frontend_hit(view(controls),in.pointer_x,in.pointer_y);if(hit==-3)next_debrief();else if(hit==10)page_down();controls.rearm();}
@@ -427,10 +459,19 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
     if(page_=="briefing" || page_=="debrief0" || page_=="debrief1") {
         const bool debrief=page_!="briefing";
         p.image=274;p.prompts=false;
-        text((debrief?"MISSION DEBRIEF ":"MISSION BRIEF ")+std::to_string(mission_number_),34,13,false,0xffdb35);
+        const char* title=mission_kind_=="bonus"?(debrief?"BONUS DEBRIEF ":"BONUS MISSION "):
+                                                  (debrief?"MISSION DEBRIEF ":"MISSION BRIEF ");
+        text(title+std::to_string(mission_number_),34,13,false,0xffdb35);
         p.text.back().auxiliary=fonts::Auxiliary::briefing;
         for(int i=briefing_line_/11;i<int(briefing_lines_.size()) && 25+11*i-briefing_line_<124;++i) {
-            text(briefing_lines_[i],40,float(25+11*i-briefing_line_));
+            auto line=briefing_lines_[i];
+            if(page_=="debrief0" && !line.empty() && line.front()=='@') {
+                // FRONT 8007a480 blinks tagged rows. '!' positions a column, not a glyph.
+                // Keep both reserved rows in the scroll range even while the cue is dark.
+                if(pal_clock(ticks_)%900<450)continue;
+                line=line.substr(1,line.find_last_not_of("! "));
+            }
+            text(std::move(line),40,float(25+11*i-briefing_line_));
             p.text.back().clip_top=25;p.text.back().clip_bottom=124;p.text.back().tracking=fonts::menu_copy_tracking;
         }
         if(const int limit=scroll_limit();limit>0) {
@@ -512,7 +553,11 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
         }
         if(db_items_ && !profile_.unlocked(category_,selected_))text("Not Available",-1,203,false,red);
     } else if(page_=="artwork") {
-        p.image=22+(category_-3)*18+art_;p.prompts=false;
+        // PAL gallery slots and unlock bits use picture numbers 1..90.
+        // Group 21 stores them in lexical order (1, 10..19, 2, 20..29, ...).
+        const int number=18*(category_-3)+art_+1;
+        const int offset=number<10?11*(number-1):number-9+(number-10)/10;
+        p.image=22+offset;p.prompts=false;
         hit(-2,0,0,80,256);hit(200,80,0,432,256);
     } else if(page_=="load" || page_=="save") {
         heading(page_=="save"?"SAVE GAME":"LOAD GAME");text(page_=="save"?"save game":"load game",215,94,false,red);

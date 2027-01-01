@@ -396,6 +396,7 @@ int gp_render_bloom_world_end(void){
     if(capture)bloom_capture("shutter-sharp",scene);
     if(!shutter_composite())return 0;
     if(capture)bloom_capture("shutter-exposed",scene);
+    if(!smaa_world_end())return 0;
     return bloom_begin_mode(1);
 }
 static int bloom_frame_end(int reused){

@@ -484,7 +484,7 @@ class Workspace:
             if name == "last":
                 try:
                     prior = json.loads(
-                        (Path(self.prefs.fileName()).parent / "workspace.json").read_text()
+                        (Path(self.prefs.fileName()).parent / "workspace.json").read_text(encoding="utf-8")
                     )
                     if isinstance(prior, dict):
                         splits = []

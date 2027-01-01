@@ -89,7 +89,7 @@ class WaylandPlay(PrivateDisplay):
             self.mouse.release()
 
     def show_mouse(self, locked, text):
-        from play_capture import PLAY_HINTS
+        from play_hints import PLAY_HINTS
         self.view.caption.set_text(PLAY_HINTS)
         self.view.caption.set_tooltip_text(text)
         self.view.host.notice(text)

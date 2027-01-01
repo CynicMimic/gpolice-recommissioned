@@ -7,8 +7,11 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include "platform/windows_host_file.hpp"
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 namespace woj::debug {
 namespace fs=std::filesystem;
@@ -20,9 +23,18 @@ struct Checksum {
     std::string text() const {std::ostringstream s;s<<std::hex<<std::setfill('0')<<std::setw(16)<<value;return s.str();}
 };
 std::string checksum(std::string_view s) {Checksum c;c.add(s);return c.text();}
+// Opening a FIFO blocks before tellg() can reject it. A rename can also
+// replace an unrelated special file occupying a quicksave or backup name.
+void check_save_path(const fs::path& path) {
+    const auto status=fs::symlink_status(path);
+    if(fs::exists(status) && !fs::is_regular_file(status) &&
+       !(fs::is_symlink(status) && fs::is_regular_file(path)))
+        throw std::runtime_error("Save path is not a regular file");
+}
 std::string read_bytes(const fs::path& p,std::size_t limit=max_bytes) {
+    check_save_path(p);
     std::ifstream in(p,std::ios::binary|std::ios::ate);
-    if(!in)throw std::runtime_error("Cannot read save file: "+p.string());
+    if(!in)throw std::runtime_error("Cannot read save file: "+p.u8string());
     auto size=in.tellg();
     if(size<0 || size>std::streamoff(limit))throw std::runtime_error(limit==max_bytes?
         "Save file exceeds the 4 KiB limit":"Quicksave exceeds the size limit");
@@ -53,6 +65,10 @@ void validate_quick(const QuickFlight& save) {
 }
 // A private exclusive sibling, synchronized before rename: failures retain the old slot.
 void atomic_write(const fs::path& path,const std::string& text) {
+    check_save_path(path);
+#ifdef _WIN32
+    gp::host::atomic_write(path,text);
+#else
     auto pattern=path.string()+".tmp-XXXXXX";
     std::vector<char> name(pattern.begin(),pattern.end());name.push_back(0);
     int fd=mkstemp(name.data());
@@ -76,6 +92,7 @@ void atomic_write(const fs::path& path,const std::string& text) {
         if(fd>=0)::close(fd);
         std::error_code ec;fs::remove(name.data(),ec);throw;
     }
+#endif
 }
 }
 
@@ -161,7 +178,11 @@ void write_save(const fs::path& p,const SavedGame& s) {
     if(fs::exists(p)) {
         const auto old=read_bytes(p);bool valid=true;
         try {parse_save(old);}catch(const std::exception&) {valid=false;}
-        if(valid)atomic_write(p.string()+".bak",old);
+        if(valid) {
+            auto backup=p;
+            backup+=".bak";
+            atomic_write(backup,old);
+        }
     }
     atomic_write(p,text);
 }

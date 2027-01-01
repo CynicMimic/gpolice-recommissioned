@@ -9,7 +9,7 @@ using namespace controls;
 constexpr int visible=GP_LIST_VISIBLE,first_y=GP_LIST_Y,pitch=GP_LIST_PITCH,bar_x=GP_BAR_X+2;
 constexpr unsigned ink=0xffffff,gold=0xffbc55,dim=0xababab;
 enum OptionID {mouse_enabled,capture_mouse,mouse_buttons,invert_mouse,sensitivity_x,sensitivity_y,wheel,
-               device,layout,pad_enabled,invert_pitch,vibration,dead_zone,look_speed,option_count};
+               device,layout,pad_enabled,invert_pitch,vibration,dead_zone,look_speed,force_enabled,force_strength,option_count};
 struct Option {
     const char *name,*key;
     bool Settings::*flag=nullptr;
@@ -25,7 +25,9 @@ constexpr Option options[]={
     {"Device","Device"},{"Layout","Profile"},{"Gamepad input","Enabled",&Settings::controller},
     {"Invert pitch","InvertPitch",&Settings::invert_pitch},{"Vibration","Vibration",&Settings::vibration},
     {"Stick dead zone","StickDeadzone",nullptr,&Settings::deadzone,0,32000,256},
-    {"Look speed","StickCountsPerSecond",nullptr,&Settings::counts_per_second,1,10000,50}
+    {"Look speed","StickCountsPerSecond",nullptr,&Settings::counts_per_second,1,10000,50},
+    {"Force feedback","ForceFeedback",&Settings::force_feedback},
+    {"Force strength (%)","ForceStrengthPercent",nullptr,&Settings::force_strength,0,100,5}
 };
 static_assert(std::size(options)==option_count);
 constexpr const char* layout_names[]={"Modern / editable","Weapons of Justice","WoJ Analog 2"};

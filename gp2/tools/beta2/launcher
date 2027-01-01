@@ -5,8 +5,7 @@ if [ "$name" = gpolice-setup ]; then
     exec /usr/bin/python3 /usr/share/gpolice-recommissioned/setup.py "$@"
 fi
 root=${XDG_DATA_HOME:-"$HOME/.local/share"}/gpolice-recommissioned
-version=$(readlink -f -- "$root/current") || exit 1
-if [ ! -f "$version/installed.json" ]; then
+if ! version=$(readlink -f -- "$root/current") || [ ! -f "$version/installed.json" ]; then
     echo 'Run gpolice-setup from the folder containing the installer and your discs.' >&2
     exit 1
 fi
@@ -19,7 +18,13 @@ gpolice-woj|gpolice-editor)
         echo 'Run setup again with the European Weapons of Justice raw disc image beside the installer.' >&2
         exit 1
     fi
-    if [ "$name" = gpolice-editor ]; then exec /usr/bin/python3 "$version/gp2/GPed" "$@"; fi
+    if [ "$name" = gpolice-editor ]; then
+        if [ ! -f "$version/gp2/GPed" ]; then
+            echo 'GPed is unavailable. Run gpolice-setup with both disc images and --editor to install it.' >&2
+            exit 1
+        fi
+        exec /usr/bin/python3 "$version/gp2/GPed" "$@"
+    fi
     if [ "$#" -eq 0 ]; then set -- --menu; fi
     exec "$version/gp2/play" "$@";;
 esac

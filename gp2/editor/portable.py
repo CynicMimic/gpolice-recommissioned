@@ -6,7 +6,7 @@ import re
 from uuid import uuid4
 
 from project_storage import (MANIFEST, META, PENDING, commit, decode, digest, encode,
-                             local, locked, name_key, read, relative, require, replace)
+                             linked, local, locked, name_key, read, relative, require, replace, safe_windows_path)
 
 TYPES = ("Textures", "Sounds", "Music", "Meshes", "Other")
 CAPABILITIES = ("gp1", "gp2", "combined", "modular-city", "stills-1")
@@ -130,7 +130,7 @@ def files(root, missing=None):
             key = name_key(name)
             require(key not in seen, f"Case or Unicode collision · {name}")
             seen.add(key)
-            require(not path.is_symlink(), f"Remove project link · {name}")
+            require(not linked(path), f"Remove project link · {name}")
             if missing is not None and name in names and not name.endswith(META) and name+META not in names:
                 missing.append(path)
             if name in names and name.endswith(META):
@@ -263,6 +263,8 @@ class Folder:
             paint.products(p)
             doc["capabilities"].append("stills-1")
             validate(doc)
+        if os.name == "nt":
+            safe_windows_path(root)
         root.mkdir(exist_ok=False)
         try:
             with locked(root):

@@ -124,6 +124,14 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(ini.read_text(), "player configuration")
             self.assertEqual(save.read_bytes(), b"player progress")
 
+    def test_packager_refuses_source_it_cannot_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, "-B", HERE / "package.py", HERE.parent, tmp, Path(tmp) / "out"],
+                                  capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("gp2/tools/beta2/build.py", done.stderr)
+            self.assertFalse((Path(tmp) / "out").exists())
+
     def test_help_and_unknown_option(self):
         shell = HERE / "install-linux.sh.in"
         self.assertIn("/Games/G-Police", subprocess.check_output(["bash", shell, "--help"], text=True))

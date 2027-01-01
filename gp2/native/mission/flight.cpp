@@ -86,7 +86,7 @@ void deflect_civilian(Flight& player,const SteeringTables& tables,const FlightTa
     player.civilian_contacts.push_back({other.id,elapsed,traffic_velocity});
 }
 
-void move_retail_hull(Flight& player, const FlightWorld& world) {
+void move_retail_hull(Flight& player, const FlightWorld& world,bool stock_raptor=false) {
     const int ticks=20+int((++player.collision_fields)%5!=1);
     CollisionVector pos=fixed(player.position,256);
     CollisionVector velocity=fixed(player.velocity,1/velocity_scale);
@@ -113,7 +113,10 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
             const auto target=fixed(actor.contact_position(),256), speed=fixed(actor.velocity,1/velocity_scale);
             const auto half=fixed(add(actor.half,{actor_half,actor_half,actor_half}),256);
             CollisionVector sep,rel;
-            for (int i=0;i<3;++i) {sep[i]=target[i]+speed[i]*elapsed-pos[i]; rel[i]=speed[i]-velocity[i];}
+            for (int i=0;i<3;++i) { // Far actors pass 32 bits. The original wraps.
+                sep[i]=int(unsigned(target[i])+unsigned(speed[i])*unsigned(elapsed)-unsigned(pos[i]));
+                rel[i]=int(unsigned(speed[i])-unsigned(velocity[i]));
+            }
             const int t=actor_contact_tick(sep,rel,half,mode==2);
             // Only a contact inside this step counts (1 December 2026). The
             // original scheduler (80028774/80028878) rechecks later pairs on a
@@ -185,7 +188,7 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
                 };
                 apply(0,r.side_command,r.side);
                 apply(2,r.forward_command,r.forward);
-                r.speed=world.math_tables->root(r.forward*r.forward+r.side*r.side);
+                r.speed=world.math_tables->root(squares32(r.forward,r.side));
             }
         } else if (hit.tick<=remaining) {
             if (hit.kind==2) player.ignore_inside=true;
@@ -230,6 +233,8 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
                 }
             } else {
                 velocity=impact_velocity(velocity,hit.normal,world.player_model);
+                if(stock_raptor && world.player_model==3483 && world.math_tables)
+                    player.raptor.wall_impact(*world.math_tables,velocity);
                 if (world.player_model==953) {
                     if(player.repeated_contacts>30) {velocity={};player.repeated_contacts=0;}
                     player.contact_damage+=100+(repeated?100:0);
@@ -261,8 +266,8 @@ void move_retail_hull(Flight& player, const FlightWorld& world) {
     player.velocity=world_vec(velocity,velocity_scale);
 }
 
-void move_hull(Flight& player, const FlightWorld& world) {
-    if (world.retail) {move_retail_hull(player,world);return;}
+void move_hull(Flight& player, const FlightWorld& world,bool stock_raptor=false) {
+    if (world.retail) {move_retail_hull(player,world,stock_raptor);return;}
     // Normal campaign Havoc collision extents from GAMEGYRO +0x47f8.
     constexpr Vec3 clearance{1000, 1000, 1000};
     Vec3 delta = scale(player.velocity, step_seconds);
@@ -302,6 +307,9 @@ void FlightWorld::contain_city(const Aabb& bounds) {
 
 void Flight::set_vehicle(int model) {
     inventory.configure(model);
+    armament.previous_secondary=-1;
+    armament.queued_cycles=armament.cycle_last=0;
+    armament.queued_direction=1;
     camera_distance=camera_eased_distance=inventory.vehicle==PlayerVehicle::rhino?500:0;
     camera_height=inventory.vehicle==PlayerVehicle::rhino?1200:200;
     cannon_charge=inventory.slots[inventory.primary];
@@ -359,7 +367,19 @@ void Flight::step(double seconds, const FlightInput& input, const FlightWorld& w
     FlightInput current=input; // look acts on the first tick only
     while (remainder_ + 1e-10 >= step_seconds) {
         remainder_ -= step_seconds;
+        if(world.gyro_mode==FlightWorld::GyroMode::transfer) {
+            // New players have no shots in flight. The road hull can
+            // already receive contact impulses before suspension starts.
+            if(world.retail && inventory.vehicle==PlayerVehicle::rhino)move_retail_hull(*this,world);
+            continue;
+        }
         project_targets(world);
+        // GAMERAPP 80123218 precedes the controller at 801232e8.
+        if(current.raptor_tracking) {
+            const int now=armament.clock+20+int((collision_fields+1)%5!=1);
+            acquisition.raptor_lock(target_projection_,reticle_x,reticle_y,current.primary_fire,
+                                    now,armament.lock_last);
+        } else acquisition.following=false;
         tick(current,world,gyro);
         weapons(current,world);
         current.look_yaw=current.look_pitch=0;
@@ -375,7 +395,7 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world, GyroPass* 
        inventory.vehicle==PlayerVehicle::raptor || inventory.vehicle==PlayerVehicle::venom) {
         if(!world.math_tables) throw std::runtime_error("Missing original player trigonometry tables");
         const int elapsed=20+int((collision_fields+1)%5!=1);
-        move_hull(*this,world);
+        move_hull(*this,world,input.raptor_tracking);
         unsigned command=0;
         if(input.thrust>0)command|=0x100;
         if(input.thrust<0)command|=0x20;
@@ -446,8 +466,22 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world, GyroPass* 
                 raptor.started=true;
             }
             // Look turns the walker and tilts its head; aim is positive nose down.
-            raptor.heading=std::int16_t(raptor.heading+input.look_yaw);
-            raptor.aim=std::clamp(raptor.aim-input.look_pitch,-10012,9102);
+            steering::Vector delta{};
+            bool follow=false;
+            if(acquisition.following) {
+                const auto i=std::find_if(world.targets.begin(),world.targets.end(),
+                    [&](const auto& t){return t.id==acquisition.current;});
+                if(i!=world.targets.end()) {
+                    const auto head=fixed(add(position,raptor_head_offset));
+                    const auto target=fixed(i->position);
+                    for(int j=0;j<3;++j)delta[j]=(target[j]-head[j])/32;
+                    follow=true;
+                }
+            }
+            if(!follow) {
+                raptor.heading=std::int16_t(raptor.heading+input.look_yaw);
+                raptor.aim=std::clamp(raptor.aim-input.look_pitch,-10012,9102);
+            }
             const auto probe=world.retail->sweep(world.region,fixed(position,256),{0,-256,0},
                                                  0x400000,{8192,8192,8192},true);
             const int distance=probe.tick<=0x400000?probe.tick+32:-1;
@@ -475,7 +509,7 @@ void Flight::tick(const FlightInput& input, const FlightWorld& world, GyroPass* 
                         model.rendered_pose.rotations[name+1]=rotation;
                     }
                 }
-            });
+            },follow?&delta:nullptr);
             // The walker can descend under power only while its feet are clear.
             if(input.hover_down && !raptor.contact && raptor.mode==10)
                 raptor.velocity[1]=hover_down_velocity(vertical,jump,(command&0x120)!=0);

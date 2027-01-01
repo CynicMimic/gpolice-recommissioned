@@ -432,6 +432,8 @@ class Renderer {
     std::map<const WorldMesh*,GLuint> region_buffers_;
     std::vector<GLushort> legacy_indices_;
     PFNGLDRAWRANGEELEMENTSPROC draw_range_=nullptr;
+    PFNGLMULTIDRAWARRAYSPROC multi_arrays_=nullptr;
+    PFNGLMULTIDRAWELEMENTSPROC multi_elements_=nullptr;
     PFNGLGENBUFFERSPROC gen_buffers_=nullptr;
     PFNGLBUFFERDATAPROC buffer_data_=nullptr;
     PFNGLBUFFERSUBDATAPROC buffer_sub_data_=nullptr;

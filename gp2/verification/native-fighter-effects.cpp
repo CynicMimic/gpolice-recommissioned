@@ -22,6 +22,7 @@ struct ScenarioProbe {
         auto& a=s.actors.at(id);
         if(!a.active)s.action({5,{id}});
         s.prepare_aircraft(a,world);
+        a.arn_collision=false;
         if(!a.active || (a.actor_class!=1 && a.actor_class!=3))
             throw std::runtime_error("Unexpected pilot");
         a.steering.next_callback=due;
@@ -66,7 +67,11 @@ struct ScenarioProbe {
         c.crash.previous_field=c.crash.last_spin=37150;
         s.clock=37200./1040;
         s.steering_random_=seed;
-        s.steer_crash(a,world);
+        // The shared city queue now owns state 27. Hold all independent
+        // callbacks and collision contacts outside this controlled turn.
+        for(auto& other:s.actors)if(other.id!=a.id)other.active=false;
+        s.fields_=std::uint64_t(37200)*50/1040;
+        s.steer_all_ground_turrets(world,37200);
         if(!a.active || c.next_callback!=37200+(visible?50:250))
             throw std::runtime_error("Unexpected pilot deadline");
         return s.steering_random_;
@@ -79,7 +84,9 @@ int main(int argc,char** argv) try {
     if(argc!=3)throw std::runtime_error("Expected program directory and urban import");
     const auto tables=load_steering_tables(std::filesystem::path(argv[2])/"steering.bin");
     FlightWorld world;
+    CollisionData collision;
     world.math_tables=&tables;
+    world.retail=&collision;
     int losses=0,turns=0;
     std::set<std::tuple<std::string,int>> seen;
     for(int index=0;index<61;++index) {

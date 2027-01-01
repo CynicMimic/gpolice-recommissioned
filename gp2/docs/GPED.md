@@ -1,5 +1,62 @@
 # GPed handbook
 
+<a id="hd-hud"></a>
+**1 January 2027, later · F5 shows the HD HUD, on Linux and Windows.** When you played a Weapons of Justice or custom map with **F5**, its HUD could have the original PlayStation lettering although HD was chosen. GPed now prepares the HD lettering itself, as the campaign does. On Windows, G-Police maps get their HD HUD too, once you [build the game again](../../docs/WINDOWS-BUILD.md). You don't have to change a setting, and maps and projects stay the same.
+
+- **Choose the HUD** with **Settings → Graphics… → HD instruments**. On is the default. Off gives the original HUD.
+- **Example.** Open **File → Custom maps… → Example · relay-shift** and press **F5**. The numbers and messages in the cockpit are smooth, not blocky.
+- **If the lettering still looks original,** look in the session's log for `[presentation] HUD = HD shows the original HUD`. The rest of that line gives the reason. Your disc image must be readable, because the lettering's layout comes from it.
+- **Police mark.** The HD mark comes with the game, and there is nothing to make. On Windows, [build again](WINDOWS.md#sequel-artwork) to get it. The Linux installer has it from Beta 3. Beta 2's lacked it, so its HUD has the original mark.
+- **Menus on Windows.** The sequel's pause and options menus are HD during F5 too, once you [build again](WINDOWS.md#sequel-artwork). If they look original, look for "Menu art missing" in the session's log.
+
+[How it works](GPED-IMPLEMENTATION.md#hd-hud)
+
+<a id="gped-20270101"></a>
+**1 January 2027 · Smoother edges in Play and the Native view, and the current game rules.** GPed's own player, route checker and preview library are built from the same source as the games. Build them again together with the game, then close GPed and open it again. Maps, projects, settings and controls are unchanged.
+
+- **SMAA**, the default, now smooths dark edges too, in every 3D view and in **F5** Play.
+- **MSAA 2×** and **MSAA 4×** now smooth the borders inside close textures and the outlines of cutouts, in the **Native** view and in Play. The **Editor** view draws by itself, so MSAA there still smooths the edges of polygons only, and close textures look rougher than in Play.
+- **Off** looks exactly the same as before.
+- **Flight.** Play follows the same rules as Weapons of Justice, including the [Raptor's landing speed](#raptor-stride) and the orbital departure times. If your map has a timed run or a close fight, fly it once more.
+
+**Try it.** Open **File → Custom maps… → Example · relay-shift**. Choose **Settings → Graphics… → Picture → Anti-aliasing → MSAA 4× → Apply**. Then choose **Settings → 3D renderer → Native · Custom Player**, wait for the **Native** badge and move close to a wall. Press **F5** to see the same in flight. Set Anti-aliasing back to **SMAA** or **Off** before you place objects on surfaces or inspect them, because MSAA gives no single depth there.
+
+**If something is wrong.** If GPed says that the Custom Player changed, close it and open it again. If MSAA looks as it did before, the graphics driver may have refused the new code. GPed deletes its logs when a session ends, so check in the game: from `gp2` run `./play --anti-aliasing msaa4` in a terminal and look for `[graphics] MSAA smooths polygon edges only`, which gives the reason. That option lasts for one launch. To compare with the earlier look, start GPed with `WOJ_MSAA_TEXELS=0` in the environment. [How it was built and checked](GPED-IMPLEMENTATION.md#gped-20270101)
+
+<a id="raptor-stride"></a>
+**31 December · Raptor maps.** A Raptor that lands at a run now keeps the speed the original game gives it. Earlier Linux builds gave it another speed. If your map has a jump or a timed run in a Raptor, try it once more with F5. The map format, controls and editor defaults are unchanged. [How it works](DEVELOPMENT.md#source-20270101)
+
+<a id="windows-merge"></a>
+## 30 December · GPed on Windows
+
+Mario's 64-bit Windows version of the editor is included. On 31 December the editor was opened on Windows 11 in a virtual machine: open, edit, undo, save, reload and the basic 3D view worked, and F5 started and closed G-Police, Weapons of Justice and a custom map. F5 for the sequel and for custom maps needs FFmpeg. Set `WOJ_FFMPEG` to the full path of `ffmpeg.exe` before you start GPed. Without it, F5 stops with "WOJ_FFMPEG must point to a private absolute FFmpeg executable". On Linux nothing changes in how you use GPed.
+
+If F5 for a G-Police map says "Another app may be using the CD-ROM", you have a version from before 31 December. It linked your disc files when Windows allowed that, for example when GPed ran as administrator, and the game refuses links. GPed now copies them, so each F5 needs free space for one copy of the disc files.
+
+What works in Mario's version, and what doesn't:
+
+| On Windows | State |
+| --- | --- |
+| Open, edit and save maps and portable projects | Works |
+| F5 Play | Opens the game in its own window. Shift+F5 stops it |
+| Mission state in the **Debugger** panel while you play | Works for sequel and custom maps since 31 December. Not available for G-Police maps |
+| Import and review stills | Works |
+| Basic 3D view | Works with the separately built preview library |
+| Native live preview and Play inside the editor | Not available |
+| GTK workspace | Not available. Use Qt |
+
+To try it, follow the [Windows build guide](../../docs/WINDOWS-BUILD.md#windows-gp2-and-gped), set the game locations it lists, then run `python -B gp2/GPed` from the repository folder. If F5 reports that it expected a Windows x64 program, `GPED_PLAYER`, `GPED_GP1_BINARY` or `WOJ_NATIVE_BINARY` points at the wrong file. If a save is refused because the map changed, another program edited it. Keep both copies before trying again.
+
+**Long sessions.** On 31 December one editor on Windows opened, edited, saved and played all 11 sample maps, played one map twelve more times, and saved 300 times. It lost nothing and used no more memory the longer it ran. Expect about 250 MB for one map, and about 420 MB once maps from every city have been open.
+
+**If a save takes a second or two,** another program, such as a backup or virus scanner, has the file open. GPed waits up to two seconds. If the file is still busy, GPed reports it and your previous save stays intact. Try again.
+
+**Raptor maps on Linux.** A Raptor that lands at a run now keeps the speed the original game gives it. Linux players before 31 December gave it another speed. If your map has a jump or a timed run in a Raptor, try it once more with F5.
+
+**If you built GPed yourself before 31 December,** build it once more. A plain build then updated the campaign player but could leave an older `gped-player.exe`, which custom maps use.
+
+[How it works](GPED-IMPLEMENTATION.md#windows-merge)
+
 <a id="timer-order"></a>
 ## 29 December 2026 · Test Play
 
